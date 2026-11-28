@@ -54,7 +54,8 @@ jobs:
 
   build:
     needs: agent-rootfs
-    runs-on: macos-26
+    # macos-26 runners kept timing out unassigned (GitHub capacity); macos-15 + its newest Xcode.
+    runs-on: macos-15
     permissions:
       contents: write
     timeout-minutes: 60
@@ -67,6 +68,8 @@ jobs:
       - name: Toolchain
         run: |
           brew install xcodegen meson ninja
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$XC"
           xcodebuild -version
 
       - name: Cache LinuxKit libraries
@@ -75,7 +78,7 @@ jobs:
           path: |
             ios/Agent/vendor
             ios/Agent/build/linuxkit/lib
-          key: linuxkit-libs-v1-${{ hashFiles('ios/Agent/vendor.env', 'ios/Agent/scripts/build-linuxkit.sh') }}
+          key: linuxkit-libs-v2-${{ hashFiles('ios/Agent/vendor.env', 'ios/Agent/scripts/build-linuxkit.sh') }}
 
       - name: Build LinuxKit libraries
         run: |

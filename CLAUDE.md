@@ -44,5 +44,6 @@ Stays alive in the background via a silent audio loop (background modes: audio +
 - Read `PROTOCOL.md` before touching BLE code. If you need a protocol change, add it under **Proposed changes** in `PROTOCOL.md` with your reasoning and implement it **backward-compatibly**. Never silently diverge.
 - Stay inside your own folder (`firmware/` or `ios/`). Don't edit the other side's code.
 - Update your `PROGRESS.md` after every meaningful step. If told to **save and stop**: finish the edit in progress, commit (if the folder is a git repo), update `PROGRESS.md` with exact next steps, then stop.
-- Never flash hardware, push to GitHub, create accounts/repos, or sign in to anything without the user's explicit OK. Prepare everything and report what's needed.
+- Git: the project root is one repo (private GitHub repo `embedlink`, branch `main`). `firmware/bruce/` is a separate nested repo (Bruce fork, branch `embedlink`), ignored by the root repo. Only stage your own paths.
+- The user approved: a **private** GitHub repo for this project (pushing to it is fine, never make it public), and wiping + flashing the T-Embed once the firmware build is verified (see `firmware/CLAUDE.md`). Anything else outward-facing (new accounts, sign-ins, public posts) still needs the user's OK.
 - Don't commit secrets. Nothing personal in code or configs.

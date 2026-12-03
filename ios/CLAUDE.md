@@ -15,7 +15,6 @@ ios/
     Audio/               silent keep-alive loop, alarm player, mic analyzer (FFT → 8 LED levels)
     Resources/           Assets, IR DB subset, sounds
   EmbedLinkTests/        parser + protocol tests
-  .github/workflows/ios.yml   macOS runner → unsigned .ipa artifact (copied to repo root when the user approves a repo)
   PROGRESS.md
 ```
 
@@ -35,8 +34,8 @@ ios/
 
 ## Building the .ipa (there's no Mac here)
 
-The machine is Linux with no Xcode. Preferred route: **GitHub Actions `macos-latest`**. `xcodegen generate` → `xcodebuild -scheme EmbedLink -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO` → zip `Payload/EmbedLink.app` into `EmbedLink.ipa` → upload as an artifact. SideStore signs it on the phone.
-- **Don't create a GitHub repo or push.** Write the workflow and a `BUILD.md` with exact steps, and list in `PROGRESS.md` what the user must approve.
+The machine is Linux with no Xcode. Route: **GitHub Actions `macos-latest`** in the project's **private GitHub repo** (the user approved creating it on 2026-12-04). The workflow lives at the repo root, `../.github/workflows/ios.yml`, with `working-directory: ios`. `xcodegen generate` → `xcodebuild -scheme EmbedLink -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO` → zip `Payload/EmbedLink.app` into `EmbedLink.ipa` → upload as an artifact. SideStore signs it on the phone.
+- The repo is the root project repo (`/home/larp/projects/lilygo`, branch `main`). Push to `origin main` when a milestone builds, then check the Actions run with `gh run list` / `gh run view --log-failed` and fix until it produces the `EmbedLink.ipa` artifact. Download it with `gh run download` into `ios/dist/` (gitignored). The repo must stay **private**; never change its visibility.
 - Optional local alternative to evaluate and document (don't install system-wide without asking): **xtool** (SwiftPM-based iOS builds on Linux, needs Xcode.xip from the user's Apple account) or Docker. If a route works fully locally, use it.
 - Since you can't compile UIKit/SwiftUI here: keep the code conservative and compile-clean, and put logic (framing, parsers, protocol models) in a plain Swift package target. **Build and test that part on Linux** with a Swift toolchain (for example the official `swift` Docker image; Docker is installed) so at least the core is verified.
 
@@ -44,7 +43,7 @@ The machine is Linux with no Xcode. Preferred route: **GitHub Actions `macos-lat
 
 - Stay in `ios/`. Don't change `PROTOCOL.md` semantics; propose changes in its **Proposed changes** section.
 - No secrets, no personal data, no analytics.
-- `git init` inside `ios/` and commit in small steps. Update `PROGRESS.md` after every milestone (done / in progress / next / blockers / what's verified vs. unverified).
+- `ios/` is no longer its own git repo. Commit in the root repo (`git -C /home/larp/projects/lilygo`), staging **only paths under `ios/` and `.github/`**, in small steps. Update `PROGRESS.md` after every milestone (done / in progress / next / blockers / what's verified vs. unverified).
 
 ## Done when
 

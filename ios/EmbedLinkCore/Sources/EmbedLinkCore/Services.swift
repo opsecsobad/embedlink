@@ -1,0 +1,76 @@
+import Foundation
+
+/// Platform features the app target provides (AVFoundation, CoreLocation, CallKit, CoreBluetooth…).
+/// `AppModel` only talks to this protocol, so all app logic compiles and is tested on Linux
+/// with `NullServices`.
+@MainActor
+public protocol PlatformServices: AnyObject {
+    /// Real BLE transport (CoreBluetooth). `nil` where unavailable (tests, previews).
+    func makeBLETransport() -> LinkTransport?
+
+    /// Silent audio loop keeping the app alive in the background while connected.
+    func setKeepAlive(_ on: Bool)
+    /// Loud alarm that ignores the silent switch.
+    func startAlarm(_ sound: AlarmSound)
+    func stopAlarm()
+
+    /// Microphone samples (mono Float) for the visualizer; delivered on the main actor.
+    /// Returns false if the mic is unavailable / denied.
+    func startMicrophone(_ onSamples: @escaping @MainActor ([Float], Double) -> Void) -> Bool
+    func stopMicrophone()
+
+    /// Location fixes for gps.want / wardriving; delivered on the main actor.
+    func startLocation(_ onFix: @escaping @MainActor (GPSFix) -> Void)
+    func stopLocation()
+
+    /// Shows a CallKit incoming call. Returns false if CallKit is unavailable (the app then shows its own call screen).
+    func reportIncomingCall(name: String) -> Bool
+
+    /// Light haptic tap for remote buttons.
+    func tap()
+
+    /// Uploads a WiGLE CSV with the user's own encoded API token. Returns a status text.
+    func uploadToWigle(csv: Data, fileName: String, token: String) async throws -> String
+}
+
+/// No-op services for tests and previews.
+@MainActor
+public final class NullServices: PlatformServices {
+    public var alarmPlaying: AlarmSound?
+    public var keepAlive = false
+    public var micOn = false
+    public var locationOn = false
+    public var calls: [String] = []
+    public var callKitAvailable = true
+    public private(set) var micCallback: (@MainActor ([Float], Double) -> Void)?
+    public private(set) var locationCallback: (@MainActor (GPSFix) -> Void)?
+
+    public init() {}
+    public func makeBLETransport() -> LinkTransport? { nil }
+    public func setKeepAlive(_ on: Bool) { keepAlive = on }
+    public func startAlarm(_ sound: AlarmSound) { alarmPlaying = sound }
+    public func stopAlarm() { alarmPlaying = nil }
+    public func startMicrophone(_ onSamples: @escaping @MainActor ([Float], Double) -> Void) -> Bool {
+        micOn = true
+        micCallback = onSamples
+        return true
+    }
+    public func stopMicrophone() {
+        micOn = false
+        micCallback = nil
+    }
+    public func startLocation(_ onFix: @escaping @MainActor (GPSFix) -> Void) {
+        locationOn = true
+        locationCallback = onFix
+    }
+    public func stopLocation() {
+        locationOn = false
+        locationCallback = nil
+    }
+    public func reportIncomingCall(name: String) -> Bool {
+        calls.append(name)
+        return callKitAvailable
+    }
+    public func tap() {}
+    public func uploadToWigle(csv: Data, fileName: String, token: String) async throws -> String { "demo" }
+}

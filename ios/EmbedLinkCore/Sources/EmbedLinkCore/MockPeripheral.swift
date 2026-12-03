@@ -1,0 +1,739 @@
+import Foundation
+
+/// A simulated T-Embed that speaks PROTOCOL.md over an in-memory byte pipe, mirroring the
+/// design emulator's behaviour. It lets the whole app run without hardware (Settings ›
+/// "Simulated T-Embed"), powers SwiftUI previews, and is the peer for the Linux integration tests.
+@MainActor
+public final class MockPeripheral: LinkTransport {
+    public var onReceive: ((Data) -> Void)?
+    public var onState: ((TransportState) -> Void)?
+    public private(set) var state: TransportState = .idle {
+        didSet { if oldValue != state { onState?(state) } }
+    }
+
+    /// 1.0 = emulator timings; tests use ~0.01.
+    public var timeScale: Double
+    /// Split outgoing lines into random fragments (exercises the framer).
+    public var fragment = true
+
+    // simulated world (Settings › Simulator)
+    public var phoneDistance: Double = 1.2 { didSet { checkRange() } }
+    public var trackedDistance: Double = 7
+    public var autoWalk = false
+    public private(set) var battery = 87
+    public private(set) var ringing = false
+    public private(set) var lastLED: String = "auto"
+    public private(set) var receivedVizFrames = 0
+    public private(set) var gpsFixes: [GPSFix] = []
+    public private(set) var log: [String] = []
+
+    // device state
+    public private(set) var files: [String: Data] = [:]
+    public private(set) var cfg: [String: JSONValue] = ["storage.default": "both", "gps.source": "iphone", "viz.mode": "pulse"]
+    private var psram = Data()
+    private var uploads: [Int: (path: String, size: Int, crc: UInt32?, data: Data)] = [:]
+    private var framer = LineFramer()
+    private var tasks: [String: Task<Void, Never>] = [:]
+    private var trackedMAC: String?
+    private var wdRunning = false
+    private var wdCount = 0
+    private var gpsWanted = false
+    private var leashFired = false
+    private var lostByRange = false
+    private var stopped = true
+    private var phoneReqID = 1_000_000
+    private var phonePending: [Int: (Message) -> Void] = [:]
+    private var capN = 1
+    private var bootTime = Date()
+
+    public struct SimDevice: Sendable {
+        public var mac: String
+        public var name: String
+        public var distance: Double
+    }
+
+    public var pool: [SimDevice] = [
+        SimDevice(mac: "4C:57:CA:11:22:01", name: "AirPods Pro", distance: 7),
+        SimDevice(mac: "5A:12:9E:33:44:02", name: "Apple Watch", distance: 3),
+        SimDevice(mac: "E1:7C:4B:55:66:03", name: "Tile Mate (keys)", distance: 9.5),
+        SimDevice(mac: "A0:AB:51:77:88:04", name: "DualSense", distance: 5),
+        SimDevice(mac: "F4:4E:FD:99:AA:05", name: "JBL Flip 6", distance: 11),
+        SimDevice(mac: "C8:08:E9:BB:CC:06", name: "[LG] webOS TV", distance: 14),
+        SimDevice(mac: "4C:00:13:DD:EE:07", name: "Unknown 4C:00:…", distance: 19),
+    ]
+
+    public init(timeScale: Double = 1, seedFiles: Bool = true) {
+        self.timeScale = timeScale
+        if seedFiles {
+            for s in IRDatabase.sampleFiles() where s.location.hasDeviceCopy {
+                files["\(FileKind(fileName: s.name).devicePath)/\(s.name)"] = Data(s.text.utf8)
+            }
+            files["/littlefs/js/hello.js"] = Data("display.println('hello from Bruce JS');\n".utf8)
+            files["/littlefs/badusb/hello_world.txt"] = Data("REM hello\nSTRING hello world\nENTER\n".utf8)
+        }
+    }
+
+    public var linkRSSI: Int? {
+        state.isReady ? Heat.rssi(atDistance: phoneDistance, txPower: -42, n: 21) + jitter(2) : nil
+    }
+
+    // MARK: LinkTransport
+
+    public func start() {
+        stopped = false
+        guard state == .idle || state == .scanning else { return }
+        state = .scanning
+        after(0.6, key: "connect") { [weak self] in
+            guard let self, !self.stopped else { return }
+            if self.phoneDistance > 26 { return }  // out of range; checkRange() reconnects
+            self.state = .connecting
+            self.after(0.4, key: "connect2") { [weak self] in
+                guard let self, !self.stopped else { return }
+                self.bootTime = Date()
+                self.state = .ready
+                self.startBackgroundTicks()
+            }
+        }
+    }
+
+    public func stop() {
+        stopped = true
+        for (_, t) in tasks { t.cancel() }
+        tasks.removeAll()
+        framer.reset()
+        inbox.removeAll()
+        trackedMAC = nil
+        wdRunning = false
+        ringing = false
+        state = .idle
+    }
+
+    public func write(_ data: Data) {
+        guard state.isReady else { return }
+        for out in framer.feed(data) {
+            guard case .line(let l) = out, let m = try? Message.parse(line: l) else { continue }
+            inbox.append(m)
+        }
+        guard !draining, !inbox.isEmpty else { return }
+        draining = true
+        // One drain task keeps messages strictly in order (BLE writes are ordered too).
+        let ns = UInt64(0.04 * timeScale * 1_000_000_000)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: ns)
+            guard let self else { return }
+            while !self.inbox.isEmpty {
+                let m = self.inbox.removeFirst()
+                if self.state.isReady { self.handle(m) }
+            }
+            self.draining = false
+        }
+    }
+
+    private var inbox: [Message] = []
+    private var draining = false
+
+    // MARK: plumbing
+
+    private func jitter(_ a: Int) -> Int { Int.random(in: -a...a) }
+
+    private func after(_ seconds: Double, key: String? = nil, _ body: @escaping @MainActor () -> Void) {
+        let ns = UInt64(max(0, seconds * timeScale) * 1_000_000_000)
+        let t = Task { @MainActor in
+            if ns > 0 { try? await Task.sleep(nanoseconds: ns) }
+            if Task.isCancelled { return }
+            body()
+        }
+        if let key {
+            tasks[key]?.cancel()
+            tasks[key] = t
+        }
+    }
+
+    private func repeating(_ key: String, every seconds: Double, _ body: @escaping @MainActor () -> Bool) {
+        tasks[key]?.cancel()
+        let ns = UInt64(max(0.001, seconds * timeScale) * 1_000_000_000)
+        tasks[key] = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: ns)
+                if Task.isCancelled || !body() { return }
+            }
+        }
+    }
+
+    private func cancel(_ key: String) {
+        tasks[key]?.cancel()
+        tasks[key] = nil
+    }
+
+    private func emit(_ m: Message) {
+        guard state.isReady else { return }
+        log.append("← " + m.json)
+        if log.count > 200 { log.removeFirst(log.count - 200) }
+        let data = m.line
+        if fragment && data.count > 20 {
+            // split like BLE notifications of a 247-MTU link would, plus a random cut
+            let cut = Int.random(in: 1..<data.count)
+            let parts = [data.subdata(in: 0..<cut), data.subdata(in: cut..<data.count)]
+            for p in parts { for c in LineFramer.chunks(p, maxWrite: 244) { onReceive?(c) } }
+        } else {
+            onReceive?(data)
+        }
+    }
+
+    private func ok(_ id: Int?, _ extra: [String: JSONValue] = [:]) {
+        guard let id else { return }
+        emit(Outgoing.ok(id: id, extra))
+    }
+
+    private func err(_ id: Int?, _ code: String, _ msg: String = "") {
+        emit(Outgoing.err(id: id, code: code, msg: msg))
+    }
+
+    /// Device → phone request (roles swapped; ids ≥ 1,000,000, see PROTOCOL.md proposals).
+    private func askPhone(_ build: (Int) -> Message, _ reply: @escaping (Message) -> Void) {
+        let id = phoneReqID
+        phoneReqID += 1
+        phonePending[id] = reply
+        emit(build(id))
+    }
+
+    private func startBackgroundTicks() {
+        emit(Message("status", ["batt": .int(battery), "heap": .int(182_000), "screen": "Main Menu"]))
+        repeating("status", every: 30) { [weak self] in
+            guard let self, self.state.isReady else { return false }
+            if Int.random(in: 0..<4) == 0 { self.battery = max(5, self.battery - 1) }
+            self.emit(Message("status", ["batt": .int(self.battery), "heap": .int(180_000 + Int.random(in: 0...4000)), "screen": "Main Menu"]))
+            return true
+        }
+        repeating("leash", every: 0.5) { [weak self] in
+            guard let self, self.state.isReady else { return false }
+            self.checkLeash()
+            return true
+        }
+    }
+
+    private func checkRange() {
+        if state.isReady && phoneDistance > 26 {
+            lostByRange = true
+            for (k, t) in tasks where k != "connect" { t.cancel() }
+            tasks.removeAll()
+            trackedMAC = nil
+            wdRunning = false
+            ringing = false
+            state = .scanning
+        } else if lostByRange && phoneDistance < 22 && !stopped {
+            lostByRange = false
+            state = .idle
+            start()
+        }
+        if phoneDistance < leashMeters - 1 { leashFired = false }
+    }
+
+    private var leashMeters: Double {
+        Double(cfg["leash"]?["m"]?.intValue ?? 8)
+    }
+
+    private func checkLeash() {
+        guard cfg["leash"]?["on"]?.boolValue == true, !leashFired, phoneDistance > leashMeters else { return }
+        leashFired = true
+        emit(Message("leash", ["rssi": .int(linkRSSI ?? -90)]))
+    }
+
+    // MARK: protocol handling (phone → device)
+
+    private func handle(_ m: Message) {
+        log.append("→ " + m.json)
+        if routeStream(m) { return }
+        let id = m.id
+        switch m.type {
+        case "ok", "err":
+            if let id, let r = phonePending.removeValue(forKey: id) { r(m) }
+
+        case "hello":
+            let used = files.values.reduce(0) { $0 + $1.count } + 1_100_000
+            ok(id, [
+                "fw": "Bruce 1.x+embedlink 0.1 (simulated)", "board": "T-Embed CC1101", "proto": 1,
+                "caps": ["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ancs"],
+                "fs": ["littlefs": [.int(used), .int(4_194_304)], "sd": .null],
+            ])
+
+        case "time.sync": break
+
+        case "cfg.set":
+            guard let key = m.string("key"), let val = m["val"] else { return err(id, "bad_args", "key/val") }
+            cfg[key] = val
+            ok(id)
+
+        case "cfg.get":
+            ok(id, ["cfg": .object(cfg)])
+
+        case "sh":
+            runShell(m.string("line") ?? "", id: id)
+
+        case "ir.tx":
+            if m["raw"] == nil && m.string("proto") == nil { return err(id, "bad_args", "proto or raw") }
+            after(0.14) { [weak self] in self?.ok(id) }
+
+        case "ir.rx":
+            let to = Double(m.int("timeout") ?? 10)
+            after(min(to, 2.0), key: "rx") { [weak self] in
+                guard let self else { return }
+                let a = UInt32.random(in: 1...254), c = UInt32.random(in: 1...254)
+                let sig = IRSignal(name: "Learned_\(self.capN)", payload: .parsed(protocol: "NEC", address: a, command: c))
+                self.capN += 1
+                let file = IRFile(signals: [sig]).serialized()
+                self.emit(Message("cap", id: id, ["kind": "ir", "name": .string(sig.name + ".ir"), "file": .string(file), "meta": .string(sig.summary)]))
+            }
+
+        case "sub.rx":
+            let freq = m.double("freq") ?? 433.92
+            let raw = m.bool("raw") ?? false
+            after(2.4, key: "rx") { [weak self] in
+                guard let self else { return }
+                let hz = Int((freq * 1_000_000).rounded())
+                let text: String
+                if raw {
+                    text = SubGhzFile.rawFile(frequencyHz: hz, samples: (0..<1200).map { i in (i % 2 == 0 ? 1 : -1) * Int.random(in: 200...1200) })
+                } else {
+                    let proto = ["Princeton", "CAME", "EV1527", "Nice FLO"].randomElement()!
+                    let bits = proto == "CAME" || proto == "Nice FLO" ? 12 : 24
+                    text = SubGhzFile.keyFile(frequencyHz: hz, protocolName: proto, bits: bits, key: UInt64.random(in: 0x10000...0xFFFFFF))
+                }
+                let name = "Capture_\(self.capN).sub"
+                self.capN += 1
+                self.emit(Message("cap", id: id, ["kind": "sub", "name": .string(name), "file": .string(text)]))
+            }
+
+        case "sub.tx":
+            let path = m.string("path") ?? ""
+            if path == EmbedLinkProtocol.psramPath {
+                if psram.isEmpty { return err(id, "no_file", "psram empty") }
+            } else if files[path] == nil {
+                return err(id, "no_file", path)
+            }
+            after(0.3) { [weak self] in self?.ok(id) }
+
+        case "nfc.read":
+            after(1.8, key: "rx") { [weak self] in
+                guard let self else { return }
+                let type = ["Mifare Classic 1K", "NTAG215", "Mifare Ultralight", "DESFire EV2", "NTAG213"].randomElement()!
+                let n = type.hasPrefix("Mifare Classic") ? 4 : 7
+                let uid = (0..<n).map { _ in String(format: "%02X", Int.random(in: 0...255)) }.joined(separator: ":")
+                let atqa = n == 4 ? "00 04" : "00 44", sak = n == 4 ? "08" : "00"
+                self.emit(Message("cap", id: id, [
+                    "kind": "nfc", "uid": .string(uid), "type": .string(type), "atqa": .string(atqa), "sak": .string(sak),
+                    "name": .string("Card_" + uid.replacingOccurrences(of: ":", with: "").prefix(4) + ".nfc"),
+                    "file": .string(NFCFile.file(deviceType: type, uid: uid, atqa: atqa, sak: sak)),
+                ]))
+            }
+
+        case "nfc.write":
+            guard m["ndef"]?["uri"]?.stringValue != nil else { return err(id, "bad_args", "ndef.uri") }
+            after(2.0) { [weak self] in self?.ok(id) }
+
+        case "fs.ls":
+            let p = (m.string("path") ?? "/littlefs").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let prefix = "/" + p + "/"
+            var out: [String: RemoteFileInfo] = [:]
+            for (path, d) in files where path.hasPrefix(prefix) {
+                let rest = path.dropFirst(prefix.count)
+                if let slash = rest.firstIndex(of: "/") {
+                    let dir = String(rest[..<slash])
+                    out[dir] = RemoteFileInfo(name: dir, size: 0, isDir: true)
+                } else {
+                    out[String(rest)] = RemoteFileInfo(name: String(rest), size: d.count, isDir: false)
+                }
+            }
+            ok(id, ["files": .array(out.values.sorted { $0.name < $1.name }.map(\.json))])
+
+        case "fs.put":
+            guard let id, let path = m.string("path") else { return err(id, "bad_args") }
+            let size = m.int("size") ?? 0
+            if size > EmbedLinkProtocol.maxFileBytes { return err(id, "too_big") }
+            uploads[id] = (path, size, CRC32.parse(m["crc32"]), Data())
+            ok(id)
+
+        case "fs.chunk":
+            guard let id, var u = uploads[id], let b = m.string("b64"), let d = Data(base64Encoded: b) else { return }
+            u.data.append(d)
+            uploads[id] = u
+
+        case "fs.end":
+            guard let id, let u = uploads.removeValue(forKey: id) else { return err(id, "bad_args", "no upload") }
+            if let c = u.crc, c != CRC32.checksum(u.data) { return err(id, "crc") }
+            if u.path == EmbedLinkProtocol.psramPath { psram = u.data } else { files[u.path] = u.data }
+            ok(id)
+
+        case "fs.get":
+            guard let id, let p = m.string("path"), let d = (p == EmbedLinkProtocol.psramPath ? psram : files[p]) else {
+                return err(id, "no_file", m.string("path") ?? "")
+            }
+            var seq = 0, off = 0
+            while off < d.count {
+                let e = min(off + EmbedLinkProtocol.chunkRawBytes, d.count)
+                emit(Outgoing.fsChunk(id: id, seq: seq, bytes: d.subdata(in: off..<e)))
+                seq += 1
+                off = e
+            }
+            emit(Outgoing.fsEnd(id: id, crc: CRC32.hex(d)))
+
+        case "fs.rm":
+            guard let p = m.string("path"), files.removeValue(forKey: p) != nil else { return err(id, "no_file") }
+            ok(id)
+
+        case "bt.scan":
+            trackedMAC = nil
+            cancel("track")
+            let gap = 0.38
+            for (i, d) in pool.enumerated() {
+                after(0.3 + Double(i) * gap) { [weak self] in
+                    guard let self else { return }
+                    self.emit(Message("adv", ["mac": .string(d.mac), "name": .string(d.name), "rssi": .int(Heat.rssi(atDistance: d.distance) + self.jitter(3))]))
+                }
+            }
+            after(0.3 + Double(pool.count) * gap) { [weak self] in self?.ok(id) }
+
+        case "bt.track":
+            guard let mac = m.string("mac"), let d = pool.first(where: { $0.mac == mac }) else { return err(id, "bad_args", "mac") }
+            trackedMAC = mac
+            trackedDistance = d.distance
+            ok(id)
+            repeating("track", every: 0.25) { [weak self] in
+                guard let self, self.state.isReady, let mac = self.trackedMAC else { return false }
+                if self.autoWalk { self.trackedDistance = min(20, max(0.1, self.trackedDistance + Double.random(in: -0.55...0.25))) }
+                self.emit(Message("rssi", ["mac": .string(mac), "rssi": .int(Heat.rssi(atDistance: self.trackedDistance) + self.jitter(3))]))
+                return true
+            }
+
+        case "bt.track.stop":
+            trackedMAC = nil
+            cancel("track")
+
+        case "gps":
+            gpsFixes.append(GPSFix(lat: m.double("lat") ?? 0, lon: m.double("lon") ?? 0, alt: m.double("alt") ?? 0, acc: m.double("acc") ?? 5))
+            if gpsFixes.count > 50 { gpsFixes.removeFirst() }
+
+        case "wd.start":
+            guard cfg["gps.source"]?.stringValue != "module" else { return err(id, "no_hw", "GPS module not connected") }
+            let mode = m.string("mode") ?? "WiFi"
+            startWardrive(mode: mode)
+            ok(id)
+
+        case "wd.stop":
+            stopWardrive()
+            ok(id)
+
+        case "alarm":
+            ringing = m.bool("on") ?? false
+
+        case "viz":
+            if m.bool("on") == false { receivedVizFrames = 0 }
+
+        case "viz.f":
+            receivedVizFrames += 1
+
+        default:
+            err(id, "unknown_type", m.type)
+        }
+    }
+
+    // MARK: wardrive
+
+    private func startWardrive(mode: String) {
+        wdRunning = true
+        wdCount = 0
+        gpsWanted = true
+        emit(Message("gps.want", ["on": true]))
+        emit(Message("wd.state", ["on": true, "mode": .string(mode), "count": 0]))
+        let ssids = ["TP-Link_3F2A", "FRITZ!Box 7590 KQ", "Vodafone-8C21", "eduroam", "Starbucks WiFi", "DIRECT-7B-HP Laser", "NETGEAR47",
+                     "Galaxy A54 1E3F", "xfinitywifi", "Pretty Fly for a WiFi", "FBI Surveillance Van", "Bill Wi the Science Fi", "Linksys00042",
+                     "HUAWEI-B535-9A1C", "Guest", "KPN_5G_44F0", "Tell My WiFi Love Her", "ASUS_RT-AX88", "Hotel Lobby", "iPhone (2)",
+                     "Ring Setup 3A", "SKY8C7E1", "Free Public WiFi", "Mom Use This One", "Pixel_6823", "DLink-Home", "CasaWifi", "Office-IoT",
+                     "Printer-Setup", "Lan Solo", "The LAN Before Time", "ESP_8F12A0"]
+        repeating("wd", every: 1) { [weak self] in
+            guard let self, self.wdRunning, self.state.isReady else { return false }
+            guard let fix = self.gpsFixes.last else { return true }
+            let n = Double.random(in: 0..<1) < 0.25 ? 0 : Int.random(in: 1...3)
+            for _ in 0..<n {
+                let r = Double.random(in: 0..<1)
+                let sec = r < 0.04 ? "WEP" : r < 0.18 ? "OPEN" : r < 0.32 ? "WPA3" : "WPA2"
+                let bssid = (0..<6).map { _ in String(format: "%02X", Int.random(in: 0...255)) }.joined(separator: ":")
+                self.wdCount += 1
+                self.emit(Message("wd.net", [
+                    "bssid": .string(bssid), "ssid": .string(ssids.randomElement()!), "sec": .string(sec),
+                    "ch": .int([1, 6, 11, 36, 44, 149].randomElement()!), "rssi": .int(Int.random(in: -92...(-40))),
+                    "lat": .double(fix.lat + Double.random(in: -0.0007...0.0007)), "lon": .double(fix.lon + Double.random(in: -0.0007...0.0007)),
+                ]))
+            }
+            if n > 0 { self.emit(Message("wd.state", ["on": true, "mode": "WiFi", "count": .int(self.wdCount)])) }
+            return true
+        }
+    }
+
+    private func stopWardrive() {
+        guard wdRunning else { return }
+        wdRunning = false
+        cancel("wd")
+        gpsWanted = false
+        emit(Message("gps.want", ["on": false]))
+        emit(Message("wd.state", ["on": false, "mode": "WiFi", "count": .int(wdCount)]))
+    }
+
+    // MARK: simulator controls (what you'd do on the T-Embed itself)
+
+    /// iPhone › Find Phone › click.
+    public func simulateRingPhone(sound: AlarmSound? = nil) {
+        ringing = true
+        var f: [String: JSONValue] = ["on": true]
+        if let sound { f["sound"] = .string(sound.rawValue) }
+        emit(Message("alarm", f))
+    }
+
+    public func simulateStopRing() {
+        ringing = false
+        emit(Message("alarm", ["on": false]))
+    }
+
+    /// iPhone › Fake Call › click.
+    public func simulateFakeCall(name: String = "Mom", delay: Int = 3) {
+        emit(Message("fakecall", ["name": .string(name), "delay": .int(delay)]))
+    }
+
+    /// IR Read / RF Scan / RFID Read on the device, then "iPhone" or "LittleFS + iPhone" in the save dialog.
+    public func simulateDeviceCapture(kind: FileKind, save: Capture.SaveChoice) {
+        let file: String, name: String
+        switch kind {
+        case .sub:
+            file = SubGhzFile.keyFile(frequencyHz: 433_920_000, protocolName: "Princeton", bits: 24, key: UInt64.random(in: 0x10000...0xFFFFFF))
+            name = "Capture_\(capN).sub"
+        case .nfc:
+            let uid = (0..<7).map { _ in String(format: "%02X", Int.random(in: 0...255)) }.joined(separator: ":")
+            file = NFCFile.file(deviceType: "NTAG215", uid: uid, atqa: "00 44", sak: "00")
+            name = "Card_\(capN).nfc"
+        default:
+            let sig = IRSignal(name: "Learned_\(capN)", payload: .parsed(protocol: "NEC", address: UInt32.random(in: 1...254), command: UInt32.random(in: 1...254)))
+            file = IRFile(signals: [sig]).serialized()
+            name = "Learned_\(capN).ir"
+        }
+        capN += 1
+        if save == .both { files["\(kind.devicePath)/\(name)"] = Data(file.utf8) }
+        emit(Message("cap", ["kind": .string(kind.rawValue), "name": .string(name), "file": .string(file), "save": .string(save.rawValue)]))
+    }
+
+    /// Custom IR › iPhone source: pick a file+button stored on the phone; only that signal is fetched.
+    public func simulateIRFromPhone(file: String, button: String, completion: @escaping @MainActor (String) -> Void) {
+        askPhone({ Message("ir.get", id: $0, ["file": .string(file), "button": .string(button)]) }) { r in
+            if r.type == "ok" {
+                completion("IR TX ▸ \(button) (\(r.string("proto") ?? "RAW") \(r.string("addr") ?? "") \(r.string("cmd") ?? ""))")
+            } else {
+                completion("error: \(r.string("code") ?? "err")")
+            }
+        }
+    }
+
+    /// Files › iPhone on the device.
+    public func simulateBrowsePhone(path: String = "iphone:/", completion: @escaping @MainActor ([RemoteFileInfo]?) -> Void) {
+        askPhone({ Outgoing.fsLs(id: $0, path: path) }) { r in
+            completion(r.type == "ok" ? RemoteFileInfo.list(from: r) : nil)
+        }
+    }
+
+    /// Device saves a file to the phone with `fs.put iphone:…` (roles swapped).
+    public func simulateSaveToPhone(path: String, data: Data, completion: @escaping @MainActor (Bool) -> Void) {
+        let crc = CRC32.hex(data)
+        askPhone({ Outgoing.fsPut(id: $0, path: path, size: data.count, crc: crc) }) { [weak self] r in
+            guard let self, r.type == "ok", let id = r.id else { return completion(false) }
+            var seq = 0, off = 0
+            while off < data.count {
+                let e = min(off + EmbedLinkProtocol.chunkRawBytes, data.count)
+                self.emit(Outgoing.fsChunk(id: id, seq: seq, bytes: data.subdata(in: off..<e)))
+                seq += 1
+                off = e
+            }
+            self.phonePending[id] = { end in completion(end.type == "ok") }
+            self.emit(Outgoing.fsEnd(id: id, crc: crc))
+        }
+    }
+
+    /// Device fetches a phone file (`fs.get iphone:…`), e.g. Custom SubGhz › iPhone.
+    public func simulateFetchFromPhone(path: String, completion: @escaping @MainActor (Data?) -> Void) {
+        // The phone streams fs.chunk/fs.end with this id; collect them through the pending table.
+        let id = phoneReqID
+        phoneReqID += 1
+        var buf = Data()
+        fetchCollectors[id] = { m in
+            if m.type == "fs.chunk", let b = m.string("b64"), let d = Data(base64Encoded: b) { buf.append(d); return false }
+            if m.type == "fs.end" {
+                let okCRC = CRC32.parse(m["crc32"]).map { $0 == CRC32.checksum(buf) } ?? true
+                completion(okCRC ? buf : nil)
+                return true
+            }
+            completion(nil)
+            return true
+        }
+        emit(Outgoing.fsGet(id: id, path: path))
+    }
+
+    private var fetchCollectors: [Int: (Message) -> Bool] = [:]
+
+    /// The friend walks off with the phone (leash demo).
+    public func simulateWalkOff() {
+        repeating("walk", every: 0.12) { [weak self] in
+            guard let self else { return false }
+            self.phoneDistance = min(16, self.phoneDistance + 0.6)
+            return self.phoneDistance < 16
+        }
+    }
+
+    public func simulateReboot() {
+        stop()
+        stopped = false
+        after(2.6, key: "reboot") { [weak self] in
+            guard let self else { return }
+            self.state = .idle
+            self.start()
+        }
+    }
+
+    /// Hook for device-request replies that arrive as streams (fs.get from phone).
+    func routeStream(_ m: Message) -> Bool {
+        guard let id = m.id, let c = fetchCollectors[id] else { return false }
+        if c(m) { fetchCollectors[id] = nil }
+        return true
+    }
+
+    // MARK: shell
+
+    private func runShell(_ line: String, id: Int?) {
+        let parts = line.split(separator: " ").map(String.init)
+        guard let cmd = parts.first else { return emit(Message("sh.end", id: id, ["code": 0])) }
+        let a = Array(parts.dropFirst())
+        func out(_ s: String, code: Int = 0) {
+            after(0.12) { [weak self] in
+                guard let self else { return }
+                // split long output into ≤ 3 KB pieces to stay under the 4096-byte line limit
+                var rest = Substring(s)
+                while !rest.isEmpty {
+                    let piece = rest.prefix(3000)
+                    rest = rest.dropFirst(piece.count)
+                    self.emit(Message("sh.out", id: id, ["data": .string(String(piece))]))
+                }
+                self.emit(Message("sh.end", id: id, ["code": .int(code)]))
+            }
+        }
+        switch cmd {
+        case "ls":
+            let p = a.first ?? ""
+            if p.hasPrefix("/iphone") || p.hasPrefix("iphone:") {
+                askPhone({ Outgoing.fsLs(id: $0, path: "iphone:/") }) { [weak self] r in
+                    guard let self else { return }
+                    let dirs = RemoteFileInfo.list(from: r).filter(\.isDir).map(\.name)
+                    var lines = ["/iphone (app storage)"]
+                    var remaining = dirs.count
+                    if remaining == 0 { return out(lines.joined(separator: "\n")) }
+                    var per: [String: [RemoteFileInfo]] = [:]
+                    for d in dirs {
+                        self.askPhone({ Outgoing.fsLs(id: $0, path: "iphone:/\(d)") }) { r2 in
+                            per[d] = RemoteFileInfo.list(from: r2)
+                            remaining -= 1
+                            if remaining == 0 {
+                                for d in dirs {
+                                    lines.append("  \(d)/")
+                                    for f in per[d] ?? [] { lines.append("    " + f.name.padding(toLength: 30, withPad: " ", startingAt: 0) + String(format: " %5d", f.size)) }
+                                }
+                                out(lines.joined(separator: "\n"))
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            out("/littlefs (T-Embed)\n" + littlefsListing())
+        case "cat":
+            let q = (a.first ?? "").split(separator: "/").last.map(String.init)?.lowercased() ?? ""
+            if let (_, d) = files.first(where: { $0.key.split(separator: "/").last?.lowercased() == q }) {
+                out(String(decoding: d.prefix(2500), as: UTF8.self))
+            } else {
+                out("cat: \(a.first ?? ""): no such file", code: 1)
+            }
+        case "df":
+            let used = Double(files.values.reduce(0) { $0 + $1.count } + 1_100_000) / 1_048_576
+            out(String(format: "Filesystem   Size   Used  Avail\nlittlefs     4.0M   %.1fM   %.1fM\npsram        8.0M   %.1fM   %.1fM", used, 4 - used, 1.2 + Double(psram.count) / 1_048_576, 6.8))
+        case "storage":
+            if let v = a.first {
+                let map = ["device": "device", "iphone": "phone", "phone": "phone", "both": "both"]
+                if let m = map[v] { cfg["storage.default"] = .string(m); out("default storage = \(v)") } else { out("usage: storage [device|iphone|both]", code: 1) }
+            } else {
+                let v = cfg["storage.default"]?.stringValue ?? "both"
+                out("default storage = \(v == "phone" ? "iphone" : v)")
+            }
+        case "ir":
+            if a.first == "tx" {
+                let rq = (a.count > 1 ? a[1] : "").lowercased()
+                let bq = (a.count > 2 ? a[2...].joined(separator: " ") : "power").lowercased()
+                guard !rq.isEmpty, let (path, d) = files.first(where: { $0.key.hasPrefix("/littlefs/ir/") && $0.key.lowercased().contains(rq) }) else {
+                    return out("ir: remote not found on LittleFS. try: " + files.keys.filter { $0.hasPrefix("/littlefs/ir/") }.map { RemoteLayout.displayName(fileName: String($0.split(separator: "/").last!)) }.joined(separator: ", "), code: 1)
+                }
+                let f = IRFile.parse(String(decoding: d, as: UTF8.self))
+                guard let s = f.signal(named: bq) else { return out("ir: button not found. has: " + f.signals.map(\.name).joined(separator: ", "), code: 1) }
+                out("sent \(s.protocolName) \(RemoteLayout.displayName(fileName: String(path.split(separator: "/").last!))) › \(s.name)")
+            } else if a.first == "rx" || a.first == "learn" {
+                out("waiting for IR signal… (use the IR Read screen)")
+            } else {
+                out("usage: ir tx <remote> <button> | ir rx", code: 1)
+            }
+        case "subghz":
+            out(a.first == "rx" ? "listening on \(a.count > 1 ? a[1] : "433.92") MHz…" : "usage: subghz rx [freq] | subghz tx <file>", code: a.first == "rx" ? 0 : 1)
+        case "nfc":
+            out("hold a card near the T-Embed…")
+        case "bt":
+            out("scanning 4s… (see Finder tab)")
+        case "led":
+            let v = (a.first ?? "").lowercased()
+            if v.isEmpty { out("usage: led <color|rainbow|off>", code: 1) } else {
+                lastLED = v == "off" ? "auto" : v
+                out(v == "off" ? "leds: auto" : v == "rainbow" ? "leds: rainbow 🌈" : "leds: \(v)")
+            }
+        case "wardrive":
+            if a.first == "start" { startWardrive(mode: "WiFi") } else if a.first == "stop" { stopWardrive() }
+            out("wardrive " + (wdRunning ? "running" : "stopped"))
+        case "neofetch":
+            out("""
+                   ▄▄▄▄▄▄▄     bruce@t-embed
+                  █ ▄▄▄▄▄ █    ─────────────
+                  █ █▀▀▀█ █    OS: Bruce + EmbedLink mod
+                  █ █▄▄▄█ █    Host: LilyGO T-Embed CC1101 Plus
+                  █▄▄▄▄▄▄▄█    CPU: ESP32-S3 @ 240MHz (2 cores)
+                     ▄█▄       Memory: 512K SRAM + 8M PSRAM
+                    ◖███◗      Flash: 16MB · LittleFS 4MB
+                               Radios: CC1101 · PN532 · IR · BLE5 · WiFi
+                               Antennas: internal
+                               Link: BLE → iPhone (\(linkRSSI ?? -60) dBm)
+                """)
+        case "uptime":
+            out("up \(Int(Date().timeIntervalSince(bootTime) / 60)) min, load: 0.\(Int.random(in: 10...60))")
+        case "free":
+            out("        total    used    free\nsram    512K     \(Int.random(in: 260...320))K    \(Int.random(in: 190...250))K\npsram   8192K    1210K   6982K")
+        case "whoami": out("root (there is only root)")
+        case "uname": out("Bruce 1.x-embedlink esp32s3 xtensa FreeRTOS")
+        case "sudo": out("nice try. you are already root.")
+        case "reboot":
+            out("rebooting…")
+            after(0.3) { [weak self] in self?.simulateReboot() }
+        default:
+            out("\(cmd): command not found (try help)", code: 127)
+        }
+    }
+
+    private func littlefsListing() -> String {
+        var dirs: [String: [(String, Int)]] = [:]
+        for (p, d) in files where p.hasPrefix("/littlefs/") {
+            let comps = p.split(separator: "/")
+            guard comps.count >= 3 else { continue }
+            dirs[String(comps[1]), default: []].append((String(comps.last!), d.count))
+        }
+        return dirs.keys.sorted().map { d in
+            "  \(d)/\n" + dirs[d]!.sorted { $0.0 < $1.0 }.map { "    " + $0.0.padding(toLength: 30, withPad: " ", startingAt: 0) + String(format: " %5d", $0.1) }.joined(separator: "\n")
+        }.joined(separator: "\n")
+    }
+}

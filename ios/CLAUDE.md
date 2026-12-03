@@ -1,0 +1,51 @@
+# ios/: EmbedLink iPhone app (SwiftUI, sideloaded via SideStore)
+
+Read `../CLAUDE.md` and `../PROTOCOL.md` first. **`../emulator.html` is the design spec.** Match its screens, copy, flows and look (dark iOS style, orange `#ff7a1a` accent, the five tabs). Search it for `pgHome`, `pgRemotes`, `pgFinder`, `pgDrive`, `pgTerm`, `pgSettings`, etc.
+
+## Layout
+
+```
+ios/
+  project.yml            XcodeGen spec (the source of truth; no hand-edited .xcodeproj in git)
+  EmbedLink/             app sources
+    App/                 EmbedLinkApp.swift, AppState
+    BLE/                 CoreBluetooth central, JSON Lines framing, protocol models (Codable)
+    Features/            Home, Remotes, Finder, Wardrive, Terminal, Settings, FindPhone, SubGHz, NFC, Visualizer, Knob, FakeCall
+    Storage/             file store (ir/, sub/, nfc/, wd/ in Documents), Flipper .ir/.sub parsers
+    Audio/               silent keep-alive loop, alarm player, mic analyzer (FFT → 8 LED levels)
+    Resources/           Assets, IR DB subset, sounds
+  EmbedLinkTests/        parser + protocol tests
+  .github/workflows/ios.yml   macOS runner → unsigned .ipa artifact (copied to repo root when the user approves a repo)
+  PROGRESS.md
+```
+
+## Tech
+
+- Swift 6 / SwiftUI, **iOS 17+**, bundle id `com.embedlink.app` (placeholder; SideStore re-signs anyway).
+- Info.plist: `UIBackgroundModes` = `bluetooth-central`, `audio`. Usage strings for Bluetooth, Microphone, Location (When In Use + Always for wardriving).
+- CoreBluetooth central with state restoration (`CBCentralManagerOptionRestoreIdentifierKey`). Auto-reconnect. Request bonding (an encrypted characteristic read triggers pairing).
+- **Keep-alive:** `AVAudioSession` `.playback` with `.mixWithOthers`, looping a silent buffer while connected. That lets the alarm start instantly in the background, never shows in Now Playing, and doesn't interrupt Spotify. Alarm: switch to a loud sound and ignore the silent switch.
+- CallKit for Fake Call (CXProvider incoming call). Do **not** use PushKit.
+- CoreLocation for GPS (1 Hz while `gps.want`). MapKit for the wardrive map. WiGLE CSV export plus share sheet. WiGLE upload stays behind a settings field for the user's own API token (empty by default).
+- Visualizer: AVAudioEngine input tap → FFT (Accelerate) → 8 bands → `viz.f` at 20 Hz.
+- Remotes: parse Flipper `.ir` (parsed and raw). Layouts for TV (D-pad, vol/ch rockers), AC (temp display), LED strip (color dots), generic grid. Send only the single signal. Small bundled IR DB subset with search (Flipper-IRDB is GPL-3.0; if you bundle data, note the license in Resources and keep it small).
+- Storage choice: default Device / iPhone / Both, per-capture save sheet, per-file badge to move, "Sync favorites to device", all per PROTOCOL.md §8.
+- Terminal: monospaced view, quick-command chips, history, `sh` messages.
+- A **mock transport** (`MockPeripheral`) that simulates the device like the emulator does, so the UI is fully usable without hardware and in SwiftUI previews.
+
+## Building the .ipa (there's no Mac here)
+
+The machine is Linux with no Xcode. Preferred route: **GitHub Actions `macos-latest`**. `xcodegen generate` → `xcodebuild -scheme EmbedLink -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO` → zip `Payload/EmbedLink.app` into `EmbedLink.ipa` → upload as an artifact. SideStore signs it on the phone.
+- **Don't create a GitHub repo or push.** Write the workflow and a `BUILD.md` with exact steps, and list in `PROGRESS.md` what the user must approve.
+- Optional local alternative to evaluate and document (don't install system-wide without asking): **xtool** (SwiftPM-based iOS builds on Linux, needs Xcode.xip from the user's Apple account) or Docker. If a route works fully locally, use it.
+- Since you can't compile UIKit/SwiftUI here: keep the code conservative and compile-clean, and put logic (framing, parsers, protocol models) in a plain Swift package target. **Build and test that part on Linux** with a Swift toolchain (for example the official `swift` Docker image; Docker is installed) so at least the core is verified.
+
+## Rules
+
+- Stay in `ios/`. Don't change `PROTOCOL.md` semantics; propose changes in its **Proposed changes** section.
+- No secrets, no personal data, no analytics.
+- `git init` inside `ios/` and commit in small steps. Update `PROGRESS.md` after every milestone (done / in progress / next / blockers / what's verified vs. unverified).
+
+## Done when
+
+All screens from the emulator exist and work against `MockPeripheral`. The real BLE transport is implemented per PROTOCOL.md. The core package builds and its tests pass on Linux. The workflow and `BUILD.md` are ready so that one approved push produces an unsigned `EmbedLink.ipa`.

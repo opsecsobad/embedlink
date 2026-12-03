@@ -1,0 +1,519 @@
+import Foundation
+import Observation
+
+/// UI-facing types.
+public struct Toast: Equatable, Identifiable, Sendable {
+    public let id = UUID()
+    public var text: String
+}
+
+public struct ActivityItem: Equatable, Identifiable, Sendable {
+    public let id = UUID()
+    public var text: String
+    public var date: Date
+    public var timeText: String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: date)
+    }
+}
+
+public struct AlarmOverlay: Equatable, Sendable {
+    public var title: String
+    public var subtitle: String
+    public var sound: AlarmSound
+    /// Started by the device (Find Phone) → stopping it notifies the device.
+    public var fromDevice: Bool
+}
+
+public struct PendingSave: Equatable, Identifiable, Sendable {
+    public let id = UUID()
+    public var capture: Capture
+    public var name: String
+    public var location: StorageLocation
+}
+
+public struct NFCCard: Equatable, Sendable {
+    public var type: String
+    public var uid: String
+    public var atqa: String
+    public var sak: String
+}
+
+public struct TermLine: Equatable, Identifiable, Sendable {
+    public enum Style: Sendable { case normal, cmd, err, dim, acc }
+    public let id = UUID()
+    public var text: String
+    public var style: Style
+}
+
+public struct LogLine: Equatable, Identifiable, Sendable {
+    public let id = UUID()
+    public var dir: LogDirection
+    public var text: String
+}
+
+/// All app state and actions. Views are thin renderings of this model.
+/// Platform specifics come in through `PlatformServices`; the device through `DeviceLink`.
+@MainActor
+@Observable
+public final class AppModel {
+    public enum Tab: String, CaseIterable, Sendable { case home, remotes, finder, wardrive, terminal }
+
+    public enum LinkStatus: Equatable, Sendable {
+        case disconnected, unavailable(String), scanning, connecting, handshaking, connected
+        public var isConnected: Bool { self == .connected }
+    }
+
+    // MARK: dependencies
+    @ObservationIgnored public let services: PlatformServices
+    @ObservationIgnored public let store: FileStore
+    @ObservationIgnored let defaults: UserDefaults
+    @ObservationIgnored public internal(set) var link: DeviceLink?
+    @ObservationIgnored var bleTransport: LinkTransport?
+    @ObservationIgnored var tasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var userWantsConnection = false
+    @ObservationIgnored var wasConnected = false
+    @ObservationIgnored var analyzer = SpectrumAnalyzer()
+    @ObservationIgnored var vizBeats = 0
+    @ObservationIgnored var lastGPSSent = Date.distantPast
+    @ObservationIgnored var lastRealFix: Date?
+    @ObservationIgnored var remoteCache: [String: IRFile] = [:]
+    @ObservationIgnored var termHistoryIndex = 0
+    /// Short timings for tests.
+    @ObservationIgnored public var timeScale: Double = 1
+
+    // MARK: navigation / overlays
+    public var tab: Tab = .home
+    public internal(set) var toast: Toast?
+    public internal(set) var alarm: AlarmOverlay?
+    public var pendingSave: PendingSave?
+    public var fallbackCall: String?
+
+    // MARK: link
+    public internal(set) var linkStatus: LinkStatus = .disconnected
+    public internal(set) var linkRSSI: Int?
+    public internal(set) var battery: Int?
+    public internal(set) var deviceScreen: String?
+    public internal(set) var deviceInfo: DeviceInfo?
+    public internal(set) var activity: [ActivityItem] = []
+    public internal(set) var linkLog: [LogLine] = []
+    public internal(set) var mock: MockPeripheral?
+    public internal(set) var useSimulator: Bool
+
+    // MARK: settings (persisted)
+    public internal(set) var storageDefault: StorageLocation
+    public internal(set) var keepAlive: Bool
+    public internal(set) var alarmSound: AlarmSound
+    public internal(set) var leashOn: Bool
+    public internal(set) var leashMeters: Int
+    public internal(set) var gpsFromPhone: Bool
+    public var wigleToken: String { didSet { defaults.set(wigleToken, forKey: K.wigle) } }
+    public var callName: String { didSet { defaults.set(callName, forKey: K.callName) } }
+    public var nfcURL: String { didSet { defaults.set(nfcURL, forKey: K.nfcURL) } }
+    public internal(set) var vizMode: VizMode
+    public internal(set) var vizIRSync: Bool
+    public internal(set) var knobMode: KnobMode = .volume
+
+    // MARK: files
+    public internal(set) var files: [FileEntry] = []
+    public internal(set) var busyFiles: Set<String> = []
+
+    // MARK: features
+    public var subFreq = "433.92"
+    public static let subFreqs = ["315.00", "433.92", "868.35", "915.00"]
+    public internal(set) var subListening = false
+    public internal(set) var nfcReading = false
+    public internal(set) var nfcWriting = false
+    public internal(set) var lastCard: NFCCard?
+    public internal(set) var irLearning = false
+    public var irSearch = ""
+    public var acStates: [String: ACState] = [:]
+    public internal(set) var vizOn = false
+    public internal(set) var vizBands = [Float](repeating: 0, count: 16)
+    public internal(set) var finderScanning = false
+    public internal(set) var foundDevices: [FoundDevice] = []
+    public internal(set) var tracking: TrackState?
+    public internal(set) var wardrive = WardriveSession()
+    public internal(set) var lastFix: GPSFix?
+    public internal(set) var termLines: [TermLine] = []
+    public internal(set) var termHistory: [String] = []
+
+    enum K {
+        static let storage = "el.storage", keep = "el.keepAlive", sound = "el.alarmSound", leash = "el.leash", leashM = "el.leashM"
+        static let gps = "el.gpsPhone", wigle = "el.wigleToken", callName = "el.callName", nfcURL = "el.nfcURL", vizMode = "el.vizMode"
+        static let vizIR = "el.vizIR", sim = "el.simulator", seeded = "el.seeded", xp = "el.wdXP", ach = "el.wdAch"
+    }
+
+    public init(services: PlatformServices, storeRoot: URL, defaults: UserDefaults = .standard, seedSamples: Bool = true) {
+        self.services = services
+        self.defaults = defaults
+        store = FileStore(root: storeRoot)
+        storageDefault = StorageLocation(rawValue: defaults.string(forKey: K.storage) ?? "") ?? .both
+        keepAlive = defaults.object(forKey: K.keep) as? Bool ?? true
+        alarmSound = AlarmSound(rawValue: defaults.string(forKey: K.sound) ?? "") ?? .siren
+        leashOn = defaults.bool(forKey: K.leash)
+        leashMeters = defaults.object(forKey: K.leashM) as? Int ?? 8
+        gpsFromPhone = defaults.object(forKey: K.gps) as? Bool ?? true
+        wigleToken = defaults.string(forKey: K.wigle) ?? ""
+        callName = defaults.string(forKey: K.callName) ?? "Mom"
+        nfcURL = defaults.string(forKey: K.nfcURL) ?? "instagram.com/yourhandle"
+        vizMode = VizMode(rawValue: defaults.string(forKey: K.vizMode) ?? "") ?? .pulse
+        vizIRSync = defaults.bool(forKey: K.vizIR)
+        useSimulator = defaults.bool(forKey: K.sim)
+        wardrive.xp = defaults.integer(forKey: K.xp)
+        wardrive.achievements = (defaults.stringArray(forKey: K.ach) ?? []).compactMap(Achievement.init(rawValue:))
+
+        if seedSamples && !defaults.bool(forKey: K.seeded) {
+            for s in IRDatabase.sampleFiles() where s.location.hasPhoneCopy {
+                _ = try? store.save(name: s.name, data: Data(s.text.utf8), location: .phone)
+            }
+            defaults.set(true, forKey: K.seeded)
+        }
+        files = store.entries
+        termLines = [
+            TermLine(text: "EmbedLink terminal · talks to bruce@t-embed over BLE", style: .dim),
+            TermLine(text: "type 'help' — or tap a chip above", style: .dim),
+        ]
+    }
+
+    // MARK: - helpers
+
+    public var isConnected: Bool { linkStatus.isConnected }
+
+    public func showToast(_ text: String) {
+        let t = Toast(text: text)
+        toast = t
+        after(2.2, key: "toast") { [weak self] in
+            if self?.toast?.id == t.id { self?.toast = nil }
+        }
+    }
+
+    public func logActivity(_ text: String) {
+        activity.insert(ActivityItem(text: text, date: Date()), at: 0)
+        if activity.count > 6 { activity.removeLast(activity.count - 6) }
+    }
+
+    func requireLink() -> DeviceLink? {
+        guard isConnected, let link else {
+            showToast("⚠️ T-Embed not connected")
+            return nil
+        }
+        return link
+    }
+
+    func after(_ seconds: Double, key: String? = nil, _ body: @escaping @MainActor () -> Void) {
+        let ns = UInt64(max(0, seconds * timeScale) * 1_000_000_000)
+        let t = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: ns)
+            if !Task.isCancelled { body() }
+        }
+        if let key {
+            tasks[key]?.cancel()
+            tasks[key] = t
+        }
+    }
+
+    func cancelTask(_ key: String) {
+        tasks[key]?.cancel()
+        tasks[key] = nil
+    }
+
+    func reloadFiles() { files = store.entries }
+
+    func report(_ error: Error, _ what: String) {
+        showToast("⚠️ \(what): \(error)")
+    }
+
+    // MARK: - connection
+
+    /// Home card "Connect" / "Disconnect".
+    public func toggleConnection() {
+        if userWantsConnection { disconnect() } else { connect() }
+    }
+
+    public func connect() {
+        tearDownLink()
+        let transport: LinkTransport
+        if useSimulator {
+            let m = mock ?? MockPeripheral(timeScale: timeScale)
+            mock = m
+            transport = m
+        } else if let b = bleTransport ?? services.makeBLETransport() {
+            bleTransport = b
+            transport = b
+        } else {
+            showToast("Bluetooth is not available here — try the simulated T-Embed in Settings")
+            return
+        }
+        let l = DeviceLink(transport: transport)
+        l.phoneFiles = self
+        l.onEvent = { [weak self] e in self?.handle(e) }
+        l.onState = { [weak self] s in self?.transportChanged(s) }
+        l.onLog = { [weak self] d, t in self?.appendLog(d, t) }
+        link = l
+        userWantsConnection = true
+        updateKeepAlive()
+        l.start()
+        transportChanged(transport.state)
+    }
+
+    public func disconnect() {
+        let was = isConnected
+        userWantsConnection = false
+        tearDownLink()
+        linkStatus = .disconnected
+        updateKeepAlive()
+        if was { logActivity("Disconnected from T-Embed") }
+    }
+
+    func tearDownLink() {
+        if let l = link {
+            l.onEvent = nil
+            l.onState = nil
+            l.stop()
+        }
+        link = nil
+        for k in ["rssi", "timesync", "gpsSim", "vizLoop"] { cancelTask(k) }
+        resetLinkScopedState()
+    }
+
+    func resetLinkScopedState() {
+        linkRSSI = nil
+        subListening = false
+        nfcReading = false
+        nfcWriting = false
+        irLearning = false
+        finderScanning = false
+        tracking = nil
+        if vizOn { stopViz(notify: false) }
+        if wardrive.running { finishWardrive() }
+        services.stopLocation()
+        wasConnected = false
+    }
+
+    /// Settings › "Simulated T-Embed (demo)".
+    public func setUseSimulator(_ on: Bool) {
+        guard on != useSimulator else { return }
+        let reconnect = userWantsConnection
+        disconnect()
+        useSimulator = on
+        defaults.set(on, forKey: K.sim)
+        if !on { mock = nil }
+        if reconnect || on { connect() }
+    }
+
+    func transportChanged(_ s: TransportState) {
+        switch s {
+        case .idle: linkStatus = userWantsConnection ? .scanning : .disconnected
+        case .unavailable(let why): linkStatus = .unavailable(why)
+        case .scanning: linkStatus = .scanning
+        case .connecting: linkStatus = .connecting
+        case .ready:
+            if linkStatus != .handshaking && linkStatus != .connected {
+                linkStatus = .handshaking
+                Task { await self.handshake() }
+            }
+        }
+        if !s.isReady && wasConnected {
+            logActivity("Link lost — reconnecting…")
+            resetLinkScopedState()
+        }
+    }
+
+    func handshake() async {
+        guard let link else { return }
+        do {
+            deviceInfo = try await link.hello()
+        } catch {
+            // Older firmware without EmbedLink hello: keep going with defaults.
+            appendLog(.note, "hello failed: \(error)")
+            deviceInfo = DeviceInfo(firmware: "Bruce (no EmbedLink reply)", board: "T-Embed")
+        }
+        guard self.link === link, link.isReady else { return }
+        linkStatus = .connected
+        wasConnected = true
+        logActivity("Connected to T-Embed")
+        link.send(Outgoing.timeSync())
+        sendCfg("storage.default", .string(storageDefault == .sd ? "device" : storageDefault.rawValue))
+        sendCfg("gps.source", .string(gpsFromPhone ? "iphone" : "module"))
+        sendCfg("viz.mode", .string(vizMode.rawValue))
+        if leashOn { sendCfg("leash", ["on": true, "m": .int(leashMeters)]) }
+        startLinkTimers()
+        await refreshDeviceFiles()
+    }
+
+    func startLinkTimers() {
+        tasks["rssi"]?.cancel()
+        tasks["rssi"] = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.linkRSSI = self.link?.transport.linkRSSI
+                try? await Task.sleep(nanoseconds: UInt64(1_000_000_000 * self.timeScale))
+            }
+        }
+        tasks["timesync"]?.cancel()
+        tasks["timesync"] = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+                self?.link?.send(Outgoing.timeSync())
+            }
+        }
+    }
+
+    func sendCfg(_ key: String, _ value: JSONValue) {
+        guard let link, isConnected || linkStatus == .handshaking else { return }
+        Task {
+            do { try await link.request(Outgoing.cfgSet(id: link.makeID(), key: key, value: value)) } catch {
+                self.appendLog(.note, "cfg.set \(key) failed: \(error)")
+            }
+        }
+    }
+
+    func updateKeepAlive() {
+        services.setKeepAlive(keepAlive && userWantsConnection)
+    }
+
+    func appendLog(_ d: LogDirection, _ t: String) {
+        linkLog.append(LogLine(dir: d, text: t))
+        if linkLog.count > 300 { linkLog.removeFirst(linkLog.count - 300) }
+    }
+
+    /// Estimated phone ↔ T-Embed distance from link RSSI.
+    public var linkDistance: Double? {
+        linkRSSI.map { pow(10, Double(-42 - $0) / 21) }
+    }
+
+    // MARK: - device events
+
+    func handle(_ e: DeviceEvent) {
+        switch e {
+        case .status(let batt, _, let screen):
+            if let batt { battery = batt }
+            if let screen { deviceScreen = screen }
+        case .capture(let c):
+            handleCapture(c)
+        case .adv(let mac, let name, let rssi):
+            let d = FoundDevice(mac: mac, name: name.isEmpty ? mac : name, rssi: rssi)
+            if let i = foundDevices.firstIndex(where: { $0.mac == mac }) { foundDevices[i] = d } else { foundDevices.append(d) }
+            foundDevices.sort { $0.rssi > $1.rssi }
+        case .rssi(let mac, let rssi):
+            if tracking?.mac == mac || (tracking != nil && mac.isEmpty) {
+                tracking?.update(rssi: rssi)
+                if let i = foundDevices.firstIndex(where: { $0.mac == mac }) { foundDevices[i].rssi = rssi }
+            }
+        case .alarm(let on, _):
+            if on {
+                logActivity("Find-my-phone alarm")
+                startAlarm(AlarmOverlay(title: "FIND MY PHONE", subtitle: "Triggered from T-Embed", sound: alarmSound, fromDevice: true))
+            } else if alarm?.fromDevice == true {
+                stopAlarm(notifyDevice: false)
+            }
+        case .leash(let rssi):
+            guard leashOn else { return }
+            let m = pow(10, Double(-42 - rssi) / 21)
+            logActivity("Leash alarm triggered")
+            startAlarm(AlarmOverlay(title: "PUT ME DOWN!", subtitle: String(format: "Leash: you are ~%.0fm from the T-Embed", m), sound: .voice, fromDevice: true))
+        case .fakeCall(let name, let delay):
+            scheduleCall(name: name, delay: delay, fromDevice: true)
+        case .viz(let on):
+            if on && !vizOn { startViz(notify: false) } else if !on && vizOn { stopViz(notify: false) }
+        case .gpsWant(let on):
+            setGPSStreaming(on)
+        case .wdNet(let n):
+            addNetwork(n)
+        case .wdState(let on, let mode, let count):
+            if let mode { wardrive.mode = mode }
+            wardrive.deviceCount = count
+            if on && !wardrive.running {
+                wardrive.running = true
+                wardrive.networks = []
+                wardrive.trail = []
+                logActivity("Wardrive started (\(wardrive.mode))")
+            } else if !on && wardrive.running {
+                finishWardrive()
+            }
+        case .cfg(let key, let value):
+            if key == "storage.default", let s = value.stringValue.flatMap(StorageLocation.init(rawValue:)) {
+                storageDefault = s
+                defaults.set(s.rawValue, forKey: K.storage)
+            }
+            if key == "gps.source", let s = value.stringValue {
+                gpsFromPhone = s == "iphone"
+                defaults.set(gpsFromPhone, forKey: K.gps)
+            }
+        case .other:
+            break
+        }
+    }
+
+    // MARK: - alarm
+
+    func startAlarm(_ a: AlarmOverlay) {
+        alarm = a
+        services.startAlarm(a.sound)
+    }
+
+    /// "I found it — stop".
+    public func stopAlarm(notifyDevice: Bool = true) {
+        let a = alarm
+        alarm = nil
+        services.stopAlarm()
+        if notifyDevice, a?.fromDevice == true, isConnected { link?.send(Outgoing.alarm(on: false)) }
+    }
+
+    public func testAlarm() {
+        startAlarm(AlarmOverlay(title: "TEST", subtitle: "Alarm preview", sound: alarmSound, fromDevice: false))
+    }
+
+    // MARK: - settings setters
+
+    public func setStorageDefault(_ s: StorageLocation) {
+        storageDefault = s
+        defaults.set(s.rawValue, forKey: K.storage)
+        sendCfg("storage.default", .string(s.rawValue))
+    }
+
+    public func setKeepAlive(_ on: Bool) {
+        keepAlive = on
+        defaults.set(on, forKey: K.keep)
+        updateKeepAlive()
+    }
+
+    public func setAlarmSound(_ s: AlarmSound) {
+        alarmSound = s
+        defaults.set(s.rawValue, forKey: K.sound)
+    }
+
+    public func setLeash(_ on: Bool, meters: Int? = nil) {
+        leashOn = on
+        if let meters { leashMeters = max(2, min(30, meters)) }
+        defaults.set(on, forKey: K.leash)
+        defaults.set(leashMeters, forKey: K.leashM)
+        sendCfg("leash", ["on": .bool(on), "m": .int(leashMeters)])
+    }
+
+    public func setGPSFromPhone(_ on: Bool) {
+        gpsFromPhone = on
+        defaults.set(on, forKey: K.gps)
+        sendCfg("gps.source", .string(on ? "iphone" : "module"))
+    }
+
+    public func setVizMode(_ m: VizMode) {
+        vizMode = m
+        defaults.set(m.rawValue, forKey: K.vizMode)
+        sendCfg("viz.mode", .string(m.rawValue))
+    }
+
+    public func setVizIRSync(_ on: Bool) {
+        vizIRSync = on
+        defaults.set(on, forKey: K.vizIR)
+    }
+
+    /// Knob page segment. Volume/shutter are pure HID on the device; this only tells the
+    /// device which mode to open (`cfg.set knob.mode`, see PROTOCOL.md proposals; ignored if unsupported).
+    public func setKnobMode(_ m: KnobMode) {
+        knobMode = m
+        sendCfg("knob.mode", .string(m.rawValue))
+    }
+}

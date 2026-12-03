@@ -45,6 +45,7 @@ public struct IRSignal: Equatable, Sendable, Identifiable {
     /// Flipper "04 00 00 00" → 0x04 (little-endian bytes).
     public static func parseLEBytes(_ s: String) -> UInt32? {
         let parts = s.split(whereSeparator: { $0 == " " || $0 == "\t" })
+        if parts.isEmpty { return nil }
         if parts.count == 1, let one = parts.first {
             // tolerate "0x04" / "04"
             var t = String(one)

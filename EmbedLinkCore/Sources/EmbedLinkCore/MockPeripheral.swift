@@ -101,6 +101,7 @@ public final class MockPeripheral: LinkTransport {
         for (_, t) in tasks { t.cancel() }
         tasks.removeAll()
         framer.reset()
+        inbox.removeAll()
         trackedMAC = nil
         wdRunning = false
         ringing = false
@@ -111,10 +112,25 @@ public final class MockPeripheral: LinkTransport {
         guard state.isReady else { return }
         for out in framer.feed(data) {
             guard case .line(let l) = out, let m = try? Message.parse(line: l) else { continue }
-            let delay = 0.04
-            after(delay) { [weak self] in self?.handle(m) }
+            inbox.append(m)
+        }
+        guard !draining, !inbox.isEmpty else { return }
+        draining = true
+        // One drain task keeps messages strictly in order (BLE writes are ordered too).
+        let ns = UInt64(0.04 * timeScale * 1_000_000_000)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: ns)
+            guard let self else { return }
+            while !self.inbox.isEmpty {
+                let m = self.inbox.removeFirst()
+                if self.state.isReady { self.handle(m) }
+            }
+            self.draining = false
         }
     }
+
+    private var inbox: [Message] = []
+    private var draining = false
 
     // MARK: plumbing
 

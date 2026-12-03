@@ -87,7 +87,7 @@ public struct RemoteLayout: Equatable, Sendable {
         }
         let colorCount = signals.filter { LEDColors.hex(for: $0.name) != nil }.count
         if colorCount >= 2 { return .led }
-        if roles.contains(.power) && (roles.contains(.volUp) || roles.contains(.up) || roles.contains(.chUp)) { return .tv }
+        if roles.contains(.power) && (roles.contains(.up) || roles.contains(.ok) || roles.contains(.chUp)) { return .tv }
         return .generic
     }
 

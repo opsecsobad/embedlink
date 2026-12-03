@@ -1,0 +1,13 @@
+# Xcode / XcodeGen output (project.yml is the source of truth)
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+# SwiftPM
+.build/
+.swiftpm/
+Package.resolved
+# misc
+.DS_Store

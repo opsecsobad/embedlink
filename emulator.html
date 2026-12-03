@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EmbedLink — T-Embed × iPhone emulator</title>
+<style>
+:root{--bg:#0b0d12;--line:#262b38;--text:#e8ebf2;--mute:#8a93a6;--acc:#ff7a1a;--blue:#0a84ff;--green:#30d158;--red:#ff453a;--purple:#bf5af2;--yellow:#ffd60a;--card:#1c1c1e;--card2:#2c2c2e}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:radial-gradient(1200px 700px at 50% -15%,#1b2233,#0b0d12 70%);color:var(--text);font:14px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif;min-height:100vh}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+input{font:inherit}
+.top{text-align:center;padding:22px 16px 4px}
+.top h1{margin:0;font-size:22px;letter-spacing:.3px}
+.top h1 span{color:var(--acc)}
+.top p{margin:6px 0 0;color:var(--mute);font-size:13px}
+.top kbd{background:#1d2230;border:1px solid #2e3546;border-radius:5px;padding:0 5px;font-size:11px}
+.stage{display:flex;gap:26px;justify-content:center;align-items:flex-start;padding:18px 16px 40px;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;align-items:center;gap:10px}
+.cap{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:1.2px}
+
+/* ---------- iPhone ---------- */
+.iphone{width:390px;height:844px;border-radius:60px;background:#000;padding:11px;box-shadow:0 0 0 2px #454b58,0 0 0 8px #1a1d24,0 0 0 9px #3a3f4b,0 40px 90px rgba(0,0,0,.65);position:relative}
+.screen{width:100%;height:100%;border-radius:49px;overflow:hidden;background:#000;position:relative;display:flex;flex-direction:column}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:122px;height:35px;background:#000;border-radius:20px;z-index:60}
+.status{height:54px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:16px 28px 0 34px;font-weight:600;font-size:15px;position:relative;z-index:55}
+.sicons{display:flex;gap:6px;align-items:center}
+.micdot{width:7px;height:7px;border-radius:50%;background:#ff9f0a;display:none;position:absolute;left:calc(50% + 70px);top:25px}
+.micdot.on{display:block}
+.content{flex:1;overflow-y:auto;padding:4px 16px 18px;scrollbar-width:none}
+.content::-webkit-scrollbar{display:none}
+.tabbar{height:84px;flex:none;display:flex;border-top:.5px solid #2a2a2e;background:rgba(22,22,24,.94);padding:6px 6px 26px}
+.tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:#8e8e93;cursor:pointer}
+.tab.on{color:var(--acc)}
+.homebar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:#fff;opacity:.85;z-index:90;pointer-events:none}
+
+.lt{font-size:32px;font-weight:700;margin:6px 0 12px;letter-spacing:-.4px}
+.nav{display:flex;align-items:center;justify-content:space-between;margin:4px 0 6px}
+.nav .bk{color:var(--acc);font-size:16px;display:flex;align-items:center;gap:2px;padding:6px 0}
+.h2{font-size:26px;font-weight:700;margin:2px 0 12px;letter-spacing:-.3px}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+.sect{color:#8e8e93;font-size:12px;text-transform:uppercase;letter-spacing:.6px;margin:16px 4px 6px}
+.sub{color:#8e8e93;font-size:12.5px}
+.devcard{display:flex;align-items:center;gap:12px}
+.devimg{width:46px;height:46px;border-radius:12px;background:linear-gradient(150deg,#3a3e47,#17191d);border:1px solid #4a4f5a;position:relative;flex:none}
+.devimg:before{content:"";position:absolute;left:7px;right:7px;top:7px;height:16px;background:#0a0a0a;border-radius:3px;border:1px solid #333}
+.devimg:after{content:"";position:absolute;left:50%;bottom:5px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:#555;box-shadow:0 0 0 2px var(--acc)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.pill{padding:7px 12px;border-radius:999px;background:var(--card2);font-size:13px;font-weight:600;white-space:nowrap}
+.pill.acc{background:rgba(255,122,26,.16);color:var(--acc)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:var(--card);border-radius:14px;padding:12px;cursor:pointer;display:flex;flex-direction:column;gap:8px;min-height:92px;transition:transform .1s}
+.tile:active{transform:scale(.97)}
+.tile b{font-size:15px}
+.ic{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none}
+.rows{background:var(--card);border-radius:14px;overflow:hidden;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:.5px solid #2c2c2e;min-height:46px}
+.row:last-child{border-bottom:0}
+.row .grow{flex:1;min-width:0}
+.row .grow div:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row.tap{cursor:pointer}
+.chev{color:#5a5a5e}
+.btn{display:block;width:100%;padding:14px;border-radius:13px;background:var(--acc);color:#fff;font-weight:600;font-size:16px;text-align:center}
+.btn.sec{background:var(--card2);color:var(--acc)}
+.btn.red{background:var(--red)}
+.btn.sm{padding:9px 12px;font-size:14px;width:auto;display:inline-block}
+.seg{display:flex;background:#1c1c1e;border-radius:10px;padding:2px;gap:2px}
+.seg button{flex:1;padding:7px 4px;border-radius:8px;font-size:13px;font-weight:600;color:#c7c7cc}
+.seg button.on{background:#636366;color:#fff}
+.chips{display:flex;gap:7px;flex-wrap:wrap}
+.chip{padding:6px 11px;border-radius:999px;background:var(--card2);font-size:13px;color:#d1d1d6}
+.chip.on{background:var(--acc);color:#fff}
+.badge{font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px;letter-spacing:.4px;cursor:pointer;white-space:nowrap}
+.b-device{background:rgba(255,214,10,.15);color:#ffd60a}
+.b-phone{background:rgba(10,132,255,.18);color:#64b5ff}
+.b-sd{background:rgba(255,255,255,.1);color:#ccc}
+.b-both{background:rgba(48,209,88,.16);color:#4ce37a}
+.tg{width:51px;height:31px;border-radius:16px;background:#39393d;position:relative;cursor:pointer;flex:none;transition:background .2s}
+.tg:after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;transition:left .2s;box-shadow:0 2px 4px rgba(0,0,0,.3)}
+.tg.on{background:var(--green)}
+.tg.on:after{left:22px}
+.search{width:100%;background:#1c1c1e;border:0;border-radius:10px;padding:9px 12px;color:#fff;outline:none;margin-bottom:10px}
+.field{width:100%;background:#2c2c2e;border:0;border-radius:10px;padding:10px 12px;color:#fff;outline:none}
+.meter{height:6px;border-radius:3px;background:#2c2c2e;overflow:hidden}
+.meter i{display:block;height:100%;border-radius:3px}
+
+/* remotes */
+.rpad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.rb{background:#2c2c2e;border-radius:14px;padding:13px 6px;font-weight:600;font-size:14px;transition:transform .08s,background .15s}
+.rb:active{transform:scale(.94);background:#3a3a3c}
+.rb.pw{background:rgba(255,69,58,.2);color:#ff6b61}
+.rb.ok{border-radius:50%;aspect-ratio:1;background:#3a3a3c}
+.rb.flash{background:var(--acc)!important;color:#fff}
+.dpad{display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(3,64px);gap:6px;justify-content:center;margin:6px 0 14px}
+.dpad .rb{padding:0}
+.rock{display:flex;gap:10px;margin-bottom:12px}
+.rock>div{flex:1;background:#2c2c2e;border-radius:16px;display:flex;flex-direction:column;align-items:center;overflow:hidden}
+.rock button{width:100%;padding:12px 0;font-size:20px;font-weight:600}
+.rock span{font-size:11px;color:#8e8e93;padding:2px}
+.colors{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:8px 0 14px}
+.colors button{aspect-ratio:1;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(255,255,255,.15)}
+.actemp{text-align:center;font-size:64px;font-weight:200;margin:6px 0}
+
+/* finder */
+.gauge{width:230px;height:230px;border-radius:50%;margin:10px auto 14px;display:flex;align-items:center;justify-content:center;transition:background .25s}
+.gauge>div{width:190px;height:190px;border-radius:50%;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.gauge .lbl{font-size:24px;font-weight:800;letter-spacing:.5px}
+.radar{width:200px;height:200px;margin:8px auto 16px;border-radius:50%;position:relative;background:radial-gradient(circle,rgba(255,122,26,.10) 0 1px,transparent 2px) 0 0/20px 20px,#0b0b0d;border:1px solid #2c2c2e;overflow:hidden}
+.radar:before,.radar:after{content:"";position:absolute;inset:25%;border:1px solid #2c2c2e;border-radius:50%}
+.radar:after{inset:45%}
+.sweep{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,rgba(255,122,26,.45),transparent 70deg);animation:spin 2s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* terminal */
+.term{background:#000;border:1px solid #2c2c2e;border-radius:12px;font:12px/1.45 "JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace;padding:10px;height:520px;display:flex;flex-direction:column}
+#tout{flex:1;overflow-y:auto;white-space:pre-wrap;word-break:break-word;scrollbar-width:none}
+#tout .cmd{color:#7ee787}
+#tout .err{color:#ff7b72}
+#tout .dim{color:#8b949e}
+#tout .acc{color:#ffa657}
+.tin{display:flex;gap:6px;border-top:1px solid #1c1c1e;padding-top:8px;margin-top:6px}
+.tin span{color:#7ee787}
+.tin input{flex:1;background:none;border:0;color:#fff;outline:none;font:inherit}
+
+/* overlays */
+.volhud{position:absolute;left:10px;top:150px;width:12px;height:150px;border-radius:7px;background:rgba(60,60,64,.85);overflow:hidden;opacity:0;transition:opacity .25s;z-index:70;display:flex;align-items:flex-end}
+.volhud.on{opacity:1}
+.volhud div{width:100%;background:#fff;transition:height .1s}
+.ptoast{position:absolute;top:58px;left:50%;transform:translate(-50%,-150px);opacity:0;background:rgba(40,40,44,.96);border-radius:22px;padding:10px 16px;font-size:13.5px;font-weight:600;z-index:80;transition:transform .35s cubic-bezier(.2,.9,.3,1.2);max-width:330px;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.ptoast.on{transform:translate(-50%,0);opacity:1}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#1c1c1e;border-radius:22px 22px 0 0;padding:10px 18px 40px;transform:translateY(105%);transition:transform .3s cubic-bezier(.2,.9,.3,1);z-index:75;box-shadow:0 -10px 40px rgba(0,0,0,.6)}
+.sheet.on{transform:none}
+.sheet .grab{width:36px;height:5px;border-radius:3px;background:#48484a;margin:0 auto 12px}
+.ovl{position:absolute;inset:0;z-index:85;display:none}
+.ovl.on{display:flex}
+.alarm{flex-direction:column;align-items:center;justify-content:center;text-align:center;animation:flashbg .5s steps(2) infinite;padding:30px}
+@keyframes flashbg{0%{background:#d70015}50%{background:#1a0000}}
+.alarm h2{font-size:40px;margin:10px 0 6px;font-weight:900;letter-spacing:1px}
+.callscr{flex-direction:column;align-items:center;justify-content:space-between;padding:90px 30px 70px;background:linear-gradient(180deg,#3b4a5c,#12161c)}
+.callbtns{display:flex;justify-content:space-between;width:100%;padding:0 20px}
+.cbtn{width:74px;height:74px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff}
+.flashw{background:#fff;animation:fadeout .5s forwards}
+@keyframes fadeout{to{opacity:0}}
+
+/* ---------- BLE link column ---------- */
+.link{width:250px}
+.lstat{background:#121620;border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%;font-size:12.5px}
+.lstat b{font-size:13.5px}
+.wire{width:100%;height:18px;position:relative;margin:4px 0}
+.wire:before{content:"";position:absolute;left:0;right:0;top:8px;height:2px;background:repeating-linear-gradient(90deg,#2d3446 0 6px,transparent 6px 10px)}
+.wire.off:before{background:repeating-linear-gradient(90deg,#3a1f22 0 6px,transparent 6px 10px)}
+.pdot{position:absolute;top:4px;width:10px;height:10px;border-radius:50%;box-shadow:0 0 10px currentColor}
+.pdot.p2e{color:#0a84ff;background:#0a84ff;animation:goR .55s linear forwards}
+.pdot.e2p{color:#ff7a1a;background:#ff7a1a;animation:goL .55s linear forwards}
+@keyframes goR{from{left:0}to{left:calc(100% - 10px)}}
+@keyframes goL{from{left:calc(100% - 10px)}to{left:0}}
+.log{width:100%;background:#0d1017;border:1px solid var(--line);border-radius:12px;padding:8px;height:520px;overflow:hidden;font:11px/1.35 "JetBrains Mono","SF Mono",ui-monospace,monospace}
+.pk{display:flex;gap:6px;padding:4px 4px;border-radius:6px;animation:pkin .3s}
+.pk code{word-break:break-all;color:#c9d1d9}
+.pk.p2e .ar{color:#0a84ff}
+.pk.e2p .ar{color:#ff7a1a}
+.pk.p2e{background:rgba(10,132,255,.06)}
+.pk.e2p{background:rgba(255,122,26,.06)}
+@keyframes pkin{from{opacity:0;transform:translateY(-4px)}}
+.legend{font-size:11px;color:var(--mute);display:flex;gap:12px}
+
+/* ---------- T-Embed ---------- */
+.ebody{width:320px;height:500px;border-radius:38px;background:linear-gradient(160deg,#30343b 0%,#1b1d22 55%,#141519 100%);border:2px solid #3d424c;position:relative;box-shadow:inset 0 2px 0 rgba(255,255,255,.06),0 40px 80px rgba(0,0,0,.6)}
+.ebody:before{content:"";position:absolute;inset:8px;border-radius:31px;border:1px solid rgba(255,255,255,.03);pointer-events:none}
+.bezel{position:absolute;top:30px;left:50%;transform:translateX(-50%);width:286px;height:158px;background:#050506;border-radius:10px;padding:6px 7px;box-shadow:inset 0 0 0 1px #222}
+.escreen{width:320px;height:170px;transform:scale(.85);transform-origin:0 0;background:#000;position:relative;overflow:hidden;font:13px/1.3 "JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace;color:#e6e6e6}
+.brand{position:absolute;top:198px;width:100%;text-align:center;font-size:10px;letter-spacing:3px;color:#5d636e;font-weight:700}
+.sidebtn{position:absolute;left:-7px;top:240px;width:9px;height:54px;border-radius:4px;background:#4a4f59;cursor:pointer}
+.sidebtn:hover{background:var(--acc)}
+.sidelbl{position:absolute;left:10px;top:258px;font-size:9px;color:#5d636e;letter-spacing:1px;writing-mode:vertical-rl;transform:rotate(180deg)}
+.knobwrap{position:absolute;left:50%;top:222px;width:210px;height:210px;margin-left:-105px}
+.led{position:absolute;left:50%;top:50%;width:12px;height:12px;margin:-6px;border-radius:50%;background:#222;transform:rotate(var(--a)) translateY(-86px)}
+.knob{position:absolute;left:50%;top:50%;width:124px;height:124px;margin:-62px;border-radius:50%;background:repeating-conic-gradient(#2a2d33 0 4deg,#202227 4deg 8deg);box-shadow:0 8px 20px rgba(0,0,0,.6),inset 0 0 0 10px #1b1d21,inset 0 0 0 11px #34373e;cursor:pointer}
+.knob:active{transform:scale(.97)}
+.grip{position:absolute;inset:14px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#3c4048,#1d1f23);transition:transform .12s}
+.grip:after{content:"";position:absolute;left:50%;top:8px;width:4px;height:16px;margin-left:-2px;border-radius:2px;background:var(--acc)}
+.rot{position:absolute;top:50%;margin-top:-17px;width:34px;height:34px;border-radius:50%;background:#262930;color:#9aa1ad;font-size:17px;border:1px solid #363a43}
+.rot:hover{color:#fff;border-color:var(--acc)}
+.rot.l{left:-38px}.rot.r{right:-38px}
+.usbc{position:absolute;bottom:-3px;left:50%;width:44px;height:7px;margin-left:-22px;border-radius:4px;background:#0c0c0e;border:1px solid #444}
+.antnote{position:absolute;bottom:14px;width:100%;text-align:center;font-size:9.5px;color:#4d525c;letter-spacing:1px}
+
+/* T-Embed screen content */
+.esb{display:flex;justify-content:space-between;padding:3px 7px;background:#16121f;color:#c9b3ff;font-size:11px;border-bottom:1px solid #2a2140}
+.ebd{position:absolute;top:21px;left:0;right:0;bottom:0;padding:6px 10px}
+.car{display:flex;align-items:center;justify-content:space-between;height:112px;padding:0 6px}
+.car .side{color:#4b4b55;width:50px;text-align:center}
+.car .mid{text-align:center;flex:1}
+.car .nm{font-size:16px;font-weight:700;margin-top:2px}
+.edots{display:flex;gap:4px;justify-content:center}
+.edots i{width:5px;height:5px;border-radius:50%;background:#333}
+.edots i.on{background:#c9b3ff}
+.ec{text-align:center}
+.big{font-size:26px;font-weight:800;margin:4px 0 6px}
+.ebar{height:12px;background:#1c1c22;border:1px solid #333;margin:4px 0}
+.ebar i{display:block;height:100%}
+.hint{color:#9a9aa6;font-size:11.5px;margin-top:6px}
+.lst div{padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lst .s{background:#c9b3ff;color:#000}
+.ebars{display:flex;align-items:flex-end;gap:3px;height:118px;padding-top:6px}
+.ebars i{flex:1;background:linear-gradient(0deg,#bf5af2,#ff7a1a);min-height:2px}
+.etoast{position:absolute;left:12px;right:12px;bottom:12px;background:#0d0d12;border:2px solid;padding:6px 9px;display:flex;flex-direction:column;animation:pkin .2s;z-index:3}
+.etoast span{color:#aaa;font-size:11.5px}
+
+.elist{font-size:13px}
+.elist div{padding:1px 6px;height:19px;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:6px}
+.elist .s{color:#000;font-weight:700}
+.escroll{position:absolute;right:3px;top:8px;bottom:8px;width:3px;background:#222}
+.escroll i{position:absolute;left:0;right:0;background:var(--bc)}
+.egrid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.egrid div{display:flex;flex-direction:column;align-items:center;justify-content:center;height:66px;border:1px solid #2a2a30;border-radius:5px;font-size:9.5px;gap:3px;color:#888;text-align:center}
+.qr{display:grid;grid-template-columns:repeat(25,5px);border:6px solid #fff}
+.qr i{width:5px;height:5px}
+/* sim panel */
+.sim{width:320px;background:#121620;border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:12.5px}
+.sim h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:var(--mute)}
+.sim label{display:flex;justify-content:space-between;color:#c7cbd6;margin-top:8px}
+.sim input[type=range]{width:100%;accent-color:var(--acc)}
+.sim .sb{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.sim .sb button{background:#1d2230;border:1px solid #2e3546;border-radius:8px;padding:6px 9px;font-size:12px}
+.sim .sb button:hover{border-color:var(--acc)}
+.sim .sb button.on{background:rgba(255,122,26,.18);border-color:var(--acc);color:#ffb37a}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Embed<span>Link</span> — design emulator</h1>
+  <p>iPhone app ⇄ BLE ⇄ T-Embed CC1101 Plus. Everything is clickable. T-Embed: scroll on the knob or <kbd>←</kbd><kbd>→</kbd> to rotate, <kbd>Enter</kbd> / click knob to select, <kbd>Esc</kbd> / side button for back.</p>
+</div>
+
+<div class="stage">
+  <section class="col">
+    <div class="cap">iPhone · EmbedLink (sideloaded)</div>
+    <div class="iphone"><div class="screen" id="pscreen">
+      <div class="island"></div>
+      <div class="micdot" id="micdot"></div>
+      <div class="status"><span id="clock">9:41</span>
+        <span class="sicons">
+          <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#fff"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#fff"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#fff"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#fff"/></svg>
+          <span style="font-size:13px">5G</span>
+          <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="#fff" opacity=".4"/><rect x="2" y="2" width="16" height="9" rx="2" fill="#fff"/><rect x="25" y="4.5" width="1.5" height="4" rx=".75" fill="#fff" opacity=".4"/></svg>
+        </span>
+      </div>
+      <div class="content" id="pcontent"></div>
+      <div class="tabbar" id="tabbar"></div>
+      <div class="volhud" id="volhud"><div id="volfill"></div></div>
+      <div class="ptoast" id="ptoast"></div>
+      <div class="sheet" id="sheet"></div>
+      <div class="ovl" id="ovl"></div>
+      <div class="homebar"></div>
+    </div></div>
+  </section>
+
+  <section class="col link">
+    <div class="cap">Bluetooth LE link</div>
+    <div class="lstat" id="lstat"></div>
+    <div class="wire" id="wire"></div>
+    <div class="legend"><span><span class="dot" style="background:#0a84ff"></span>phone → T-Embed</span><span><span class="dot" style="background:#ff7a1a"></span>T-Embed → phone</span></div>
+    <div class="log" id="log"></div>
+  </section>
+
+  <section class="col">
+    <div class="cap">LilyGO T-Embed CC1101 Plus · modded Bruce</div>
+    <div class="ebody">
+      <div class="sidebtn" data-act="embBack" title="Back (Esc)"></div>
+      <div class="sidelbl">BACK</div>
+      <div class="bezel"><div class="escreen" id="escreen"></div></div>
+      <div class="brand">T-EMBED · CC1101 PLUS</div>
+      <div class="knobwrap" id="knobwrap">
+        <button class="rot l" data-act="rot" data-arg="-1" title="Rotate left (←)">⟲</button>
+        <button class="rot r" data-act="rot" data-arg="1" title="Rotate right (→)">⟳</button>
+        <div class="knob" id="knob" data-act="embClick" title="Click (Enter) · scroll to rotate"><div class="grip" id="grip"></div></div>
+      </div>
+      <div class="antnote">INTERNAL ANTENNAS · 2.4G + SUB-GHz</div>
+      <div class="usbc"></div>
+    </div>
+    <div class="sim" id="sim"></div>
+  </section>
+</div>
+
+<script>
+/* ================= helpers ================= */
+const $=s=>document.querySelector(s);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const hx=n=>'0x'+n.toString(16).toUpperCase().padStart(2,'0');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const now=()=>performance.now();
+const hexb=n=>Array.from({length:n},()=>Math.floor(Math.random()*256).toString(16).toUpperCase().padStart(2,'0')).join(':');
+
+const ICONS={
+ phone:'<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18.5h2"/>',
+ radar:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/><path d="M12 12l6.3-6.3"/>',
+ knob:'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v6"/><path d="M3 20l2-2M21 20l-2-2"/>',
+ bars:'<path d="M4 20v-8M8 20V5M12 20v-11M16 20V8M20 20v-5"/>',
+ remote:'<rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.6"/><path d="M10 12h4M10 15h4M10 18h4"/>',
+ wave:'<path d="M2 12c2-7 4-7 5 0s3 7 5 0 3-7 5 0 3 7 5 0"/>',
+ nfc:'<path d="M7 8.5a5 5 0 010 7M10.5 6a9 9 0 010 12M14 3.5a13 13 0 010 17"/>',
+ pin:'<path d="M12 22s7-7 7-12a7 7 0 10-14 0c0 5 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/>',
+ call:'<path d="M5 3.5h4l2 5-2.5 1.5a11 11 0 005 5l1.5-2.5 5 2v4a2 2 0 01-2 2A16.5 16.5 0 013 5.5a2 2 0 012-2z"/>',
+ link:'<path d="M7 7l10 10-5 5V2l5 5L7 17"/>',
+ home:'<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>',
+ term:'<rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M6 9l3 3-3 3M12 15h5"/>',
+ gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ chev:'<path d="M9 6l6 6-6 6"/>',
+ back:'<path d="M15 5l-7 7 7 7"/>',
+ cam:'<path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13" r="4"/>',
+ mic:'<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v4"/>',
+ folder:'<path d="M3 6h6l2 2h10v11H3z"/>',
+ wifi:'<path d="M2 9a15 15 0 0120 0M5 12.5a10 10 0 0114 0M8.5 16a5 5 0 017 0"/><circle cx="12" cy="19.5" r="1"/>',
+ nrf:'<path d="M12 21V9M8 5.5a6 6 0 018 0M5 2.5a10 10 0 0114 0"/><circle cx="12" cy="9" r="1.5"/>',
+ lora:'<path d="M12 22V10M9 22l3-12 3 12M7 7a7 7 0 0110 0M4 4a11 11 0 0116 0"/>',
+ fm:'<rect x="3" y="8" width="18" height="13" rx="2"/><circle cx="8" cy="14.5" r="3"/><path d="M14 13h4M14 16h4M6 8l12-5"/>',
+ eth:'<rect x="4" y="5" width="16" height="13" rx="1.5"/><path d="M8 18v3h8v-3M8 9v3M11 9v3M13 9v3M16 9v3"/>',
+ js:'<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+ others:'<circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/>',
+ wire:'<path d="M9 2v6M15 2v6M7 8h10v4a5 5 0 01-10 0zM12 17v5"/>',
+};
+const ico=(k,s=24,w=1.8)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
+
+/* ================= data ================= */
+const mk=a=>a.map(([n,c,col])=>({n,c,col}));
+const REMOTES={
+ lg:{name:'LG TV',file:'LG_TV.ir',kind:'tv',proto:'NEC',addr:0x04,btns:mk([['Power',0x08],['Input',0x0B],['Mute',0x09],['Up',0x40],['Down',0x41],['Left',0x07],['Right',0x06],['OK',0x44],['Back',0x28],['Home',0x7C],['Vol+',0x02],['Vol-',0x03],['Ch+',0x00],['Ch-',0x01],['Netflix',0x56]])},
+ samsung:{name:'Samsung TV',file:'Samsung_TV.ir',kind:'tv',proto:'Samsung32',addr:0x07,btns:mk([['Power',0x02],['Input',0x01],['Mute',0x0F],['Up',0x60],['Down',0x61],['Left',0x65],['Right',0x62],['OK',0x68],['Back',0x58],['Home',0x79],['Vol+',0x07],['Vol-',0x0B],['Ch+',0x12],['Ch-',0x10]])},
+ daikin:{name:'Daikin AC',file:'Daikin_AC.ir',kind:'ac',proto:'RAW',addr:0,btns:mk([['Power',1],['Temp+',2],['Temp-',3],['Mode',4],['Fan',5],['Swing',6]])},
+ strip:{name:'LED Strip',file:'LED_Strip.ir',kind:'led',proto:'NEC',addr:0x00,btns:mk([['On',0x40],['Off',0x41],['Red',0x58,'#ff3b30'],['Green',0x59,'#34c759'],['Blue',0x45,'#0a84ff'],['White',0x44,'#ffffff'],['Orange',0x54,'#ff9500'],['Cyan',0x55,'#5ac8fa'],['Purple',0x49,'#af52de'],['Pink',0x4D,'#ff2d55'],['Bright+',0x5C],['Bright-',0x5D],['Flash',0x4F],['Fade',0x47]])},
+};
+const IRDB=[['Sony','Bravia TV','tv'],['Philips','Ambilight TV','tv'],['TCL','Roku TV','tv'],['Hisense','VIDAA TV','tv'],['Panasonic','Viera TV','tv'],['Epson','Projector','gen'],['Mitsubishi','Heavy AC','ac'],['LG','Dual Inverter AC','ac'],['Govee','LED Strip','led'],['Bose','SoundTouch','gen'],['Xiaomi','Smart Fan','gen'],['Apple','TV Remote','tv'],['Denon','AVR Receiver','gen'],['Dyson','Pure Cool','gen'],['Samsung','Soundbar','gen'],['Toshiba','Fire TV','tv']];
+const GENBTNS={tv:[['Power',0x08],['Input',0x0B],['Mute',0x09],['Up',0x40],['Down',0x41],['Left',0x07],['Right',0x06],['OK',0x44],['Back',0x28],['Home',0x7C],['Vol+',0x02],['Vol-',0x03],['Ch+',0x00],['Ch-',0x01]],ac:[['Power',1],['Temp+',2],['Temp-',3],['Mode',4],['Fan',5],['Swing',6]],led:REMOTES.strip.btns.map(b=>[b.n,b.c,b.col]),gen:[['Power',0x10],['Vol+',0x11],['Vol-',0x12],['Mode',0x13],['Timer',0x14],['Speed',0x15]]};
+
+const BT_POOL=[
+ {id:'airpods',name:'AirPods Pro',e:'🎧',d:7},
+ {id:'watch',name:'Apple Watch',e:'⌚',d:3},
+ {id:'tile',name:'Tile Mate (keys)',e:'🔑',d:9.5},
+ {id:'ctrl',name:'DualSense',e:'🎮',d:5},
+ {id:'jbl',name:'JBL Flip 6',e:'🔊',d:11},
+ {id:'tv',name:'[LG] webOS TV',e:'📺',d:14},
+ {id:'unk',name:'Unknown 4C:00:…',e:'❔',d:19},
+];
+const SSIDS=['TP-Link_3F2A','FRITZ!Box 7590 KQ','Vodafone-8C21','eduroam','Starbucks WiFi','DIRECT-7B-HP Laser','NETGEAR47','Galaxy A54 1E3F','xfinitywifi','Pretty Fly for a WiFi','FBI Surveillance Van','Bill Wi the Science Fi','Linksys00042','HUAWEI-B535-9A1C','Guest','KPN_5G_44F0','Tell My WiFi Love Her','ASUS_RT-AX88','Hotel Lobby','iPhone (2)','Ring Setup 3A','SKY8C7E1','Free Public WiFi','Mom Use This One','Pixel_6823','DLink-Home','CasaWifi','Office-IoT','Printer-Setup','Lan Solo','The LAN Before Time','ESP_8F12A0'];
+
+
+
+/* ================= state ================= */
+const S={
+ connected:true,tab:'home',page:null,openRemote:null,storage:'both',vol:.45,playing:true,keepAlive:true,sound:true,
+ phoneDist:1.2,leash:false,leashM:8,leashFired:false,alarmSound:'siren',autoWalk:false,
+ subFreq:'433.92',nfcLast:null,nfcUrl:'instagram.com/yourhandle',
+ vizOn:false,vizMode:'pulse',vizIr:false,knobMode:'volume',callName:'Mom',acTemp:22,ledManual:null,
+ finder:{scanning:false,devices:[],target:null,dist:7,heat:0,hist:[]},
+ wd:{on:false,nets:[],xp:0,pos:{x:0,y:0},dir:0,trail:[],ach:[],lastNew:0},
+ fs:[
+  {name:'LG_TV.ir',type:'ir',where:'both',rid:'lg'},
+  {name:'Samsung_TV.ir',type:'ir',where:'phone',rid:'samsung'},
+  {name:'Daikin_AC.ir',type:'ir',where:'phone',rid:'daikin'},
+  {name:'LED_Strip.ir',type:'ir',where:'device',rid:'strip'},
+  {name:'Garage_433.sub',type:'sub',where:'both',meta:'433.92MHz · Princeton 24bit',size:1420},
+  {name:'Doorbell.sub',type:'sub',where:'phone',meta:'433.92MHz · EV1527',size:980},
+  {name:'Gym_Badge.nfc',type:'nfc',where:'phone',meta:'MIFARE Classic 1K'},
+  {name:'hello.js',type:'js',where:'device',meta:'Bruce JS',size:310},
+  {name:'snake.js',type:'js',where:'phone',meta:'Bruce JS game',size:2400},
+  {name:'hello_world.txt',type:'txt',where:'device',meta:'DuckyScript',size:120},
+  {name:'wardrive_2026-11-28.csv',type:'wd',where:'phone',meta:'WiGLE CSV · 412 networks'},
+ ],
+ sd:false,wifiOn:false,bc:'#b46cff',notifs:[],
+ cfg:{sound:true,instaboot:false,wifiStartup:false,bleapi:true,sshlog:false,gpsPhone:true,bri:100,dim:'30s',layout:'Carousel',uicolor:'Purple',theme:'Default',ledcolor:'Purple',ledfx:'Breathe',ledbri:100,vol:75,freq:'433.92',rfmod:'CC1101 (SPI)',irrep:1,baud:9600,rfidmod:'PN532 on I2C',lorafreq:'868',kbd:'us'},
+ act:[],term:[],thist:[],thi:0,pending:null,saveWhere:'both',learnN:1,capN:1,irSearch:'',
+};
+const E={stack:[],sel:0,app:null,sleep:false,angle:0,toast:null,fx:null,sub:{state:'idle'},nfc:{state:'idle'},ringing:false,booting:0,batt:87};
+const viz={bands:new Array(16).fill(0),energy:0,lastPh:0,beat:0};
+
+/* ================= audio ================= */
+let AC=null;
+function ac(){try{if(!AC)AC=new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume()}catch(e){}return AC}
+function beep(f=880,d=.05,v=.08,type='square'){if(!S.sound||!AC)return;const c=AC,o=c.createOscillator(),g=c.createGain();o.type=type;o.frequency.value=f;g.gain.setValueAtTime(v,c.currentTime);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+d);o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+d+.02)}
+let siren=null,voiceIv=null,ringIv=null;
+function sirenStart(kind){if(!S.sound||siren||!ac())return;const c=AC,o=c.createOscillator(),g=c.createGain(),l=c.createOscillator(),lg=c.createGain();o.type=kind==='horn'?'square':'sawtooth';o.frequency.value=kind==='horn'?440:900;l.frequency.value=kind==='horn'?3:1.3;lg.gain.value=kind==='horn'?60:380;l.connect(lg).connect(o.frequency);g.gain.value=.03+.1*S.vol;o.connect(g).connect(c.destination);o.start();l.start();siren={o,l,g}}
+function sirenStop(){if(siren){try{siren.o.stop();siren.l.stop()}catch(e){}siren=null}clearInterval(voiceIv);voiceIv=null;try{speechSynthesis.cancel()}catch(e){}}
+function say(t){if(!S.sound)return;try{const u=new SpeechSynthesisUtterance(t);u.rate=1.15;u.pitch=1.4;u.volume=1;speechSynthesis.speak(u)}catch(e){}}
+
+/* ================= BLE packet log ================= */
+function pkt(dir,txt){
+ if(!S.connected && !/^(link|adv)/.test(txt))return;
+ const log=$('#log'),li=document.createElement('div');li.className='pk '+dir;
+ li.innerHTML=`<span class="ar">${dir==='p2e'?'→':'←'}</span><code>${esc(txt)}</code>`;
+ log.prepend(li);while(log.children.length>34)log.lastChild.remove();
+ const d=document.createElement('div');d.className='pdot '+dir;$('#wire').appendChild(d);setTimeout(()=>d.remove(),600);
+}
+function requireLink(){if(!S.connected){phoneToast('⚠️ T-Embed not connected');return false}return true}
+function logAct(t){S.act.unshift({t,time:new Date().toTimeString().slice(0,5)});S.act.length=Math.min(S.act.length,6)}
+
+/* ================= T-Embed effects ================= */
+function embToast(title,sub,color='#c9b3ff',ms=1800){E.toast={title,sub,color,until:now()+ms};embDraw()}
+function ledFx(color,ms=700,kind='flash'){E.fx={color,until:now()+ms,dur:ms,kind}}
+function linkRssi(){return Math.round(-42-21*Math.log10(Math.max(S.phoneDist,.3))+rnd(-2,2))}
+function rssiAt(d){return Math.round(-45-22*Math.log10(Math.max(d,.2))+rnd(-3,3))}
+const heatOf=r=>clamp((r+92)/50,0,1);
+const heatCol=q=>`hsl(${Math.round(220-220*q)},95%,55%)`;
+const heatLbl=q=>q>.86?'ON TOP OF IT':q>.7?'HOT':q>.55?'WARM':q>.4?'LUKEWARM':q>.25?'COLD':'FREEZING';
+
+/* ================= Bruce menu tree =================
+   Mirrors BruceDevices/firmware src/core/menu_items/* for the lilygo-t-embed-cc1101 build
+   (non-LITE, ESP32-S3, HAS_RGB_LED, HAS_SPEAKER, HAS_MICROPHONE, USB_as_HID, PN532).
+   Items flagged ip:1 are the ONLY additions: iPhone-related. Shown in blue on the device. */
+const MM={n:'Main Menu',mm:1},BK={n:'Back',bk:1};
+const L=(n,kids,o={})=>({n,kids,...o});
+const X=(n,k,o={})=>({n,k,...o});
+const RUN=(n,s,u,o={})=>X(n,'run',{s,u,...o});
+const INFO=(n,...lines)=>X(n,'info',{lines});
+const SPEC=(n,c,lbl='')=>X(n,'spec',{c,lbl});
+const SCAN=(n,src,o={})=>X(n,'scan',{src,...o});
+const TG=(key,fn,o={})=>({tg:key,fn,...o});
+const PICK=(n,key,vals,o={})=>L(n,[...vals.map(v=>({n:String(v),pick:key,val:v})),BK],o);
+const NOHW=(n,hw)=>INFO(n,hw+' not detected','','Connect the module and','set its pins in Config.');
+const COLORS={Purple:'#b46cff',Red:'#ff3b30',Green:'#30d158',Blue:'#0a84ff',White:'#ffffff',Orange:'#ff9500',Cyan:'#5ac8fa',Pink:'#ff2d55'};
+const IPC='#5ac8fa';
+const TARGET=n=>L(n,[INFO('Information','SSID: '+n,'BSSID: '+hexb(6),'CH: '+pick([1,6,11])+' · WPA2'),RUN('Deauth','Deauthing '+n,'frames'),RUN('Capture Handshake','Waiting for EAPOL','pkts'),RUN('Clone Portal','Cloned portal up','creds'),RUN('Deauth+Clone','Deauth + portal','creds'),RUN('Deauth+Clone+Verify','Deauth + portal + verify','creds'),MM]);
+const TREE=L('Main Menu',[
+ L('WiFi',[
+  SCAN('Connect to Wifi','wifi',{then:'connect'}),
+  RUN('Start WiFi AP','AP "BruceNet" · 172.0.0.1','clients',{rate:.05}),
+  L('Wifi Atks',[SCAN('Target Atks','wifi',{then:'target'}),RUN('Karma Attack','Answering probe requests','probes',{rate:.8}),
+   L('Beacon SPAM',[RUN('Funny SSID','Funny SSIDs','beacons'),RUN('Ricky Roll','Never gonna give you up','beacons'),RUN('Random SSID','Random SSIDs','beacons'),RUN('Single SSID','Single SSID','beacons'),RUN('Custom SSIDs','SSIDs from file','beacons')]),
+   RUN('Deauth Flood','All channels','frames'),
+   L('Enhanced Deauth',[SCAN('Station Deauth (Single)','sta'),RUN('Deauth All Clients','All clients','frames'),RUN('Deauth Target List','Target list','frames'),BK]),MM]),
+  RUN('Evil Portal','Portal "Free WiFi" up','creds',{rate:.05}),
+  SCAN('NetCut','hosts'),
+  RUN('Listen TCP','Listening on port 4444','conns',{rate:.03}),
+  INFO('Client TCP','Host: _','Port: _','','[keyboard input]'),
+  RUN('SOCKS4 Proxy','SOCKS4 on port 1080','conns',{rate:.05}),
+  INFO('TelNET','Host: _','','[keyboard input]'),
+  INFO('SSH','Host: _','User: _','','[keyboard input]'),
+  RUN('Sniffer','Writing .pcap','pkts'),
+  SPEC('Channel Analyzer','#30d158','CH 1 → 13'),
+  RUN('Jam Detect','Watching for deauth','alerts',{rate:.02}),
+  RUN('SDR','ESP32-S3 SDR','samples'),
+  SCAN('Scan Hosts','hosts'),
+  INFO('Wireguard','Reading /wg.conf…','No config found'),
+  RUN('Responder','LLMNR / NBT-NS','hashes',{rate:.02}),
+  X('Brucegotchi','gotchi'),
+  SCAN('WiFite','wifi'),
+  INFO('WiFi Pass Recovery','Recover saved WiFi','passwords from flash'),
+  L('Config',[INFO('Change MAC','Current MAC:',hexb(6)),INFO('Add Evil Wifi','SSID: _','[keyboard input]'),INFO('Remove Evil Wifi','No evil wifis saved'),TG('sshlog',()=>S.cfg.sshlog?'SSH/Telnet Log OFF':'SSH/Telnet Log ON'),
+   L('Evil Wifi Settings',[INFO('Set Gateway IP','172.0.0.1'),INFO('Password Mode','Save only'),INFO('Rename /creds','/creds'),INFO('Allow /creds access','OFF'),INFO('Rename /ssid','/ssid'),INFO('Allow /ssid access','OFF'),INFO('Display endpoints','OFF'),BK]),BK]),
+  MM]),
+ L('BLE',[X('Media Cmds','stub'),SCAN('BLE Scan','ble'),RUN('iBeacon','Advertising iBeacon','adv'),X('Bad BLE','fs',{t:'txt'}),X('BLE Keyboard','stub'),
+  L('BLE Spam',['Apple Pairing Prompt','Apple Action Modal','Apple Not Your Device','Android Device Alert','Windows Swift Pair','Samsung BLE Spam','BLE Beacon Spam','Random / All'].map(n=>RUN(n,'Advertising','adv')).concat([BK])),
+  L('BLE Suite',['Quick Vulnerability Scan','Deep Device Profiling','FastPair Attack Suite','HFP (Hands-Free) Suite','Audio Suite','HID Attack Suite','Memory Corruption Suite','DoS Attacks','Payload Delivery','Testing Tools','Universal Attack Chain','BLE Sniffer'].map(n=>X(n,'stub')).concat([BK])),
+  RUN('Ninebot','Scanning for scooters','found',{rate:.03}),
+  X('Presenter mode','stub'),MM]),
+ L('RF',[X('Scan/copy','rfscan'),RUN('ProtoPirate','Decoding protocols','sigs',{rate:.2}),X('Record RAW','rfscan',{raw:1}),X('Custom SubGhz','fs',{t:'sub'}),
+  SPEC('Spectrum','#ffd60a','433.92 MHz'),SPEC('RSSI Spectrum','#ffd60a','300 – 928 MHz'),SPEC('SquareWave Spec','#ffd60a','433.92 MHz'),SPEC('Spectogram','#ffd60a','waterfall'),
+  RUN('Listen','AM demod','s'),RUN('Bruteforce','Sending codes','codes',{rate:6}),RUN('Jammer','CC1101 TX','s'),
+  L('Config',[INFO('RF TX Pin','CC1101 GDO0'),INFO('RF RX Pin','CC1101 GDO0'),PICK('RF Module','rfmod',['M5 RF433T/R','CC1101 (SPI)']),PICK('RF Frequency','freq',['315.00','433.92','868.35','915.00']),BK]),MM]),
+ L('NRF24',[NOHW('Information','NRF24'),NOHW('Spectrum','NRF24'),NOHW('MouseJack','NRF24'),NOHW('NRF Jammer','NRF24'),MM]),
+ L('LoRa',[NOHW('Chat','LoRa'),INFO('Change username','Username: bruce','[keyboard input]'),PICK('Change Frequency','lorafreq',['433','868','915']),MM]),
+ L('FM',[NOHW('Brdcast std','FM radio'),NOHW('Brdcast rsvd','FM radio'),NOHW('Brdcast stop','FM radio'),NOHW('FM Spectrum','FM radio'),NOHW('Hijack TA','FM radio'),MM]),
+ L('IR',[L('TV-B-Gone',[RUN('Region NA','Sending power codes','codes',{ir:1,rate:4}),RUN('Region EU','Sending power codes','codes',{ir:1,rate:4})]),X('Custom IR','fs',{t:'ir'}),X('IR Read','irread'),RUN('IR Jammer','38 kHz carrier','s',{ir:1}),
+  L('Config',[INFO('Ir TX Pin','GPIO 2'),INFO('Ir RX Pin','GPIO 1'),PICK('Ir TX Repeats','irrep',[0,1,2,3,5]),BK]),MM]),
+ L('Ethernet',[NOHW('Scan Hosts','W5500'),NOHW('DHCP Starvation','W5500'),NOHW('MAC Flooding','W5500'),MM]),
+ L('GPS',[L('Wardriving',[X('Scan WiFi Networks','wardrive',{m:'WiFi'}),X('Scan BLE Devices','wardrive',{m:'BLE'}),X('Scan Both','wardrive',{m:'WiFi+BLE'}),BK]),X('GPS Tracker','gpstrack'),
+  L('Config',[PICK('Baudrate','baud',[9600,38400,57600,115200]),INFO('GPS Pins','UART RX/TX'),TG('gpsPhone',()=>'GPS Source: '+(S.cfg.gpsPhone?'iPhone':'Module'),{ip:1}),BK]),MM]),
+ L('RFID',[X('Read tag','rfid'),RUN('Read EMV','Hold card near reader','tries',{rate:.5}),NOHW('Read 125kHz','125kHz reader'),X('SRIX Tool','stub'),RUN('Scan tags','Scanning for tags','tags',{rate:.1}),X('Load file','fs',{t:'nfc'}),RUN('Erase data','Hold tag to erase','s'),RUN('Emulate NDEF','Emulating NDEF tag','reads',{rate:.05}),X('Write NDEF','ndef'),X('Amiibolink','stub'),X('Chameleon','stub'),X('PN532 BLE','stub'),X('PN532 UART','stub'),
+  L('Config',[PICK('RFID Module','rfidmod',['PN532 on I2C','PN532 on SPI','PN532 I2C+SPI','RC522 SPI','ST25R3916 SPI']),INFO('Add MIF Key','Key: FFFFFFFFFFFF','[keyboard input]'),BK]),MM]),
+ L('Files',null,{dyn:()=>[...(S.sd?[X('SD Card','fs',{src:'sd'})]:[]),X('LittleFS','fs',{src:'device'}),X('iPhone','fs',{src:'phone',ip:1}),INFO('WebUI','Web UI started','http://172.0.0.1','user: admin'),
+  L('Connect',[X('Send File','stub'),X('Recv File','stub'),X('Send Cmds','stub'),X('Recv Cmds','stub'),BK]),RUN('Mass Storage','USB MSC mounted','s'),MM]}),
+ L('JS Interpreter',null,{title:'Scripts',dyn:()=>[...S.fs.filter(f=>f.type==='js'&&(f.where==='device'||f.where==='both'||(S.sd&&f.where==='sd'))).map(f=>X(f.name,'runjs',{f})),X('Load...','fs',{t:'js'}),MM]}),
+ X('Clock','clock'),
+ L('Others',[X('QRCodes','qr'),RUN('Megalodon','Shark game','fish',{rate:.7}),L('Microphone',[SPEC('Spectrum','#ff9f0a','T-Embed mic'),RUN('Record','Recording /rec.wav','s'),BK]),
+  L('BadUSB & HID',[X('BadUSB','fs',{t:'txt'}),X('USB Keyboard','stub'),X('USB Clicker','stub'),X('USB U2F','stub'),BK]),RUN('iButton','Touch iButton to reader','s'),MM]),
+ L('Wire Tools',[RUN('UART Terminal','115200 8N1','bytes',{rate:9}),SCAN('I2C Bus','i2c'),X('SPI Bus','stub'),RUN('JTAG Scanner','Scanning pin combos','combos',{rate:12}),X('Multimeter','stub'),MM]),
+ L('iPhone',[X('Find Phone','findphone',{ip:1}),X('Find Devices','finder',{ip:1}),X('Volume Knob','knob',{ip:1}),X('Camera Shutter','knob',{cam:1,ip:1}),X('Visualizer','viz',{ip:1}),X('Notifications','notifs',{ip:1}),X('Fake Call','call',{ip:1}),X('Phone Link','link',{ip:1}),MM],{ip:1}),
+ L('Config',[
+  L('Display & UI',[PICK('Brightness','bri',[100,75,50,25]),PICK('Dim Time','dim',['10s','30s','60s','Never']),X('Orientation','orient'),PICK('Menu Layout','layout',['Carousel','Grid']),PICK('UI Color','uicolor',Object.keys(COLORS)),PICK('UI Theme','theme',['Default']),BK]),
+  L('LED Config',[PICK('LED Color','ledcolor',Object.keys(COLORS)),PICK('LED Effect','ledfx',['Solid','Breathe','Rainbow','Chase','Off']),PICK('LED Brightness','ledbri',[100,75,50,25,10]),BK]),
+  L('Audio Config',[TG('sound',()=>'Sound: '+(S.cfg.sound?'ON':'OFF')),PICK('Sound Volume','vol',[100,75,50,25]),BK]),
+  L('System Config',[TG('instaboot',()=>'InstaBoot: '+(S.cfg.instaboot?'ON':'OFF')),TG('wifiStartup',()=>'WiFi Startup: '+(S.cfg.wifiStartup?'ON':'OFF')),INFO('Startup App','Startup App: None'),INFO('Hide/Show Apps','Toggle apps in main menu'),X('Clock','clock'),PICK('Keyboard Language: us','kbd',['us','pt-br','es','fr','de','it']),
+   L('Advanced',[L('Set Device pins',['I2C Finder','CC1101 Pins','NRF24  Pins','LoRa Pins','ST25R3916 Pins','W5500 Pins','SDCard Pins','I2C Pins','UART Pins','GPS Pins','BadUSB Pins','Speaker Pins','Mic Pins'].map(n=>INFO(n,'Pin config','[select pins]')).concat([BK])),
+    TG('bleapi',()=>'Toggle BLE API'),INFO('BadUSB/BLE','Keyboard layout: us'),INFO('BLE name','BLE name: Bruce','[keyboard input]'),INFO('Network Creds','No saved networks'),X('Factory Reset','stub'),BK]),BK]),
+  L('Power',[X('Deep Sleep','sleep'),X('Sleep','sleep'),X('Restart','restart'),X('Power Off','sleep'),BK]),
+  X('Install App Store','stub'),
+  X('About','about'),
+  MM]),
+]);
+const ICON_OF={WiFi:'wifi',BLE:'link',RF:'wave',NRF24:'nrf',LoRa:'lora',FM:'fm',IR:'remote',Ethernet:'eth',GPS:'pin',RFID:'nfc',Files:'folder','JS Interpreter':'js',Clock:'clock',Others:'others','Wire Tools':'wire',iPhone:'phone',Config:'gear'};
+
+/* ================= T-Embed navigation ================= */
+const kidsOf=n=>n.dyn?n.dyn():n.kids;
+const labelOf=it=>it.tg?it.fn():it.pick?it.n+(String(S.cfg[it.pick])===String(it.val)?' *':''):it.n;
+function openApp(node,extra={}){if(E.app&&E.app!==node){const h0=APP[E.app.k]||APP.stub;h0.exit&&h0.exit(E.app)}E.app={...node,...extra,t0:now(),sel:0};const h=APP[E.app.k]||APP.stub;h.enter&&h.enter(E.app);embDraw()}
+function closeApp(){const a=E.app;if(!a)return;const h=APP[a.k]||APP.stub;h.exit&&h.exit(a);E.app=null;embDraw()}
+function goMain(){if(E.app)closeApp();E.stack=[]}
+function onCfg(k){
+ if(k==='uicolor')S.bc=COLORS[S.cfg.uicolor];
+ if(k==='bri')$('#escreen').style.filter=`brightness(${S.cfg.bri/100})`;
+ if(k==='freq'){S.subFreq=S.cfg.freq;if(S.page==='subghz')renderPhone()}
+ if(k==='gpsPhone'&&S.connected)pkt('e2p','cfg gps.source='+(S.cfg.gpsPhone?'iphone':'module'));
+ if(k==='bleapi')embToast('BLE API',S.cfg.bleapi?'enabled':'disabled',S.bc,900);
+}
+function selectItem(it){
+ if(!it)return;
+ if(it.mm){goMain();return}
+ if(it.bk){E.stack.pop();return}
+ if(it.reopen){E.stack.pop();openApp(X('Clock','clock'));return}
+ if(it.tg){S.cfg[it.tg]=!S.cfg[it.tg];onCfg(it.tg);return}
+ if(it.pick){S.cfg[it.pick]=it.val;onCfg(it.pick);E.stack.pop();return}
+ if(it.kids||it.dyn){E.stack.push({node:it,sel:0});return}
+ openApp(it);
+}
+function listRot(len,sel,d){return len?(sel+d+len)%len:0}
+let lastVolPkt=0;
+function rot(d){
+ if(E.booting>now())return;if(E.sleep){E.sleep=false;embDraw();return}
+ E.angle+=d*22.5;$('#grip').style.transform=`rotate(${E.angle}deg)`;if(S.cfg.sound)beep(d>0?2400:2000,.012,.03);
+ if(E.app){const h=APP[E.app.k]||APP.stub;if(h.rot)h.rot(E.app,d);else if(h.list)E.app.sel=listRot(h.list(E.app).length,E.app.sel,d)}
+ else if(!E.stack.length)E.sel=listRot(TREE.kids.length,E.sel,d);
+ else{const top=E.stack[E.stack.length-1];top.sel=listRot(kidsOf(top.node).length,top.sel,d)}
+ embDraw();
+}
+function embClick(){
+ if(E.booting>now())return;if(E.sleep){E.sleep=false;embDraw();return}
+ if(S.cfg.sound)beep(1500,.03,.05);
+ if(E.app){const h=APP[E.app.k]||APP.stub;h.click&&h.click(E.app)}
+ else if(!E.stack.length)selectItem(TREE.kids[E.sel]);
+ else{const top=E.stack[E.stack.length-1];selectItem(kidsOf(top.node)[top.sel])}
+ embDraw();
+}
+function embBack(){
+ if(E.sleep){E.sleep=false;embDraw();return}
+ if(S.cfg.sound)beep(900,.03,.05);
+ if(E.app){const h=APP[E.app.k]||APP.stub;if(!h.back||h.back(E.app)!==false)closeApp()}
+ else E.stack.pop();
+ embDraw();
+}
+
+/* ================= T-Embed screen ================= */
+function ebar(q,c){return `<div class="ebar"><i style="width:${Math.round(clamp(q,0,1)*100)}%;background:${c}"></i></div>`}
+function listHTML(items,sel,lbl=labelOf,rows=7){
+ const s=clamp(sel-3,0,Math.max(0,items.length-rows)),vis=items.slice(s,s+rows);
+ const bar=items.length>rows?`<div class="escroll"><i style="top:${s/items.length*100}%;height:${rows/items.length*100}%"></i></div>`:'';
+ return `<div class="elist">${vis.map((it,k)=>{const on=s+k===sel,ip=it&&it.ip;return `<div class="${on?'s':''}" style="${on?`background:${ip?IPC:S.bc}`:ip?`color:${IPC}`:''}">${esc(lbl(it))}${ip&&!on?' ◆':''}</div>`}).join('')||'<div style="color:#777">(empty)</div>'}</div>${bar}`;
+}
+function mainHTML(){
+ const K=TREE.kids,n=K.length,c=K[E.sel];
+ if(S.cfg.layout==='Grid'){const pg=Math.floor(E.sel/8);return `<div class="egrid">${K.slice(pg*8,pg*8+8).map((it,i)=>{const on=pg*8+i===E.sel,col=it.ip?IPC:S.bc;return `<div style="${on?`border-color:${col};color:${col}`:''}">${ico(ICON_OF[it.n],26,2)}<span>${esc(it.n)}</span></div>`}).join('')}</div>`}
+ const p=K[(E.sel-1+n)%n],x=K[(E.sel+1)%n];
+ return `<div class="car"><div class="side">${ico(ICON_OF[p.n],30,2)}</div><div class="mid" style="color:${c.ip?IPC:S.bc}">${ico(ICON_OF[c.n],66,1.7)}<div class="nm">${esc(c.n)}</div></div><div class="side">${ico(ICON_OF[x.n],30,2)}</div></div><div class="hint" style="text-align:center;margin-top:0">${E.sel+1}/${n}${c.ip?' · <span style="color:'+IPC+'">added for iPhone</span>':''}</div>`;
+}
+let lastEmb=0;
+function embDraw(){
+ const el=$('#escreen');const t=now();el.style.setProperty('--bc',S.bc);
+ if(E.booting>t){el.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px"><div style="font-size:30px;font-weight:900;color:${S.bc};letter-spacing:4px">BRUCE</div><div style="color:#888;font-size:11px">booting${'.'.repeat(1+Math.floor(t/300)%3)}</div><div style="width:200px">${ebar(1-(E.booting-t)/2200,S.bc)}</div></div>`;return}
+ if(E.sleep){el.innerHTML='';return}
+ let title,b;
+ if(E.app){const h=APP[E.app.k]||APP.stub;title=E.app.title||E.app.n;b=h.draw(E.app,t)}
+ else if(!E.stack.length){title='BRUCE';b=mainHTML()}
+ else{const top=E.stack[E.stack.length-1];title=top.node.title||top.node.n;b=listHTML(kidsOf(top.node),top.sel)}
+ let toast='';if(E.toast&&t<E.toast.until)toast=`<div class="etoast" style="border-color:${E.toast.color}"><b style="color:${E.toast.color}">${esc(E.toast.title)}</b><span>${esc(E.toast.sub)}</span></div>`;
+ const d=new Date(),clk=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+ el.innerHTML=`<div class="esb" style="color:${S.bc};border-color:${S.bc}55"><span>${esc(String(title).toUpperCase().slice(0,22))}</span><span>${S.wifiOn?'<b style="color:#30d158">W</b> ':''}<b style="color:${S.connected?IPC:'#555'}" title="iPhone link">${S.connected?'':'·'}BT${S.connected?'●':'○'}</b> ${clk} ${E.batt}%</span></div><div class="ebd">${b}</div>${toast}`;
+}
+
+/* ================= T-Embed apps ================= */
+const spin=t=>'|/-\\'[Math.floor(t/120)%4];
+function genScan(src){
+ const r=()=>Math.round(rnd(-92,-38));
+ if(src==='wifi')return [...new Set(Array.from({length:10},()=>pick(SSIDS)))].map(s=>({n:s,r:r(),ch:pick([1,6,11,3,9,13])})).sort((a,b)=>b.r-a.r).map(o=>({n:o.n,l:`${o.n.slice(0,15).padEnd(15)} ${o.r} c${o.ch}`}));
+ if(src==='ble')return BT_POOL.map(d=>({n:d.name,l:`${d.name.slice(0,16).padEnd(16)} ${rssiAt(d.d)}`}));
+ if(src==='hosts')return [1,12,23,34,47,88,101].map(n=>({n:'192.168.1.'+n,l:`192.168.1.${n}`.padEnd(15)+' '+pick(['Apple','Espressif','TP-Link','Samsung','Raspberry','Intel','Google'])}));
+ if(src==='sta')return Array.from({length:5},()=>{const m=hexb(6);return {n:m,l:m}});
+ if(src==='i2c')return [{n:'0x24',l:'0x24  PN532 (NFC)'},{n:'0x55',l:'0x55  BQ27220 (fuel)'},{n:'0x6B',l:'0x6B  BQ25896 (charger)'}];
+ return [];
+}
+function fsFiles(src,t){return S.fs.filter(f=>(src==='sd'?f.where==='sd':src==='device'?(f.where==='device'||f.where==='both'):(f.where==='phone'||f.where==='both'))&&(!t||f.type===t))}
+const SRCNAME={sd:'SD Card',device:'LittleFS',phone:'iPhone'};
+const APP={
+ stub:{draw:a=>`<div class="ec" style="padding-top:14px"><div class="big" style="font-size:18px;color:${S.bc}">${esc(a.n)}</div><div class="hint">Stock Bruce feature, unchanged.</div><div class="hint">Not simulated in this mockup.</div><div class="hint">[esc] back</div></div>`},
+ info:{draw:a=>`<div class="lst" style="padding-top:2px">${a.lines.map(l=>`<div>${esc(l)||'&nbsp;'}</div>`).join('')}</div><div class="hint">[esc] back</div>`},
+ run:{draw:(a,t)=>{const s=(t-a.t0)/1000,rate=a.rate||(['beacons','frames','pkts','adv','samples'].includes(a.u)?37:1);const c=a.u==='s'?Math.floor(s)+'s':Math.floor(s*rate)+' '+a.u;
+  return `<div class="ec"><div style="color:${S.bc};font-weight:700;font-size:15px;margin-top:4px">${esc(a.n)}</div><div class="hint" style="margin-top:2px">${esc(a.s)}</div><div class="big">${c}</div><div class="hint">${spin(t)} running · [esc] stop</div></div>`}},
+ spec:{enter:a=>{a.b=new Array(40).fill(0)},draw:a=>{a.b=a.b.map((v,i)=>v+(clamp(rnd(0,1)**2.5+(Math.abs(i-20)<3?.4:0),0,1)-v)*.4);return `<div style="display:flex;justify-content:space-between;font-size:11px;color:${a.c}"><span>${esc(a.lbl)}</span><span>${Math.round(rnd(-95,-40))} dBm</span></div><div class="ebars" style="height:112px">${a.b.map(v=>`<i style="height:${Math.round(v*100)}%;background:${a.c}"></i>`).join('')}</div>`}},
+ scan:{enter:a=>{a.res=null;a.tm=setTimeout(()=>{a.res=genScan(a.src);embDraw()},1300)},exit:a=>clearTimeout(a.tm),list:a=>a.res||[],
+  draw:(a,t)=>a.res?listHTML(a.res,a.sel,x=>x.l,6)+`<div class="hint" style="margin-top:0">${a.res.length} found · [click] select</div>`:`<div class="ec" style="padding-top:40px">Scanning ${spin(t)}</div>`,
+  click:a=>{if(!a.res||!a.res.length)return;const it=a.res[a.sel];
+   if(a.then==='connect'){closeApp();S.wifiOn=true;embToast('Connected',it.n,'#30d158')}
+   else if(a.then==='target'){closeApp();E.stack.push({node:TARGET(it.n),sel:0})}
+   else embToast(it.n,a.n,S.bc,1200)}},
+ clock:{draw:()=>{const d=new Date();return `<div class="ec" style="padding-top:16px"><div style="font-size:42px;font-weight:800;color:${S.bc}">${d.toTimeString().slice(0,8)}</div><div class="hint">${d.toDateString()}${S.connected?' · <span style="color:'+IPC+'">synced from iPhone</span>':''}</div><div class="hint">[click] menu · [esc] exit</div></div>`},
+  click:()=>{closeApp();E.stack.push({node:L('Clock',[RUN('Timer','Timer running','s'),{n:'Back to Clock',reopen:1},{n:'Exit',mm:1}]),sel:0})}},
+ qr:{enter:a=>{let h='';for(let y=0;y<25;y++)for(let x=0;x<25;x++){const f=(x<7&&y<7)||(x>17&&y<7)||(x<7&&y>17),edge=f&&(x%6===0||y%6===0||x===24||y===24||x===18||y===18||(x>1&&x<5&&((y>1&&y<5)||(y>19&&y<23)))||(x>19&&x<23&&y>1&&y<5));h+=`<i style="background:${(f?edge:Math.random()<.5)?'#000':'#fff'}"></i>`}a.h=h},
+  draw:a=>`<div style="display:flex;gap:12px;align-items:center;justify-content:center;height:130px"><div class="qr">${a.h}</div><div style="font-size:11px;color:#aaa;width:110px">QRCodes<br><br>Bruce QR<br>[esc] back</div></div>`},
+ gotchi:{draw:(a,t)=>{const f=['(◕‿‿◕)','(⇀‿‿↼)','(≖‿‿≖)','(◕‿◕ )','( ◕‿◕)'][Math.floor(t/1500)%5];return `<div class="ec"><div style="font-size:34px;margin:10px 0">${f}</div><div class="hint">Brucegotchi · CH ${1+Math.floor(t/700)%13} · APs ${Math.floor((t-a.t0)/900)}</div><div class="hint">[esc] stop</div></div>`}},
+ about:{draw:()=>`<div class="lst" style="padding-top:2px"><div style="color:${S.bc}">Bruce Firmware</div><div>Device: LilyGO T-Embed CC1101</div><div>MCU: ESP32-S3 · 16MB · 8MB PSRAM</div><div>Free heap: ${Math.floor(rnd(150,190))}KB</div><div style="color:${IPC}">+ iPhone add-on (EmbedLink)</div><div>github.com/BruceDevices</div></div>`},
+ sleep:{enter:()=>{setTimeout(()=>{E.app=null;E.sleep=true;embDraw()},0)},draw:()=>''},
+ restart:{enter:()=>setTimeout(reboot,0),draw:()=>''},
+ orient:{enter:()=>setTimeout(()=>{E.app=null;embToast('Orientation','rotation changed',S.bc,900)},0),draw:()=>''},
+ runjs:{draw:a=>`<div class="lst"><div style="color:${S.bc}">&gt; ${esc(a.f.name)}</div><div>Hello from Bruce JS!</div><div>display.drawString(...)</div><div style="color:#777">script finished</div></div><div class="hint">[esc] back</div>`},
+ gpstrack:{draw:(a,t)=>S.cfg.gpsPhone&&S.connected?`<div class="lst"><div style="color:${IPC}">GPS source: iPhone</div><div>LAT ${(52.3702+Math.sin(t/9e3)*1e-4).toFixed(6)}</div><div>LNG ${(4.8952+Math.cos(t/9e3)*1e-4).toFixed(6)}</div><div>ALT 4m · SATS 12 · ±4m</div><div>Logging to /gpstrack.gpx</div></div>`:`<div class="ec" style="padding-top:30px">Waiting for GPS fix ${spin(t)}<div class="hint">${S.cfg.gpsPhone?'iPhone not connected':'no GPS module on UART'}</div></div>`},
+ ndef:{enter:a=>{E.nfc={state:'write'};a.tm=setTimeout(()=>{E.nfc={state:'idle'};a.done=1;embToast('NDEF written','URL record',S.bc);embDraw()},2000)},exit:a=>{clearTimeout(a.tm);E.nfc={state:'idle'}},
+  draw:a=>`<div class="ec" style="padding-top:16px">${a.done?'<div class="big" style="font-size:20px;color:#30d158">WRITTEN ✓</div>':'<div class="big" style="font-size:20px">TAP TAG</div><div class="hint">writing NDEF record…</div>'}<div class="hint">[esc] back</div></div>`},
+
+ /* --- Bruce features with iPhone hooks (save / load from iPhone) --- */
+ irread:{enter:a=>{a.tm=setTimeout(()=>{const c=Math.floor(rnd(1,255)),ad=Math.floor(rnd(1,255));a.got=`NEC a=${hx(ad)} c=${hx(c)}`;ledFx('#ff2d55',500);
+   if(a.src==='phone')pkt('e2p','cap ir '+a.got);const id='learn'+S.learnN;REMOTES[id]={name:'Learned '+S.learnN,file:`Learned_${S.learnN}.ir`,kind:'gen',proto:'NEC',addr:ad,btns:mk([['Button 1',c]])};
+   openSave({type:'ir',name:`Learned_${S.learnN}.ir`,rid:id,meta:a.got,from:a.src||'device'});S.learnN++},1900)},exit:a=>clearTimeout(a.tm),
+  draw:(a,t)=>`<div class="ec" style="padding-top:20px"><div class="big" style="font-size:20px;color:#ff375f">${a.got?'CAPTURED':'IR READ'}</div><div class="hint">${a.got||'Point a remote at the device '+spin(t)}</div><div class="hint">[esc] back</div></div>`},
+ rfscan:{enter:a=>{E.sub={state:'rx'};if(S.page==='subghz')renderPhone();a.tm=setTimeout(()=>{const proto=a.raw?'RAW '+Math.floor(rnd(900,3000))+' samples':pick(['Princeton 24bit','CAME 12bit','EV1527 24bit','Nice FLO 12bit']),key=Math.floor(rnd(1e5,1.6e7)).toString(16).toUpperCase();
+   E.sub={state:'idle'};a.got=proto;if(a.src==='phone')pkt('e2p',`cap subghz ${proto} key=${key}`);ledFx('#ffd60a',600);
+   openSave({type:'sub',name:`Capture_${S.capN++}.sub`,meta:`${S.subFreq}MHz · ${proto}`,size:a.raw?6200:520,from:a.src||'device'});if(S.page==='subghz')renderPhone()},2400)},
+  exit:a=>{clearTimeout(a.tm);E.sub={state:'idle'};if(S.page==='subghz')renderPhone()},
+  draw:a=>`<div style="display:flex;justify-content:space-between;font-size:12px;color:#ffd60a"><span>${S.subFreq} MHz · ${a.raw?'RAW':'AM650'}</span><span>${a.got?'done':'RX '+Math.round(rnd(-90,-40))+'dBm'}</span></div>${a.got?`<div class="ec" style="padding-top:20px"><div class="big" style="font-size:18px">${esc(a.got)}</div></div>`:`<div class="ebars" style="height:100px">${Array.from({length:40},()=>`<i style="height:${Math.round(rnd(5,100))}%;background:#ffd60a"></i>`).join('')}</div>`}<div class="hint">${a.raw?'Recording RAW':'Scan/copy'} · [esc] back</div>`},
+ rfid:{enter:a=>{E.nfc={state:'wait'};if(S.page==='nfc')renderPhone();a.tm=setTimeout(()=>{const type=pick(['MIFARE Classic 1K','NTAG215','MIFARE Ultralight','DESFire EV2','NTAG213']),uid=hexb(type.startsWith('MIFARE C')?4:7);
+   S.nfcLast={type,uid,sak:pick(['08','00','20']),atqa:pick(['00 04','00 44','03 44'])};E.nfc={state:'idle'};if(a.src==='phone')pkt('e2p',`nfc ${type} uid=${uid}`);ledFx('#30d158',600);
+   openSave({type:'nfc',name:`Card_${uid.slice(0,5).replace(':','')}.nfc`,meta:type+' · '+uid,from:a.src||'device'});if(S.page==='nfc')renderPhone()},1800)},
+  exit:a=>{clearTimeout(a.tm);E.nfc={state:'idle'}},
+  draw:(a,t)=>`<div class="ec" style="padding-top:12px">${E.nfc.state==='wait'?`<div class="big" style="color:#30d158">HOLD CARD</div><div class="hint">near the back of the device ${spin(t)}</div>`:S.nfcLast?`<div style="color:#30d158">${S.nfcLast.type}</div><div class="big" style="font-size:18px">${S.nfcLast.uid}</div>`:''}<div class="hint">[esc] back</div></div>`},
+ save:{list:a=>a.opts,draw:a=>`<div class="hint" style="margin:0 0 2px;color:#aaa">${esc(a.item.name)}</div>`+listHTML(a.opts,a.sel,o=>o.n,6),
+  click:a=>{const o=a.opts[a.sel];E.app=null;if(!o.w){embToast('Discarded',a.item.name,'#888',900);return}a.item.where=o.w;commitSave(a.item);embToast('Saved → '+o.n,a.item.name,o.ip?IPC:'#30d158')},
+  back:()=>{embToast('Discarded','','#888',700)}},
+ fs:{enter:a=>{a.fixed=!!a.src;a.stage=a.src?'files':'src';if(a.src==='phone')fsAsk(a)},
+  list:a=>a.stage==='src'?fsSrcs():a.stage==='files'?fsFiles(a.src,a.t):REMOTES[a.file.rid].btns,
+  draw:a=>{if(a.stage==='src')return listHTML(fsSrcs(),a.sel,o=>o.n);
+   if(a.stage==='files'){const l=fsFiles(a.src,a.t);return `<div class="hint" style="margin:0 0 2px;color:${a.src==='phone'?IPC:'#aaa'}">/${SRCNAME[a.src]}${a.t?' · *.'+a.t:''}</div>`+listHTML(l,a.sel,f=>f.name,6)}
+   const r=REMOTES[a.file.rid];return `<div class="hint" style="margin:0 0 2px;color:#aaa">${esc(a.file.name)}</div>`+listHTML(r.btns,a.sel,b=>b.n,6)},
+  click:a=>{
+   if(a.stage==='src'){const o=fsSrcs()[a.sel];if(!o)return;a.src=o.src;a.stage='files';a.sel=0;if(a.src==='phone')fsAsk(a);return}
+   if(a.stage==='files'){const f=fsFiles(a.src,a.t)[a.sel];if(!f)return;
+    if(f.type==='ir'){a.file=f;a.stage='btns';a.sel=0;if(a.src==='phone'){pkt('e2p','ir list '+f.name);pkt('p2e',`${REMOTES[f.rid].btns.length} signals (names only)`)}return}
+    if(f.type==='sub'){subSend(f,a.src==='phone'?'device-phone':'device');return}
+    if(f.type==='nfc'){if(a.src==='phone'){pkt('e2p','fs get '+f.name);pkt('p2e',`file ${f.name} 1.0KB`)}embToast('Emulating tag',f.meta||f.name,'#30d158',1600);return}
+    if(f.type==='js'){openApp(X(f.name,'runjs',{f}));return}
+    if(f.type==='txt'){if(a.src==='phone'){pkt('e2p','fs get '+f.name);pkt('p2e',`file ${f.name}`)}embToast('Running payload',f.name,S.bc,1600);return}
+    embToast(f.name,(f.meta||'')+' · '+(f.size||'?')+'B',S.bc,1600);return}
+   const r=REMOTES[a.file.rid];if(a.src==='phone'){pkt('e2p',`ir get ${a.file.name}#${r.btns[a.sel].n}`);pkt('p2e',`${r.proto} a=${hx(r.addr)} c=${hx(r.btns[a.sel].c)}`)}irFire(a.file.rid,a.sel,'device')},
+  back:a=>{if(a.stage==='btns'){a.stage='files';a.sel=0;return false}if(a.stage==='files'&&!a.fixed){a.stage='src';a.sel=0;return false}}},
+ wardrive:{enter:a=>{if(S.cfg.gpsPhone&&S.connected)startWardrive(a.m);else a.nofix=1},exit:()=>stopWardrive(),
+  draw:(a,t)=>{const W=S.wd;if(!W.on)return `<div class="ec" style="padding-top:26px">Waiting for GPS fix ${spin(t)}<div class="hint">${S.cfg.gpsPhone?'iPhone not connected':'no GPS module · set source in GPS › Config'}</div><div class="hint">[esc] back</div></div>`;
+   const n=W.nets.length,o=W.nets.filter(x=>x.sec==='OPEN').length,w=W.nets.filter(x=>x.sec==='WEP').length;
+   return `<div style="font-size:11.5px;color:${IPC}">GPS ✓ iPhone ${(52.3702+W.pos.y*1e-5).toFixed(4)},${(4.8952+W.pos.x*1e-5).toFixed(4)}</div><div class="big" style="font-size:22px">${n} networks</div><div style="font-size:11.5px">${esc(a.m||'WiFi')} · OPEN <b style="color:#30d158">${o}</b> · WEP <b style="color:#ff453a">${w}</b></div><div class="lst" style="margin-top:4px;color:#999;font-size:11.5px">${W.nets.slice(-2).reverse().map(x=>`<div>+ ${esc(x.ssid)} <span style="color:${secCol(x.sec)}">${x.sec}</span></div>`).join('')}</div><div class="hint" style="margin-top:2px">[esc] stop &amp; save</div>`}},
+
+ /* --- iPhone section (new) --- */
+ findphone:{draw:()=>{const r=linkRssi(),q=heatOf(r);return `<div class="ec"><div style="color:#888;font-size:11px">iPhone signal</div><div class="big" style="color:${S.connected?heatCol(q):'#666'}">${S.connected?r+' dBm':'NO LINK'}</div>${ebar(S.connected?q:0,heatCol(q))}<div class="hint">${E.ringing?'<span style="color:#ff453a">● RINGING</span> · [click] stop':'[click] RING PHONE'}</div><div class="hint">${S.leash?'leash ON · '+S.leashM+'m':'leash off'} · ~${S.phoneDist.toFixed(1)}m</div></div>`},
+  click:()=>E.ringing?stopRing('device'):ringPhone()},
+ finder:{enter:()=>{if(!S.finder.devices.length&&!S.finder.scanning)startScan('device')},list:()=>S.finder.target?[]:S.finder.devices,
+  draw:(a,t)=>{const F=S.finder;if(F.target){const q=F.heat,d=F.devices.find(x=>x.id===F.target);return `<div class="ec"><div style="font-size:12px;color:#aaa">${esc(d.name)}</div><div class="big" style="color:${heatCol(q)}">${heatLbl(q)}</div>${ebar(q,heatCol(q))}<div class="hint">${F.rssi} dBm · ~${(10**((-45-F.rssi)/22)).toFixed(1)}m · [click] stop</div></div>`}
+   if(!F.devices.length)return `<div class="ec" style="padding-top:40px">Scanning BLE ${spin(t)}</div>`;
+   return listHTML(F.devices,a.sel,x=>`${x.name.slice(0,17).padEnd(17)} ${String(x.rssi).padStart(4)}`,6)+`<div class="hint" style="margin-top:0">[click] track · ${F.devices.length} found</div>`},
+  click:a=>{const F=S.finder;if(F.target)stopTrack();else if(F.devices.length)track(F.devices[a.sel].id);else startScan('device')},
+  back:()=>{if(S.finder.target){stopTrack();return false}}},
+ knob:{enter:a=>{S.knobMode=a.cam?'camera':'volume';if(S.page==='knob')renderPhone()},
+  draw:()=>`<div class="ec"><div style="font-size:11px;color:#888">${S.knobMode==='volume'?'iPhone MEDIA VOLUME':'iPhone CAMERA SHUTTER'}</div><div class="big">${S.knobMode==='volume'?'VOL '+Math.round(S.vol*100)+'%':'READY'}</div>${ebar(S.vol,IPC)}<div class="hint">${S.knobMode==='volume'?(S.playing?'▶ playing':'❚❚ paused')+' · turn=vol · click=play/pause':'open Camera app · click = photo'}</div></div>`,
+  rot:(a,d)=>{if(S.knobMode!=='volume')return;if(!S.connected){embToast('No phone link','pair first','#ff453a');return}S.vol=clamp(Math.round((S.vol+d/16)*16)/16,0,1);if(now()-lastVolPkt>120){pkt('e2p','HID consumer '+(d>0?'VOL+':'VOL-'));lastVolPkt=now()}showVol()},
+  click:()=>knobClick()},
+ viz:{draw:()=>S.vizOn?`<div class="ebars">${viz.bands.map(v=>`<i style="height:${Math.round(v*100)}%"></i>`).join('')}</div>`:`<div class="ec" style="padding-top:22px">Visualizer off<div class="hint">[click] start (${S.connected?'iPhone mic':'T-Embed mic'})</div></div>`,
+  rot:(a,d)=>{if(!S.vizOn)return;const m=['pulse','rainbow','spectrum'];S.vizMode=m[(m.indexOf(S.vizMode)+d+3)%3];embToast('LED mode',S.vizMode,'#bf5af2',700);if(S.page==='viz')renderPhone()},
+  click:()=>{if(!S.vizOn){if(S.connected)pkt('e2p','viz start (request iPhone mic)');setViz(true)}else{if(S.connected)pkt('e2p','viz stop');setViz(false)}}},
+ notifs:{list:()=>S.notifs,draw:a=>S.notifs.length?listHTML(S.notifs,a.sel,x=>`${x.app}: ${x.msg}`,6)+`<div class="hint" style="margin-top:0">[click] dismiss on iPhone</div>`:`<div class="ec" style="padding-top:30px">No notifications<div class="hint">${S.connected?'iPhone notifications appear here (ANCS)':'iPhone not connected'}</div></div>`,
+  click:a=>{const x=S.notifs[a.sel];if(!x)return;pkt('e2p',`ANCS dismiss ${x.app}`);S.notifs.splice(a.sel,1);a.sel=Math.max(0,a.sel-1)}},
+ call:{draw:()=>`<div class="ec" style="padding-top:12px"><div style="color:#888;font-size:11px">FAKE CALL</div><div class="big">${esc(S.callName)}</div><div class="hint">[click] ring iPhone in 3s</div></div>`,click:()=>fakeCall(3,'device')},
+ link:{draw:()=>{const r=linkRssi();return `<div class="ec"><div class="big" style="font-size:20px;color:${S.connected?IPC:'#ff453a'}">${S.connected?'CONNECTED':'DISCONNECTED'}</div><div style="font-size:12px">iPhone · ${S.connected?r+' dBm · MTU 247 · 2M PHY':'advertising…'}</div><div style="font-size:12px;color:#888">phone batt 82% · keep-alive ${S.keepAlive?'on':'off'}</div><div class="hint">[click] ${S.connected?'disconnect':'connect'}</div></div>`},click:()=>toggleLink()},
+};
+function fsSrcs(){return [...(S.sd?[{n:'SD Card',src:'sd'}]:[]),{n:'LittleFS',src:'device'},...(S.connected?[{n:'iPhone',src:'phone',ip:1}]:[])]}
+function fsAsk(a){if(!S.connected){a.stage=a.src==='phone'?'src':a.stage;embToast('iPhone not connected','','#ff453a');return}const n=fsFiles('phone',a.t).length;pkt('e2p','fs ls /iphone'+(a.t?' *.'+a.t:''));pkt('p2e',`${n} files`)}
+
+/* ================= features ================= */
+function toggleLink(){
+ if(S.connected){pkt('p2e','link disconnect');S.connected=false;logAct('Disconnected from T-Embed');sirenStop();hideOvl();E.ringing=false;if(S.wd.on)toggleWardrive();}
+ else{S.connected=true;pkt('e2p','link connected · MTU 247 · 2M PHY');pkt('p2e','sync time '+new Date().toTimeString().slice(0,8));logAct('Connected to T-Embed')}
+ renderAll();
+}
+function showVol(){$('#volfill').style.height=(S.vol*100)+'%';const h=$('#volhud');h.classList.add('on');clearTimeout(showVol.t);showVol.t=setTimeout(()=>h.classList.remove('on'),1300);if(siren)siren.g.gain.value=.03+.1*S.vol;if(S.tab==='home'&&S.page==='knob')renderPhone()}
+function knobClick(){
+ if(!S.connected){embToast('No phone link','pair first','#ff453a');return}
+ if(S.knobMode==='volume'){S.playing=!S.playing;pkt('e2p','HID consumer PLAY/PAUSE');phoneToast(S.playing?'▶︎ Resumed':'❚❚ Paused');if(S.page==='knob')renderPhone()}
+ else{pkt('e2p','HID consumer VOL+ (shutter)');const o=$('#ovl');o.className='ovl on flashw';o.innerHTML='';setTimeout(hideOvl,500);beep(3000,.04,.08,'triangle');phoneToast('📸 Photo taken');logAct('Camera shutter from knob')}
+}
+
+/* IR */
+function irFire(rid,bi,src){
+ const r=REMOTES[rid],b=r.btns[bi];
+ if(src==='phone'){if(!requireLink())return;pkt('p2e',r.proto==='RAW'?`ir tx RAW 38kHz n=${180+bi*7} (${r.file}:${b.n})`:`ir tx ${r.proto} a=${hx(r.addr)} c=${hx(b.c)}`)}
+ setTimeout(()=>{
+  embToast('IR TX ▸ '+b.n,r.name+' · '+r.proto,'#ff375f',1200);ledFx(b.col||'#ff2d55',600);
+  if(src==='phone')pkt('e2p','ok ir 1 frame');
+  if(r.kind==='ac'){if(b.n==='Temp+')S.acTemp=Math.min(30,S.acTemp+1);if(b.n==='Temp-')S.acTemp=Math.max(16,S.acTemp-1);if(S.openRemote===rid)renderPhone()}
+  logAct(`IR ${r.name} › ${b.n}`+(src==='device'?' (from device)':''));
+ },src==='phone'?140:0);
+}
+function irLearn(src){
+ if(src==='phone'&&!requireLink())return;
+ if(src==='phone')pkt('p2e','ir rx --timeout 10');goMain();openApp(X('IR Read','irread'),{src});
+}
+
+/* Save prompt */
+function openSave(item){
+ if(item.from==='device'||!S.connected){
+  const opts=[...(S.sd?[{n:'SD Card',w:'sd'}]:[]),{n:'LittleFS',w:'device'},...(S.connected?[{n:'iPhone',w:'phone',ip:1},{n:'LittleFS + iPhone',w:'both',ip:1}]:[]),{n:'Discard'}];
+  E.app={k:'save',n:'Save to',item,opts,sel:Math.max(0,opts.findIndex(o=>o.w===S.storage)),t0:now()};embDraw();return}
+ S.pending=item;S.saveWhere=S.storage;drawSheet();$('#sheet').classList.add('on');
+}
+function drawSheet(){const p=S.pending;if(!p)return;
+ $('#sheet').innerHTML=`<div class="grab"></div><div style="font-size:19px;font-weight:700;margin-bottom:2px">Save capture</div><div class="sub" style="margin-bottom:12px">${esc(p.meta||'')}</div>
+ <input class="field" id="savename" value="${esc(p.name)}" style="margin-bottom:12px">
+ <div class="sub" style="margin:0 2px 6px">Save to</div>
+ <div class="seg" style="margin-bottom:6px">${[['device','💾 Device'],['phone','📱 iPhone'],['both','Both']].map(([k,l])=>`<button class="${S.saveWhere===k?'on':''}" data-act="saveSet" data-arg="${k}">${l}</button>`).join('')}</div>
+ <div class="sub" style="margin:0 2px 14px">${S.saveWhere==='device'?'Stored on LittleFS — works without your phone.':S.saveWhere==='phone'?'Stays on the iPhone. Sent to the T-Embed only when you use it.':'Phone copy + offline copy on LittleFS.'}</div>
+ <button class="btn" data-act="saveDo">Save</button><button class="btn sec" style="margin-top:8px" data-act="saveCancel">Discard</button>`}
+function commitSave(item){
+ const f={name:item.name,type:item.type,where:item.where,meta:item.meta,rid:item.rid,size:item.size||Math.floor(rnd(400,3000))};S.fs.push(f);
+ const dev=item.from==='device';
+ if(dev&&(f.where==='phone'||f.where==='both'))pkt('e2p',`fs put /iphone/${f.type}/${f.name} (${f.size}B, ${Math.ceil(f.size/244)} chunks)`);
+ if(!dev&&(f.where==='device'||f.where==='both'))pkt('p2e',`fs write /littlefs/${f.type}/${f.name} (${f.size}B)`);
+ if(S.connected)phoneToast(`Saved ${f.name} → ${WHERE_NAME[f.where]}`);logAct('Saved '+f.name);renderPhone();
+}
+
+/* Sub-GHz */
+function subRecord(src){
+ if(src==='phone'&&!requireLink())return;
+ if(E.sub.state==='rx')return;
+ if(src==='phone')pkt('p2e',`subghz rx ${S.subFreq}MHz AM650`);goMain();openApp(X('Scan/copy','rfscan'),{src});
+}
+function subSend(f,src){
+ if(!f)return;if(src==='phone'&&!requireLink())return;
+ if(src==='device-phone'){pkt('e2p',`fs get /iphone/sub/${f.name}`);pkt('p2e',`upload ${f.name} → PSRAM (${f.size}B, ${Math.ceil(f.size/244)} chunks)`);src='device'}
+ if(src==='phone'){if(f.where==='phone'){pkt('p2e',`upload ${f.name} → PSRAM (${f.size}B, ${Math.ceil(f.size/244)} chunks)`);pkt('e2p','buf ok crc32 ✓')}pkt('p2e',`subghz tx ${f.where==='phone'?'psram':'/littlefs/sub/'+f.name} x3`)}
+ setTimeout(()=>{embToast('TX ▸ '+f.name,f.meta||'','#ffd60a',1400);ledFx('#ffd60a',800);if(src==='phone')pkt('e2p','ok tx done');logAct('Sub-GHz TX '+f.name)},src==='phone'?300:0);
+}
+
+/* NFC */
+function nfcRead(src){
+ if(src==='phone'&&!requireLink())return;
+ if(src==='phone')pkt('p2e','nfc read');goMain();openApp(X('Read tag','rfid'),{src});
+}
+function nfcWrite(){
+ if(!requireLink())return;const url=S.nfcUrl;pkt('p2e',`nfc write ndef uri="https://${url}"`);goMain();openApp(X('Write NDEF','ndef'));
+ setTimeout(()=>{pkt('e2p',`ok ndef ${url.length+7}B written`);ledFx('#30d158',700);phoneToast('✅ NFC sticker written');logAct('Wrote NFC card: '+url)},2000);
+}
+
+/* Find phone */
+function ringPhone(){
+ if(!S.connected){embToast('No phone link','out of range or off','#ff453a');return}
+ E.ringing=true;pkt('e2p','HID consumer VOL+ ×16');let k=0;const iv=setInterval(()=>{S.vol=Math.min(1,S.vol+1/16);showVol();if(++k>=16||S.vol>=1)clearInterval(iv)},55);
+ pkt('e2p','alarm start sound='+S.alarmSound);showAlarm(S.alarmSound,'FIND MY PHONE','Triggered from T-Embed');logAct('Find-my-phone alarm');
+}
+function showAlarm(sound,title,sub){
+ const o=$('#ovl');o.className='ovl on alarm';
+ o.innerHTML=`<div style="font-size:64px">${sound==='voice'?'😱':'📢'}</div><h2>${esc(title)}</h2><div style="opacity:.85;margin-bottom:34px">${esc(sub)} · volume ${Math.round(S.vol*100)}% · silent mode bypassed</div><button class="btn" style="background:#fff;color:#d70015;width:220px" data-act="stopAlarm">I found it — stop</button>`;
+ sirenStop();if(sound==='voice'){sirenStart('siren');say('Put me down!');voiceIv=setInterval(()=>say(pick(['Put me down!','Help! I am being kidnapped!','Give me back!'])),1900)}else sirenStart(sound);
+}
+function stopRing(src){E.ringing=false;sirenStop();hideOvl();pkt(src==='device'?'e2p':'p2e','alarm stop');embDraw()}
+function hideOvl(){const o=$('#ovl');o.className='ovl';o.innerHTML='';clearInterval(ringIv);ringIv=null}
+function walkoff(){
+ if(!S.leash){S.leash=true;pkt('p2e','leash on '+S.leashM+'m');phoneToast('Leash alarm turned on for the demo');}
+ const go=setInterval(()=>{S.phoneDist=Math.min(16,S.phoneDist+.6);syncSim();if(S.phoneDist>=16)clearInterval(go)},120);
+}
+
+/* Fake call */
+function fakeCall(delay,src){
+ if(src==='device'){if(!S.connected){embToast('No phone link','','#ff453a');return}pkt('e2p',`fakecall "${S.callName}" in ${delay}s`);embToast('Fake call queued',`${S.callName} in ${delay}s`,'#30d158')}
+ else{phoneToast(delay?`📞 ${S.callName} will call in ${delay}s — lock your phone`:'📞 Ringing…')}
+ logAct('Fake call: '+S.callName);
+ setTimeout(()=>{const o=$('#ovl');o.className='ovl on callscr';
+  o.innerHTML=`<div style="text-align:center"><div style="opacity:.7;font-size:15px">mobile</div><div style="font-size:38px;font-weight:400;margin-top:4px">${esc(S.callName)}</div></div>
+  <div style="width:100%"><div class="callbtns"><div style="text-align:center"><button class="cbtn" style="background:#ff3b30" data-act="callEnd">${ico('call',30,2)}</button><div style="margin-top:6px;font-size:13px">Decline</div></div><div style="text-align:center"><button class="cbtn" style="background:#30d158" data-act="callAccept">${ico('call',30,2)}</button><div style="margin-top:6px;font-size:13px">Accept</div></div></div></div>`;
+  let on=true;ringIv=setInterval(()=>{if(on){beep(480,.35,.07,'sine');setTimeout(()=>beep(620,.35,.07,'sine'),380)}on=!on},1000)},delay*1000);
+}
+
+/* Finder */
+function startScan(src){
+ if(src==='phone'&&!requireLink())return;
+ const F=S.finder;F.scanning=true;F.devices=[];F.target=null;if(E.app&&E.app.k==='finder')E.app.sel=0;pkt('p2e','bt scan --rssi --duration 4');renderPhone();
+ BT_POOL.forEach((d,i)=>setTimeout(()=>{const dev={...d,rssi:rssiAt(d.d)};F.devices.push(dev);F.devices.sort((a,b)=>b.rssi-a.rssi);pkt('e2p',`adv ${d.name} ${dev.rssi}dBm`);if(S.tab==='finder')renderPhone()},300+i*380));
+ setTimeout(()=>{F.scanning=false;if(S.tab==='finder')renderPhone()},300+BT_POOL.length*380);
+}
+function track(id){const F=S.finder,d=F.devices.find(x=>x.id===id);if(!d)return;F.target=id;F.dist=d.d;F.hist=[];pkt('p2e',`bt track ${d.name} --rssi 4Hz`);if(!E.app||E.app.k!=='finder'){goMain();openApp(X('Find Devices','finder',{ip:1}))}syncSim();logAct('Tracking '+d.name);renderPhone()}
+function stopTrack(){const F=S.finder;if(!F.target)return;const d=F.devices.find(x=>x.id===F.target);F.target=null;pkt('p2e','bt track stop');if(F.dist<.8)logAct('Found '+d.name+' 🎉');renderPhone();renderSim()}
+
+/* Visualizer */
+function setViz(on){S.vizOn=on;$('#micdot').classList.toggle('on',on);if(on)logAct('Visualizer on (mic)');renderPhone()}
+
+/* Wardrive */
+const secCol=s=>({OPEN:'#30d158',WEP:'#ff453a',WPA2:'#0a84ff',WPA3:'#bf5af2'}[s]);
+const lvl=()=>Math.floor(Math.sqrt(S.wd.xp/25))+1;
+function toggleWardrive(){
+ if(S.wd.on){if(E.app&&E.app.k==='wardrive')closeApp();else stopWardrive();return}
+ if(!S.connected){phoneToast('⚠️ T-Embed not connected');return}
+ if(!S.cfg.gpsPhone){S.cfg.gpsPhone=true;pkt('p2e','cfg gps.source=iphone')}
+ goMain();openApp(X('Scan WiFi Networks','wardrive',{m:'WiFi'}));
+}
+function startWardrive(m){const W=S.wd;if(W.on)return;W.on=true;W.nets=[];W.trail=[];pkt('e2p',`wardrive start mode=${m} gps=iphone fmt=wigle`);logAct('Wardrive started ('+m+')');renderPhone()}
+function stopWardrive(){
+ const W=S.wd;if(!W.on)return;W.on=false;pkt('e2p','wardrive stop');
+ if(W.nets.length){const f={name:`wardrive_${new Date().toISOString().slice(0,10)}_${W.nets.length}.csv`,type:'wd',where:S.storage,meta:`WiGLE CSV · ${W.nets.length} networks`,size:W.nets.length*96};S.fs.push(f);if(f.where!=='device')pkt('e2p',`fs put /iphone/wd/${f.name}`);phoneToast(`Log saved → ${WHERE_NAME[f.where]}`);logAct('Wardrive saved ('+W.nets.length+')')}
+ renderPhone();
+}
+function wdStep(){
+ const W=S.wd;if(!W.on)return;
+ W.dir+=rnd(-.5,.5);W.pos.x+=Math.cos(W.dir)*9;W.pos.y+=Math.sin(W.dir)*9;W.trail.push({...W.pos});if(W.trail.length>200)W.trail.shift();
+ pkt('p2e',`gps ${(52.3702+W.pos.y*1e-5).toFixed(5)},${(4.8952+W.pos.x*1e-5).toFixed(5)} ±4m`);
+ const n=Math.random()<.25?0:Math.floor(rnd(1,4));const before=lvl();
+ for(let i=0;i<n;i++){const r=Math.random(),sec=r<.04?'WEP':r<.18?'OPEN':r<.32?'WPA3':'WPA2';W.nets.push({x:W.pos.x+rnd(-70,70),y:W.pos.y+rnd(-70,70),ssid:pick(SSIDS),sec,ch:pick([1,6,11,36,44,149])});W.xp+=sec==='WEP'?50:sec==='OPEN'?6:sec==='WPA3'?10:3}
+ if(n){pkt('e2p',`wifi +${n} (${W.nets.length} total)`);ledFx('#30d158',300);W.lastNew=now()}
+ const A=W.ach,o=W.nets.filter(x=>x.sec==='OPEN').length,give=(k,t)=>{if(!A.includes(k)){A.push(k);phoneToast('🏆 '+t);beep(1320,.08,.06,'triangle');setTimeout(()=>beep(1760,.12,.06,'triangle'),90)}};
+ if(W.nets.length>=1)give('first','First Blood — first network');if(W.nets.length>=50)give('50','Half Century — 50 networks');if(W.nets.length>=150)give('150','Road Warrior — 150 networks');
+ if(W.nets.some(x=>x.sec==='WEP'))give('wep','Fossil Hunter — found WEP in 2026');if(o>=10)give('open','Open Season — 10 open networks');
+ if(lvl()>before)phoneToast('⬆️ Level '+lvl()+'!');
+ if(S.tab==='drive')drawDriveStats();
+}
+
+/* ================= LEDs ================= */
+const LEDS=[];
+function initLeds(){const w=$('#knobwrap');for(let i=0;i<8;i++){const d=document.createElement('div');d.className='led';d.style.setProperty('--a',(i*45)+'deg');w.prepend(d);LEDS.push(d)}}
+function ledFrame(t){
+ const o=[];const H=(h,a)=>({c:`hsl(${h},100%,58%)`,a});
+ if(E.booting>t){for(let i=0;i<8;i++)o.push({c:'#fff',a:(Math.floor(t/80)%8)===i?1:.08});return o}
+ if(E.ringing){const k=Math.floor(t/80)%8;for(let i=0;i<8;i++)o.push({c:'#ff2a1a',a:(i===k||i===(k+4)%8)?1:.12});return o}
+ if(E.fx&&t<E.fx.until){const k=(E.fx.until-t)/E.fx.dur;for(let i=0;i<8;i++)o.push({c:E.fx.color,a:E.fx.kind==='notif'?(Math.sin(t/90)>0?1:.15)*Math.min(1,k*3):k});return o}
+ if(S.ledManual){for(let i=0;i<8;i++)o.push(S.ledManual==='rainbow'?H((i*45+t/8)%360,1):{c:S.ledManual,a:1});return o}
+ if(S.finder.target){const q=S.finder.heat,n=Math.max(1,Math.round(q*8));for(let i=0;i<8;i++)o.push({c:heatCol(q),a:i<n?1:.07});return o}
+ if(S.vizOn){for(let i=0;i<8;i++){const b=(viz.bands[i*2]+viz.bands[i*2+1])/2;
+  if(S.vizMode==='pulse')o.push(H((t/30)%360,clamp(viz.bands[0]*1.1,.05,1)));
+  else if(S.vizMode==='rainbow')o.push(H((i*45+t/6*(1+viz.energy*2))%360,.25+.75*viz.energy));
+  else o.push(H(280-i*32,clamp(b*1.2,.04,1)))}return o}
+ if(S.wd.on){const k=Math.floor(t/110)%8;for(let i=0;i<8;i++)o.push({c:'#30d158',a:i===k?.9:.06});return o}
+ if(E.app&&E.app.k==='knob'&&S.knobMode==='volume'){const n=Math.round(S.vol*8);for(let i=0;i<8;i++)o.push({c:'#0a84ff',a:i<n?.9:.06});return o}
+ if(E.app&&E.app.k==='run'){const k=Math.floor(t/90)%8,c=E.app.ir?'#ff2d55':S.bc;for(let i=0;i<8;i++)o.push({c,a:i===k?1:.1});return o}
+ // idle: Bruce Config › LED Config
+ const lc=COLORS[S.cfg.ledcolor],lb=S.cfg.ledbri/100,fx=S.cfg.ledfx;
+ for(let i=0;i<8;i++){if(fx==='Off')o.push({c:lc,a:0});else if(fx==='Solid')o.push({c:lc,a:lb});else if(fx==='Rainbow')o.push(H((i*45+t/10)%360,lb));else if(fx==='Chase')o.push({c:lc,a:i===Math.floor(t/120)%8?lb:.06});else o.push({c:lc,a:(.15+.35*(1+Math.sin(t/700)))*lb})}
+ return o;
+}
+function drawLeds(t){ledFrame(t).forEach((l,i)=>{const d=LEDS[i];d.style.background=l.a>.1?l.c:'#202226';d.style.boxShadow=l.a>.1?`0 0 ${4+16*l.a}px ${1+5*l.a}px ${l.c}`:'none';d.style.opacity=.35+.65*l.a})}
+
+/* ================= notifications (ANCS) ================= */
+const APPS={whatsapp:{n:'WhatsApp',c:'#25d366',m:['yo where u at','send the pics 💀','bro??']},instagram:{n:'Instagram',c:'#e1306c',m:['liked your reel','sent you a reel','started following you']},messages:{n:'Messages',c:'#34c759',m:['dinner at 7?','ok','call me']},call:{n:'Incoming call',c:'#30d158',m:['Mom','Unknown','Boss']}};
+function notif(k){if(!requireLink())return;const a=APPS[k],m=pick(a.m);pkt('p2e',`ANCS ${a.n}: "${m}"`);S.notifs.unshift({app:a.n,msg:m});S.notifs.length=Math.min(S.notifs.length,20);embToast(a.n,m,a.c,2600);ledFx(a.c,2400,'notif');beep(1100,.05,.05,'sine');logAct(`Notification → T-Embed (${a.n})`)}
+
+/* ================= phone UI ================= */
+function phoneToast(t){const p=$('#ptoast');p.textContent=t;p.classList.add('on');clearTimeout(phoneToast.t);phoneToast.t=setTimeout(()=>p.classList.remove('on'),2200)}
+const WHERE_NAME={device:'LittleFS',phone:'iPhone',both:'LittleFS + iPhone',sd:'SD Card'};
+const whereBadge=(w,i)=>`<span class="badge b-${w}" ${i!=null&&w!=='sd'?`data-act="cycleWhere" data-arg="${i}" title="tap to change"`:''}>${{device:'DEVICE',phone:'IPHONE',both:'BOTH',sd:'SD'}[w]}</span>`;
+const tg=(on,act)=>`<div class="tg ${on?'on':''}" data-act="${act}"></div>`;
+const nav=(t,back='Home')=>`<div class="nav"><button class="bk" data-act="back">${ico('back',22,2.4)}${back}</button></div><div class="h2">${t}</div>`;
+const tile=(p,t,s,c,i)=>`<div class="tile" data-act="page" data-arg="${p}"><div class="ic" style="background:${c}">${ico(i,20,2)}</div><div><b>${t}</b><div class="sub">${s}</div></div></div>`;
+
+function pgHome(){
+ const r=linkRssi();
+ return `<div class="lt">EmbedLink</div>
+ <div class="card devcard"><div class="devimg"></div><div style="flex:1;min-width:0"><b>T-Embed CC1101 Plus</b><div class="sub"><span class="dot" style="background:${S.connected?'#30d158':'#ff453a'}"></span>${S.connected?`Connected · ${r} dBm · 🔋 ${E.batt}%`:'Disconnected'}</div></div><button class="pill ${S.connected?'':'acc'}" data-act="toggleLink">${S.connected?'Disconnect':'Connect'}</button></div>
+ <div class="grid">
+  ${tile('findphone','Find Phone','Alarm · leash','#ff453a','phone')}
+  ${tile('subghz','Sub-GHz','Record · replay','#d4a900','wave')}
+  ${tile('nfc','NFC','Read · write tags','#28b14c','nfc')}
+  ${tile('viz','Visualizer','LED ring + strips','#a845d8','bars')}
+  ${tile('knob','Knob','Volume · shutter','#0a84ff','knob')}
+  ${tile('call','Fake Call','Escape button','#2fa84f','call')}
+ </div>
+ <div class="rows" style="margin-top:12px"><div class="row tap" data-act="page" data-arg="settings"><div class="ic" style="background:#636366">${ico('gear',19,2)}</div><div class="grow"><div>Storage & Settings</div><div class="sub">Default save: ${S.storage==='device'?'Device (LittleFS)':S.storage==='phone'?'iPhone':'Both'}</div></div><span class="chev">${ico('chev',16,2.4)}</span></div></div>
+ <div class="sect">Activity</div>
+ <div class="rows">${S.act.length?S.act.map(a=>`<div class="row"><div class="grow"><div>${esc(a.t)}</div></div><span class="sub">${a.time}</span></div>`).join(''):'<div class="row sub">Nothing yet — tap around.</div>'}</div>`;
+}
+function pgSettings(){
+ const devFiles=S.fs.filter(f=>f.where!=='phone'),used=1.1+devFiles.reduce((a,f)=>a+(f.size||800),0)/1e6*40;
+ return nav('Storage & Settings')+`<div class="sect">Default save location</div>
+ <div class="seg">${[['device','💾 Device'],['phone','📱 iPhone'],['both','Both']].map(([k,l])=>`<button class="${S.storage===k?'on':''}" data-act="setStorage" data-arg="${k}">${l}</button>`).join('')}</div>
+ <div class="sub" style="margin:6px 4px 0">You'll still be asked per capture. Tap a badge below to move a file.</div>
+ <div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between"><b>LittleFS on T-Embed</b><span class="sub">${used.toFixed(1)} / 4.0 MB</span></div><div class="meter" style="margin-top:8px"><i style="width:${used/4*100}%;background:#ffd60a"></i></div></div>
+ <div class="sect">Files</div>
+ <div class="rows">${S.fs.map((f,i)=>`<div class="row"><div class="grow"><div>${esc(f.name)}</div><div class="sub">${f.type.toUpperCase()}${f.meta?' · '+esc(f.meta):''}</div></div>${whereBadge(f.where,i)}</div>`).join('')}</div>
+ <button class="btn sec" data-act="sync">Sync favorites to device</button>
+ <div class="sect">Connection</div>
+ <div class="rows">
+  <div class="row"><div class="grow"><div>Background keep-alive</div><div class="sub">Silent audio loop so alarms work when locked</div></div>${tg(S.keepAlive,'keep')}</div>
+  <div class="row"><div class="grow"><div>Device</div><div class="sub">ESP32-S3 · 16MB flash · 8MB PSRAM · internal antennas</div></div></div>
+  <div class="row"><div class="grow"><div>Firmware</div><div class="sub">Bruce 1.x + EmbedLink BLE service</div></div></div>
+ </div>`;
+}
+function pgFindPhone(){
+ return nav('Find my Phone')+`<div class="card"><b>How it works</b><div class="sub" style="margin-top:4px">On the T-Embed open <b>iPhone › Find Phone</b> and click the knob. It turns your volume to max over Bluetooth, then this app plays the alarm, even on silent.</div></div>
+ <div class="sect">Alarm sound</div>
+ <div class="chips">${[['siren','🚨 Siren'],['voice','😱 "Put me down!"'],['horn','📯 Air horn']].map(([k,l])=>`<button class="chip ${S.alarmSound===k?'on':''}" data-act="alarmSound" data-arg="${k}">${l}</button>`).join('')}</div>
+ <div class="sect">Leash</div>
+ <div class="rows"><div class="row"><div class="grow"><div>Leash alarm</div><div class="sub">Phone screams if it gets more than ${S.leashM}m from the T-Embed</div></div>${tg(S.leash,'leash')}</div>
+ <div class="row"><div class="grow"><div>Distance now</div><div class="sub">${S.connected?linkRssi()+' dBm · ~'+S.phoneDist.toFixed(1)+'m':'not connected'}</div></div></div></div>
+ <button class="btn sec" data-act="testAlarm">Test alarm on this phone</button>`;
+}
+function pgSub(){
+ const saved=S.fs.map((f,i)=>[f,i]).filter(([f])=>f.type==='sub');
+ return nav('Sub-GHz')+`<div class="chips" style="margin-bottom:12px">${['315.00','433.92','868.35','915.00'].map(f=>`<button class="chip ${S.subFreq===f?'on':''}" data-act="freq" data-arg="${f}">${f}</button>`).join('')}</div>
+ <div class="card" style="text-align:center"><div class="sub">CC1101 · AM650 · internal antenna</div><div style="font-size:34px;font-weight:700;margin:6px 0">${S.subFreq} <span style="font-size:16px;color:#8e8e93">MHz</span></div>
+ <button class="btn" style="background:${E.sub.state==='rx'?'#ff453a':'#d4a900'}" data-act="subRec">${E.sub.state==='rx'?'● Listening…':'● Record signal'}</button></div>
+ <div class="sect">Saved signals</div>
+ <div class="rows">${saved.map(([f,i])=>`<div class="row"><div class="grow"><div>${esc(f.name)}</div><div class="sub">${esc(f.meta||'')}</div></div>${whereBadge(f.where,i)}<button class="pill acc" data-act="subSend" data-arg="${i}">Send</button></div>`).join('')}</div>
+ <div class="sub" style="margin:0 4px">iPhone-only files are uploaded to the T-Embed's PSRAM first, then transmitted. BLE is too slow to stream them live.</div>`;
+}
+function pgNfc(){
+ const c=S.nfcLast;
+ return nav('NFC')+`<button class="btn" style="background:#28b14c" data-act="nfcRead">${E.nfc.state==='wait'?'Hold card near T-Embed…':'Read card'}</button>
+ ${c?`<div class="card" style="margin-top:12px"><b>${c.type}</b><div class="rows" style="margin:8px 0 0;background:#2c2c2e"><div class="row"><div class="grow">UID</div><code>${c.uid}</code></div><div class="row"><div class="grow">ATQA / SAK</div><code>${c.atqa} / ${c.sak}</code></div></div></div>`:''}
+ <div class="sect">NFC business card</div>
+ <div class="card"><div class="sub" style="margin-bottom:8px">Write a link to a cheap NTAG sticker. When friends tap it with their phone, your profile opens.</div>
+ <input class="field" id="nfcurl" value="${esc(S.nfcUrl)}"><button class="btn" style="margin-top:10px" data-act="nfcWrite">Write to tag</button></div>`;
+}
+function pgViz(){
+ return nav('Visualizer')+`<div class="card" style="display:flex;align-items:center;gap:12px"><div class="ic" style="background:${S.vizOn?'#ff9f0a':'#3a3a3c'}">${ico('mic',20,2)}</div><div style="flex:1"><b>Listen with iPhone mic</b><div class="sub">Works with any music in the room</div></div>${tg(S.vizOn,'viz')}</div>
+ <div class="card" style="height:150px;display:flex;align-items:flex-end;gap:4px" id="vbars">${viz.bands.map(()=>'<i style="flex:1;border-radius:3px 3px 0 0;background:linear-gradient(0deg,#bf5af2,#ff7a1a);height:2%"></i>').join('')}</div>
+ <div class="sect">LED ring mode</div>
+ <div class="chips">${['pulse','rainbow','spectrum'].map(m=>`<button class="chip ${S.vizMode===m?'on':''}" data-act="vizMode" data-arg="${m}">${m}</button>`).join('')}</div>
+ <div class="sect">Room lights</div>
+ <div class="rows"><div class="row"><div class="grow"><div>Sync IR LED strip</div><div class="sub">T-Embed sends color changes to LED_Strip.ir every 4 beats</div></div>${tg(S.vizIr,'vizIr')}</div></div>`;
+}
+function pgKnob(){
+ return nav('Knob')+`<div class="seg" style="margin-bottom:12px">${[['volume','🔊 Volume'],['camera','📸 Shutter']].map(([k,l])=>`<button class="${S.knobMode===k?'on':''}" data-act="knobMode" data-arg="${k}">${l}</button>`).join('')}</div>
+ <div class="card" style="display:flex;gap:12px;align-items:center"><div style="width:56px;height:56px;border-radius:10px;background:linear-gradient(135deg,#ff7a1a,#bf5af2)"></div><div style="flex:1"><b>Some Song</b><div class="sub">Spotify · ${S.playing?'Playing':'Paused'}</div><div class="meter" style="margin-top:8px"><i style="width:${S.vol*100}%;background:#fff"></i></div></div></div>
+ <div class="sub" style="margin:0 4px">The T-Embed connects as a Bluetooth media remote, so this works in any app and your app doesn't need to be open. ${S.knobMode==='camera'?'Open the Camera app, then click the knob to take a photo (it sends Volume Up).':'Turn the knob for volume, click it to play or pause.'}</div>`;
+}
+function pgCall(){
+ return nav('Fake Call')+`<div class="card"><div class="sub" style="margin-bottom:6px">Caller name</div><input class="field" id="callname" value="${esc(S.callName)}"></div>
+ <div class="grid"><button class="btn" style="background:#2fa84f" data-act="call" data-arg="0">Ring now</button><button class="btn sec" data-act="call" data-arg="5">In 5 sec</button></div>
+ <div class="sub" style="margin:12px 4px">Or from the T-Embed: <b>iPhone › Fake Call</b>. Shows the real iOS incoming-call screen (CallKit), even when locked.</div>`;
+}
+function pgRemotes(){
+ if(S.openRemote)return pgRemote(S.openRemote);
+ const list=S.fs.map((f,i)=>[f,i]).filter(([f])=>f.type==='ir');
+ const db=IRDB.map((d,i)=>[d,i]).filter(([d])=>S.irSearch&&(d[0]+' '+d[1]).toLowerCase().includes(S.irSearch.toLowerCase())).slice(0,6);
+ return `<div class="lt">Remotes</div>
+ <input class="search" id="irsearch" placeholder="🔍  Search IR database (Sony, Govee, AC…)" value="${esc(S.irSearch)}">
+ <div id="dbres">${dbRes(db)}</div>
+ <div class="rows">${list.map(([f,i])=>{const r=REMOTES[f.rid];return `<div class="row tap" data-act="openRemote" data-arg="${f.rid}"><div class="ic" style="background:${r.kind==='tv'?'#0a84ff':r.kind==='ac'?'#64d2ff':r.kind==='led'?'#bf5af2':'#636366'}">${ico('remote',19,2)}</div><div class="grow"><div>${esc(r.name)}</div><div class="sub">${esc(f.name)} · ${r.btns.length} signals · ${r.proto}</div></div>${whereBadge(f.where,i)}</div>`}).join('')}</div>
+ <button class="btn sec" data-act="learn">${ico('plus',16,2.4)} Learn from a real remote</button>`;
+}
+function dbRes(db){return db.length?`<div class="rows">${db.map(([d,i])=>`<div class="row"><div class="grow"><div>${d[0]} ${d[1]}</div><div class="sub">Flipper-IRDB · ${GENBTNS[d[2]].length} signals</div></div><button class="pill acc" data-act="addDb" data-arg="${i}">Add</button></div>`).join('')}</div>`:''}
+function pgRemote(rid){
+ const r=REMOTES[rid],idx=n=>r.btns.findIndex(b=>b.n===n),B=(n,cls='',lbl)=>{const i=idx(n);return i<0?'<span></span>':`<button class="rb ${cls}" data-act="ir" data-arg="${rid}:${i}">${lbl||n}</button>`};
+ const f=S.fs.find(x=>x.rid===rid);let body='';
+ if(r.kind==='tv'){const used=['Power','Input','Mute','Up','Down','Left','Right','OK','Back','Home','Vol+','Vol-','Ch+','Ch-'];
+  body=`<div class="rpad">${B('Power','pw','⏻ Power')}${B('Input')}${B('Mute','','🔇')}</div>
+  <div class="dpad"><span></span>${B('Up','','▲')}<span></span>${B('Left','','◀')}${B('OK','ok')}${B('Right','','▶')}<span></span>${B('Down','','▼')}<span></span></div>
+  <div class="rpad" style="grid-template-columns:1fr 1fr">${B('Back','','↩ Back')}${B('Home','','⌂ Home')}</div>
+  <div class="rock"><div><button data-act="ir" data-arg="${rid}:${idx('Vol+')}">+</button><span>VOL</span><button data-act="ir" data-arg="${rid}:${idx('Vol-')}">−</button></div><div><button data-act="ir" data-arg="${rid}:${idx('Ch+')}">⌃</button><span>CH</span><button data-act="ir" data-arg="${rid}:${idx('Ch-')}">⌄</button></div></div>
+  <div class="chips">${r.btns.map((b,i)=>used.includes(b.n)?'':`<button class="chip" data-act="ir" data-arg="${rid}:${i}">${b.n}</button>`).join('')}</div>`}
+ else if(r.kind==='ac')body=`<div class="card"><div class="actemp">${S.acTemp}°</div><div class="sub" style="text-align:center">Cool · Auto fan</div></div><div class="rpad">${r.btns.map((b,i)=>`<button class="rb ${b.n==='Power'?'pw':''}" data-act="ir" data-arg="${rid}:${i}">${b.n}</button>`).join('')}</div>`;
+ else if(r.kind==='led')body=`<div class="rpad" style="grid-template-columns:1fr 1fr">${B('On','','💡 On')}${B('Off','pw','Off')}</div><div class="colors">${r.btns.map((b,i)=>b.col?`<button style="background:${b.col}" data-act="ir" data-arg="${rid}:${i}" title="${b.n}"></button>`:'').join('')}</div><div class="rpad">${r.btns.map((b,i)=>!b.col&&!['On','Off'].includes(b.n)?`<button class="rb" data-act="ir" data-arg="${rid}:${i}">${b.n}</button>`:'').join('')}</div>`;
+ else body=`<div class="rpad">${r.btns.map((b,i)=>`<button class="rb ${b.n==='Power'?'pw':''}" data-act="ir" data-arg="${rid}:${i}">${b.n}</button>`).join('')}</div>`;
+ return nav(esc(r.name),'Remotes')+`<div class="sub" style="margin:-6px 0 14px">Parsed from <b>${esc(r.file)}</b> · ${r.btns.length} signals · ${r.proto} ${f?whereBadge(f.where,S.fs.indexOf(f)):''}<br>Only the one signal is sent (~12 bytes), not the whole file.</div>`+body;
+}
+function pgFinder(){
+ const F=S.finder;
+ if(F.target){const d=F.devices.find(x=>x.id===F.target);
+  return `<div class="nav"><button class="bk" data-act="stopTrack">${ico('back',22,2.4)}Devices</button></div><div class="h2">${d.e} ${esc(d.name)}</div>
+  <div class="gauge" id="fg"><div><div class="lbl" id="flabel">—</div><div style="font-size:30px;font-weight:700;margin-top:2px" id="frssi">—</div><div class="sub" id="fdist">—</div></div></div>
+  <div style="text-align:center;font-size:20px;font-weight:700;margin-bottom:12px" id="ftrend">…</div>
+  <div class="card sub">Walk around. The T-Embed's LED ring shows the same heat and it clicks faster as you get closer, so you can keep your phone in your pocket.<br><br>🧪 Use the <b>"distance to tracked device"</b> slider under the T-Embed to fake walking.</div>
+  <button class="btn sec" data-act="stopTrack">Stop tracking</button>`}
+ return `<div class="lt">Finder</div>
+ <div class="radar">${F.scanning?'<div class="sweep"></div>':''}${F.devices.map(d=>{const a=(d.id.charCodeAt(0)*37+d.id.length*53)%360*Math.PI/180,rr=Math.min(90,d.d*4.8);return `<div style="position:absolute;left:${100+Math.cos(a)*rr-5}px;top:${100+Math.sin(a)*rr-5}px;width:10px;height:10px;border-radius:50%;background:${heatCol(heatOf(d.rssi))};box-shadow:0 0 8px ${heatCol(heatOf(d.rssi))}"></div>`}).join('')}<div style="position:absolute;left:96px;top:96px;width:8px;height:8px;border-radius:50%;background:#fff"></div></div>
+ <button class="btn" data-act="scan">${F.scanning?'Scanning…':F.devices.length?'Scan again':'Scan for Bluetooth devices'}</button>
+ <div class="sect">Nearby · tap to find it</div>
+ <div class="rows">${F.devices.length?F.devices.map(d=>{const q=heatOf(d.rssi);return `<div class="row tap" data-act="track" data-arg="${d.id}"><div style="font-size:24px">${d.e}</div><div class="grow"><div>${esc(d.name)}</div><div class="meter" style="margin-top:5px;width:120px"><i style="width:${q*100}%;background:${heatCol(q)}"></i></div></div><span class="sub">${d.rssi} dBm</span><span class="chev">${ico('chev',16,2.4)}</span></div>`}).join(''):'<div class="row sub">No devices yet</div>'}</div>`;
+}
+function pgDrive(){
+ const W=S.wd;
+ return `<div class="lt">Wardrive</div>
+ <div class="card" style="padding:0;overflow:hidden;position:relative"><canvas id="map" width="716" height="520" style="width:358px;height:260px;display:block"></canvas>
+ <div style="position:absolute;left:10px;bottom:8px;font-size:11px;display:flex;gap:8px">${['OPEN','WPA2','WPA3','WEP'].map(s=>`<span><span class="dot" style="background:${secCol(s)}"></span>${s}</span>`).join('')}</div></div>
+ <div id="dstats"></div>
+ <button class="btn" style="background:${W.on?'#ff453a':'#0a84ff'}" data-act="wd">${W.on?'Stop wardriving':'Start wardriving'}</button>
+ <button class="btn sec" style="margin-top:8px" data-act="wigle">Upload to WiGLE</button>
+ <div class="sub" style="margin:10px 4px">Runs Bruce's own <b>GPS › Wardriving</b> with the iPhone as the GPS source (GPS › Config). The phone sends GPS every second. The T-Embed does a normal Wi-Fi scan (no sniffing). Logs save as WiGLE CSV to <b>${S.storage==='device'?'Device':S.storage==='phone'?'iPhone':'Both'}</b>.</div>`;
+}
+function drawDriveStats(){
+ const W=S.wd,el=$('#dstats');if(!el)return;const L=lvl(),cur=25*(L-1)**2,nxt=25*L**2;
+ el.innerHTML=`<div class="grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px">${[['Networks',W.nets.length],['Open',W.nets.filter(x=>x.sec==='OPEN').length],['WPA3',W.nets.filter(x=>x.sec==='WPA3').length]].map(([k,v])=>`<div class="card" style="margin:0;text-align:center;padding:10px"><div style="font-size:22px;font-weight:700">${v}</div><div class="sub">${k}</div></div>`).join('')}</div>
+ <div class="card"><div style="display:flex;justify-content:space-between"><b>Level ${L}</b><span class="sub">${W.xp} XP</span></div><div class="meter" style="margin-top:8px"><i style="width:${(W.xp-cur)/(nxt-cur)*100}%;background:linear-gradient(90deg,#64d2ff,#bf5af2)"></i></div>
+ <div class="chips" style="margin-top:10px">${W.ach.length?W.ach.map(a=>`<span class="chip">🏆 ${{first:'First Blood',50:'Half Century',150:'Road Warrior',wep:'Fossil Hunter',open:'Open Season'}[a]}</span>`).join(''):'<span class="sub">No achievements yet</span>'}</div></div>`;
+}
+function drawMap(t){
+ const c=$('#map');if(!c)return;const g=c.getContext('2d'),W=S.wd,w=c.width,h=c.height,cx=W.pos.x,cy=W.pos.y,s=2;
+ g.fillStyle='#0f1420';g.fillRect(0,0,w,h);
+ const ox=w/2-cx*s,oy=h/2-cy*s,grid=90;g.strokeStyle='#1b2332';g.lineWidth=14;
+ for(let x=Math.floor((cx-w/s)/grid)*grid;x<cx+w/s;x+=grid){g.beginPath();g.moveTo(ox+x*s,0);g.lineTo(ox+x*s,h);g.stroke()}
+ for(let y=Math.floor((cy-h/s)/grid)*grid;y<cy+h/s;y+=grid){g.beginPath();g.moveTo(0,oy+y*s);g.lineTo(w,oy+y*s);g.stroke()}
+ if(W.trail.length>1){g.strokeStyle='rgba(255,122,26,.7)';g.lineWidth=4;g.beginPath();W.trail.forEach((p,i)=>i?g.lineTo(ox+p.x*s,oy+p.y*s):g.moveTo(ox+p.x*s,oy+p.y*s));g.stroke()}
+ W.nets.forEach(n=>{const x=ox+n.x*s,y=oy+n.y*s;if(x<-10||y<-10||x>w+10||y>h+10)return;g.fillStyle=secCol(n.sec);g.globalAlpha=.9;g.beginPath();g.arc(x,y,6,0,7);g.fill();g.globalAlpha=1});
+ const pr=10+6*Math.sin(t/250);g.fillStyle='rgba(10,132,255,.25)';g.beginPath();g.arc(w/2,h/2,pr+10,0,7);g.fill();g.fillStyle='#0a84ff';g.strokeStyle='#fff';g.lineWidth=4;g.beginPath();g.arc(w/2,h/2,11,0,7);g.fill();g.stroke();
+ if(!W.on&&!W.nets.length){g.fillStyle='#8e8e93';g.font='600 26px -apple-system,system-ui';g.textAlign='center';g.fillText('Tap Start to begin',w/2,h/2+60)}
+}
+function pgTerm(){
+ return `<div class="lt" style="margin-bottom:8px">Terminal</div>
+ <div class="chips" style="margin-bottom:8px">${['help','ls','df','neofetch','ir tx lg power','led rainbow','bt scan'].map(c=>`<button class="chip" data-act="tq" data-arg="${c}">${c}</button>`).join('')}</div>
+ <div class="term"><div id="tout">${S.term.map(l=>`<div class="${l.c}">${esc(l.t)}</div>`).join('')}</div><div class="tin"><span>$</span><input id="tin" autocomplete="off" spellcheck="false" placeholder="type a command…"></div></div>`;
+}
+
+function renderPhone(){
+ const map={home:()=>{switch(S.page){case'settings':return pgSettings();case'findphone':return pgFindPhone();case'subghz':return pgSub();case'nfc':return pgNfc();case'viz':return pgViz();case'knob':return pgKnob();case'call':return pgCall();default:return pgHome()}},remotes:pgRemotes,finder:pgFinder,drive:pgDrive,term:pgTerm};
+ const c=$('#pcontent'),keep=c.scrollTop,key=S.tab+'|'+S.page+'|'+S.openRemote;
+ c.innerHTML=map[S.tab]();if(renderPhone.k===key)c.scrollTop=keep;renderPhone.k=key;
+ $('#tabbar').innerHTML=[['home','Home','home'],['remotes','Remotes','remote'],['finder','Finder','radar'],['drive','Wardrive','pin'],['term','Terminal','term']].map(([k,l,i])=>`<div class="tab ${S.tab===k?'on':''}" data-act="tab" data-arg="${k}">${ico(i,25,1.9)}${l}</div>`).join('');
+ if(S.tab==='drive')drawDriveStats();
+ if(S.tab==='term'){const o=$('#tout');o.scrollTop=o.scrollHeight}
+ renderLink();
+}
+function renderLink(){
+ const r=linkRssi();
+ $('#lstat').innerHTML=S.connected?`<b style="color:#30d158">● Connected</b> <span style="color:var(--mute)">· ${r} dBm · ~${S.phoneDist.toFixed(1)}m</span><br><span style="color:var(--mute)">GATT: EmbedLink UART + HID + ANCS · MTU 247</span>`:`<b style="color:#ff453a">○ Disconnected</b><br><span style="color:var(--mute)">${S.phoneDist>26?'Out of range: move closer':'T-Embed advertising…'}</span>`;
+ $('#wire').classList.toggle('off',!S.connected);
+}
+function renderAll(){renderPhone();embDraw();renderSim()}
+
+/* ================= sim panel ================= */
+function renderSim(){
+ const F=S.finder;
+ $('#sim').innerHTML=`<h4>🧪 Simulate the real world</h4>
+ <label><span>📱 Phone ↔ T-Embed distance</span><b id="pdv">${S.phoneDist.toFixed(1)} m</b></label><input type="range" id="pd" min="0.3" max="32" step="0.1" value="${S.phoneDist}">
+ <label><span>🎧 Distance to tracked device</span><b id="tdv">${F.target?F.dist.toFixed(1)+' m':'not tracking'}</b></label><input type="range" id="td" min="0.1" max="20" step="0.1" value="${F.dist}" ${F.target?'':'disabled'}>
+ <div class="sb"><button class="${S.autoWalk?'on':''}" data-act="autowalk">🚶 Auto-walk to target</button><button data-act="walkoff">🏃 Friend runs off with phone</button></div>
+ <div class="sb"><span style="color:var(--mute);width:100%">Push a notification to the T-Embed:</span><button data-act="notif" data-arg="whatsapp">WhatsApp</button><button data-act="notif" data-arg="instagram">Instagram</button><button data-act="notif" data-arg="messages">Messages</button><button data-act="notif" data-arg="call">Call</button></div>
+ <div class="sb"><button class="${S.sound?'on':''}" data-act="sound">${S.sound?'🔊 Sound on':'🔇 Sound off'}</button><button data-act="reboot">↻ Reboot T-Embed</button><button class="${S.sd?'on':''}" data-act="sdToggle">💾 ${S.sd?'SD card inserted':'No SD card'}</button></div>`;
+}
+function syncSim(){const a=$('#pd'),b=$('#td');if(a){a.value=S.phoneDist;$('#pdv').textContent=S.phoneDist.toFixed(1)+' m'}if(b){b.value=S.finder.dist;b.disabled=!S.finder.target;$('#tdv').textContent=S.finder.target?S.finder.dist.toFixed(1)+' m':'not tracking'}}
+
+/* ================= terminal ================= */
+function tp(t,c=''){t.split('\n').forEach(line=>{S.term.push({t:line,c});const o=$('#tout');if(o){const d=document.createElement('div');d.className=c;d.textContent=line;o.appendChild(d);o.scrollTop=o.scrollHeight}});if(S.term.length>400)S.term.splice(0,S.term.length-400)}
+function fileLines(where){const fs=S.fs.filter(f=>where==='device'?(f.where==='device'||f.where==='both'):where==='sd'?f.where==='sd':(f.where==='phone'||f.where==='both'));const dirs={};fs.forEach(f=>(dirs[f.type]=dirs[f.type]||[]).push(f));return Object.entries(dirs).map(([d,l])=>`  ${d}/\n`+l.map(f=>`    ${f.name.padEnd(30)} ${String(f.size||'—').padStart(5)}`).join('\n')).join('\n')}
+function termRun(line){
+ line=line.trim();if(!line)return;S.thist.push(line);S.thi=S.thist.length;tp('bruce@t-embed:~$ '+line,'cmd');
+ const [cmd,...a]=line.split(/\s+/);
+ if(cmd==='clear'){S.term=[];const o=$('#tout');if(o)o.innerHTML='';return}
+ if(cmd==='help'){tp(`commands:
+  ls [/littlefs|/iphone]   list files          cat <file>   show a file
+  df                       storage usage       storage [device|iphone|both]
+  ir tx <remote> <button>  send IR             ir learn     capture IR
+  subghz rx [freq]         record sub-GHz      nfc read     read a card
+  bt scan                  find BLE devices    led <color|rainbow|off>
+  wardrive [start|stop]    neofetch  uptime  free  whoami  reboot  clear`,'dim');return}
+ if(!S.connected){tp('error: not connected to T-Embed (tap Connect on Home)','err');return}
+ pkt('p2e','sh '+line);
+ const out=(t,c)=>setTimeout(()=>{tp(t,c);pkt('e2p',`sh out ${t.length}B`)},120);
+ switch(cmd){
+  case 'ls':{const p=a[0]||'';if(p.startsWith('/iphone'))out('/iphone (app storage)\n'+fileLines('phone'));else if(p.startsWith('/littlefs'))out('/littlefs (T-Embed)\n'+fileLines('device'));else out('/littlefs (T-Embed)\n'+fileLines('device')+'\n/iphone (app storage)\n'+fileLines('phone'));break}
+  case 'cat':{const f=S.fs.find(x=>x.name.toLowerCase()===(a[0]||'').split('/').pop().toLowerCase());if(!f){out('cat: '+(a[0]||'')+': no such file','err');break}
+   if(f.type==='ir'){const r=REMOTES[f.rid];out(`Filetype: IR signals file\nVersion: 1\n`+r.btns.slice(0,3).map(b=>`#\nname: ${b.n}\ntype: ${r.proto==='RAW'?'raw':'parsed'}\n`+(r.proto==='RAW'?`frequency: 38000\nduty_cycle: 0.33\ndata: 3502 1750 436 1300 436 436 …`:`protocol: ${r.proto}\naddress: ${r.addr.toString(16).toUpperCase().padStart(2,'0')} 00 00 00\ncommand: ${b.c.toString(16).toUpperCase().padStart(2,'0')} 00 00 00`)).join('\n')+(r.btns.length>3?`\n# … ${r.btns.length-3} more`:''))}
+   else if(f.type==='sub')out(`Filetype: Flipper SubGhz Key File\nVersion: 1\nFrequency: ${parseFloat(f.meta)*1e6}\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: ${(f.meta||'').split('· ')[1]||'RAW'}\nKey: 00 00 00 00 00 ${hexb(3).replace(/:/g,' ')}`);
+   else out(`# ${f.name}\n${f.meta||''}`);break}
+  case 'df':{const n=S.fs.filter(f=>f.where!=='phone').length;out(`Filesystem   Size   Used  Avail\nlittlefs     4.0M   ${(1.1+n*.03).toFixed(1)}M   ${(2.9-n*.03).toFixed(1)}M\npsram        8.0M   1.2M   6.8M\niphone       ∞      ${S.fs.filter(f=>f.where!=='device').length} files`);break}
+  case 'storage':if(a[0]){const m={device:'device',iphone:'phone',phone:'phone',both:'both'}[a[0]];if(m){S.storage=m;out('default storage = '+a[0]);renderLink()}else out('usage: storage [device|iphone|both]','err')}else out('default storage = '+(S.storage==='phone'?'iphone':S.storage));break;
+  case 'ir':if(a[0]==='tx'){const rq=(a[1]||'').toLowerCase(),bq=(a.slice(2).join(' ')||'power').toLowerCase();const rid=Object.keys(REMOTES).find(k=>k.includes(rq)||REMOTES[k].name.toLowerCase().includes(rq));if(!rid||!rq){out('ir: remote not found. try: '+Object.keys(REMOTES).join(', '),'err');break}const i=REMOTES[rid].btns.findIndex(b=>b.n.toLowerCase()===bq);if(i<0){out('ir: button not found. has: '+REMOTES[rid].btns.map(b=>b.n).join(', '),'err');break}irFire(rid,i,'device');out(`sent ${REMOTES[rid].proto} ${REMOTES[rid].name} › ${REMOTES[rid].btns[i].n}`,'acc')}else if(a[0]==='learn'){irLearn('device');out('waiting for IR signal…','dim')}else out('usage: ir tx <remote> <button> | ir learn','err');break;
+  case 'subghz':if(a[0]==='rx'){if(a[1])S.subFreq=a[1];subRecord('device');out(`listening on ${S.subFreq} MHz…`,'dim')}else out('usage: subghz rx [freq]','err');break;
+  case 'nfc':nfcRead('device');out('hold a card near the T-Embed…','dim');break;
+  case 'bt':startScan('device');out('scanning 4s… (see Finder tab)','dim');break;
+  case 'led':{const v=(a[0]||'').toLowerCase();if(v==='off'){S.ledManual=null;out('leds: auto')}else if(v==='rainbow'){S.ledManual='rainbow';out('leds: rainbow 🌈')}else if(v){S.ledManual=v.startsWith('#')?v:({red:'#ff3b30',green:'#30d158',blue:'#0a84ff',purple:'#bf5af2',orange:'#ff9500',white:'#ffffff',pink:'#ff2d55',cyan:'#5ac8fa',yellow:'#ffd60a'}[v]||'#ffffff');out('leds: '+v)}else out('usage: led <color|rainbow|off>','err');break}
+  case 'wardrive':if((a[0]==='stop')===S.wd.on)toggleWardrive();out('wardrive '+(S.wd.on?'running':'stopped'));break;
+  case 'neofetch':out(`   ▄▄▄▄▄▄▄     bruce@t-embed
+  █ ▄▄▄▄▄ █    ─────────────
+  █ █▀▀▀█ █    OS: Bruce + EmbedLink mod
+  █ █▄▄▄█ █    Host: LilyGO T-Embed CC1101 Plus
+  █▄▄▄▄▄▄▄█    CPU: ESP32-S3 @ 240MHz (2 cores)
+     ▄█▄       Memory: 512K SRAM + 8M PSRAM
+    ◖███◗      Flash: 16MB · LittleFS 4MB
+               Radios: CC1101 · PN532 · IR · BLE5 · WiFi
+               Antennas: internal
+               Link: BLE → iPhone (${linkRssi()} dBm)`,'acc');break;
+  case 'uptime':out(`up ${Math.floor(now()/60000)} min, load: 0.${Math.floor(rnd(10,60))}`);break;
+  case 'free':out(`        total    used    free\nsram    512K     ${Math.floor(rnd(260,320))}K    ${Math.floor(rnd(190,250))}K\npsram   8192K    1210K   6982K`);break;
+  case 'whoami':out('root (there is only root)');break;
+  case 'uname':out('Bruce 1.x-embedlink esp32s3 xtensa FreeRTOS');break;
+  case 'reboot':out('rebooting…','err');setTimeout(reboot,200);break;
+  case 'sudo':out('nice try. you are already root.','acc');break;
+  default:out(`${cmd}: command not found (try help)`,'err');
+ }
+}
+function reboot(){pkt('p2e','sys reboot');E.booting=now()+2200;if(E.app)closeApp();E.stack=[];E.sel=0;E.sleep=false;S.connected=false;renderAll();setTimeout(()=>{if(S.phoneDist<26){S.connected=true;pkt('e2p','link connected · MTU 247 · 2M PHY');tp('[link restored]','dim');renderAll()}},2600)}
+
+/* ================= actions ================= */
+const A={
+ tab:k=>{S.tab=k;S.page=null;S.openRemote=null;renderPhone()},
+ page:p=>{S.page=p;renderPhone()},
+ back:()=>{if(S.openRemote){S.openRemote=null}else S.page=null;renderPhone()},
+ toggleLink,
+ ir:(arg,el)=>{const [rid,i]=arg.split(':');irFire(rid,+i,'phone');if(el&&el.classList.contains('rb')){el.classList.add('flash');setTimeout(()=>el.classList.remove('flash'),180)}},
+ openRemote:rid=>{S.openRemote=rid;renderPhone()},
+ learn:()=>irLearn('phone'),
+ addDb:i=>{const [b,m,k]=IRDB[+i],id='db'+i;if(!REMOTES[id])REMOTES[id]={name:b+' '+m,file:`${b}_${m.replace(/\s+/g,'_')}.ir`,kind:k,proto:k==='ac'?'RAW':'NEC',addr:Math.floor(rnd(1,200)),btns:mk(GENBTNS[k])};
+  if(!S.fs.some(f=>f.rid===id)){S.fs.push({name:REMOTES[id].file,type:'ir',where:S.storage,rid:id,size:1800});if(S.storage!=='phone')pkt('p2e',`fs write /littlefs/ir/${REMOTES[id].file}`);phoneToast('Added '+b+' '+m)}S.irSearch='';renderPhone()},
+ setStorage:w=>{S.storage=w;pkt('p2e','cfg storage.default='+w);renderPhone();embDraw()},
+ cycleWhere:i=>{const f=S.fs[+i];if(f.where==='sd')return;const nx={device:'phone',phone:'both',both:'device'}[f.where];if(!requireLink())return;
+  if(nx!=='phone'&&f.where==='phone')pkt('p2e',`fs write /littlefs/${f.type}/${f.name}`);if(nx==='phone')pkt('p2e',`fs rm /littlefs/${f.type}/${f.name}`);if(f.where==='device')pkt('e2p',`fs read ${f.name} → iPhone`);
+  f.where=nx;renderPhone();embDraw()},
+ sync:()=>{if(!requireLink())return;let n=0;S.fs.forEach(f=>{if(f.where==='phone'&&(f.type==='ir'||f.type==='sub')){f.where='both';n++;pkt('p2e',`fs write /littlefs/${f.type}/${f.name}`)}});phoneToast(n?`Synced ${n} favorites to device`:'Everything already on device');renderPhone()},
+ scan:()=>startScan('phone'),track:id=>track(id),stopTrack:()=>stopTrack(),
+ wd:()=>toggleWardrive(),
+ wigle:()=>{const n=S.wd.nets.length+412;if(!navigator.onLine){phoneToast('Offline')}phoneToast(`☁️ Uploaded ${n} networks to WiGLE (demo)`)},
+ subRec:()=>subRecord('phone'),freq:f=>{S.subFreq=f;pkt('p2e','subghz freq '+f);renderPhone()},subSend:i=>subSend(S.fs[+i],'phone'),
+ nfcRead:()=>nfcRead('phone'),nfcWrite:()=>nfcWrite(),
+ viz:()=>{if(!S.vizOn&&!requireLink())return;setViz(!S.vizOn);pkt('p2e','viz '+(S.vizOn?'on mode='+S.vizMode:'off'))},
+ vizMode:m=>{S.vizMode=m;pkt('p2e','viz mode '+m);renderPhone()},vizIr:()=>{S.vizIr=!S.vizIr;renderPhone()},
+ knobMode:m=>{pkt('p2e','knob mode '+m);goMain();openApp(X(m==='camera'?'Camera Shutter':'Volume Knob','knob',{cam:m==='camera',ip:1}));renderPhone()},
+ call:d=>fakeCall(+d,'phone'),
+ callEnd:()=>{hideOvl();},callAccept:()=>{clearInterval(ringIv);const o=$('#ovl');const t0=Date.now();o.innerHTML=`<div style="text-align:center"><div style="font-size:34px">${esc(S.callName)}</div><div style="opacity:.7" id="ctime">00:00</div></div><button class="cbtn" style="background:#ff3b30" data-act="callEnd">${ico('call',30,2)}</button>`;ringIv=setInterval(()=>{const s=Math.floor((Date.now()-t0)/1000),c=$('#ctime');if(c)c.textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},500)},
+ stopAlarm:()=>stopRing('phone'),
+ testAlarm:()=>{E.ringing=true;showAlarm(S.alarmSound,'TEST','Alarm preview')},
+ alarmSound:k=>{S.alarmSound=k;renderPhone()},
+ leash:()=>{S.leash=!S.leash;pkt('p2e','leash '+(S.leash?'on '+S.leashM+'m':'off'));renderPhone()},
+ keep:()=>{S.keepAlive=!S.keepAlive;renderPhone()},
+ sound:()=>{S.sound=!S.sound;if(!S.sound)sirenStop();renderSim()},
+ saveSet:w=>{S.saveWhere=w;drawSheet()},
+ saveDo:()=>{const p=S.pending;if(!p)return;p.name=($('#savename').value||p.name).trim();p.where=S.saveWhere;S.pending=null;$('#sheet').classList.remove('on');commitSave(p)},
+ saveCancel:()=>{S.pending=null;$('#sheet').classList.remove('on')},
+ rot:d=>rot(+d),embClick,embBack,
+ notif:k=>notif(k),walkoff,autowalk:()=>{S.autoWalk=!S.autoWalk;renderSim()},reboot,
+ tq:c=>termRun(c),
+ sdToggle:()=>{S.sd=!S.sd;if(S.sd&&!S.fs.some(f=>f.where==='sd'))S.fs.push({name:'tv_codes_eu.ir',type:'ir',where:'sd',rid:'samsung',size:5200},{name:'Gate_868.sub',type:'sub',where:'sd',meta:'868.35MHz · Nice FLO 12bit',size:600});embToast(S.sd?'SD card mounted':'SD card removed','',S.bc,900);renderSim();renderPhone()},
+};
+document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el)return;ac();const f=A[el.dataset.act];if(f)f(el.dataset.arg,el,e)});
+document.addEventListener('input',e=>{
+ const id=e.target.id;
+ if(id==='pd'){S.phoneDist=+e.target.value;$('#pdv').textContent=S.phoneDist.toFixed(1)+' m';if(S.leashFired&&S.phoneDist<S.leashM-1)S.leashFired=false}
+ if(id==='td'){S.finder.dist=+e.target.value;$('#tdv').textContent=S.finder.dist.toFixed(1)+' m'}
+ if(id==='irsearch'){S.irSearch=e.target.value;$('#dbres').innerHTML=dbRes(IRDB.map((d,i)=>[d,i]).filter(([d])=>S.irSearch&&(d[0]+' '+d[1]).toLowerCase().includes(S.irSearch.toLowerCase())).slice(0,6))}
+ if(id==='nfcurl')S.nfcUrl=e.target.value;
+ if(id==='callname')S.callName=e.target.value||'Mom';
+});
+document.addEventListener('keydown',e=>{
+ if(e.target.id==='tin'){if(e.key==='Enter'){ac();termRun(e.target.value);e.target.value=''}else if(e.key==='ArrowUp'){S.thi=Math.max(0,S.thi-1);e.target.value=S.thist[S.thi]||'';e.preventDefault()}else if(e.key==='ArrowDown'){S.thi=Math.min(S.thist.length,S.thi+1);e.target.value=S.thist[S.thi]||''}return}
+ if(e.target.tagName==='INPUT')return;
+ if(e.key==='ArrowRight'){ac();rot(1);e.preventDefault()}else if(e.key==='ArrowLeft'){ac();rot(-1);e.preventDefault()}else if(e.key==='Enter'){ac();embClick();e.preventDefault()}else if(e.key==='Escape'||e.key==='Backspace'){embBack();e.preventDefault()}
+});
+let wheelAcc=0;
+$('#knobwrap').addEventListener('wheel',e=>{e.preventDefault();ac();wheelAcc+=e.deltaY;if(Math.abs(wheelAcc)>=40){rot(wheelAcc>0?1:-1);wheelAcc=0}},{passive:false});
+
+/* ================= main loop ================= */
+let tSlow=0,tSec=0,tTick=0,tFinderPkt=0;
+function vizStep(t){
+ if(!S.vizOn){viz.bands.fill(0);viz.energy=0;return}
+ const per=60000/124,ph=(t%per)/per,kick=Math.exp(-ph*7);
+ for(let b=0;b<16;b++){const tgt=b<3?kick*.95+.05:b<9?(.25+.45*Math.random())*(.55+.45*kick):(.12+.45*Math.random())*(.7+.3*Math.sin(t/400+b));viz.bands[b]+=(clamp(tgt,0,1)-viz.bands[b])*.35}
+ viz.energy=viz.bands.reduce((a,b)=>a+b,0)/16;
+ if(ph<viz.lastPh){viz.beat++;if(S.vizIr&&S.connected&&viz.beat%4===0){const col=pick(REMOTES.strip.btns.filter(b=>b.col));pkt('p2e',`ir tx NEC a=0x00 c=${hx(col.c)} (strip ${col.n})`)}}
+ viz.lastPh=ph;
+}
+function slowStep(t){
+ const F=S.finder;
+ if(S.autoWalk&&F.target){F.dist=clamp(F.dist+rnd(-.55,.25),.1,20);syncSim()}
+ if(F.target){F.rssi=rssiAt(F.dist);const q=heatOf(F.rssi);F.heat=F.heat*.5+q*.5;F.hist.push(F.heat);if(F.hist.length>8)F.hist.shift();
+  const d=F.devices.find(x=>x.id===F.target);if(d){d.rssi=F.rssi;d.d=F.dist}
+  if(t-tFinderPkt>1000){pkt('e2p',`rssi ${d?d.name:''} ${F.rssi}dBm`);tFinderPkt=t}}
+ // range / auto disconnect
+ if(S.connected&&S.phoneDist>26){S.connected=false;S.lostByRange=true;sirenStop();hideOvl();E.ringing=false;S.wd.on=false;logAct('Link lost (out of range)');renderAll();embToast('Link lost','phone out of range','#ff453a')}
+ else if(!S.connected&&S.lostByRange&&S.phoneDist<22){S.connected=true;S.lostByRange=false;pkt('e2p','link reconnected');logAct('Link restored');renderAll()}
+ // leash
+ if(S.leash&&S.connected&&!S.leashFired&&S.phoneDist>S.leashM){S.leashFired=true;E.ringing=true;pkt('e2p',`leash! rssi ${linkRssi()}dBm > ${S.leashM}m`);showAlarm('voice','PUT ME DOWN!','Leash: you are '+S.phoneDist.toFixed(0)+'m from the T-Embed');logAct('Leash alarm triggered')}
+ renderLink();
+}
+function livePhone(t){
+ if(S.tab==='finder'&&S.finder.target){const g=$('#fg');if(g){const q=S.finder.heat,c=heatCol(q);g.style.background=`conic-gradient(${c} ${q*360}deg,#2c2c2e 0)`;$('#flabel').textContent=heatLbl(q);$('#flabel').style.color=c;$('#frssi').textContent=S.finder.rssi+' dBm';$('#fdist').textContent='≈ '+(10**((-45-S.finder.rssi)/22)).toFixed(1)+' m away';const h=S.finder.hist,dlt=h.length>4?h[h.length-1]-h[0]:0;$('#ftrend').textContent=dlt>.04?'🔥 Getting warmer':dlt<-.04?'🧊 Getting colder':'… steady';$('#ftrend').style.color=dlt>.04?'#ff9f0a':dlt<-.04?'#64d2ff':'#8e8e93'}}
+ if(S.tab==='home'&&S.page==='viz'){const v=$('#vbars');if(v)[...v.children].forEach((b,i)=>b.style.height=Math.max(2,viz.bands[i]*100)+'%')}
+ if(S.tab==='drive')drawMap(t);
+}
+function loop(t){
+ vizStep(t);
+ if(t-tSlow>250){tSlow=t;slowStep(t)}
+ if(t-tSec>1000){tSec=t;wdStep();const d=new Date();$('#clock').textContent=d.getHours()%12||12;$('#clock').textContent+=':'+String(d.getMinutes()).padStart(2,'0')}
+ if(S.finder.target&&S.sound&&AC&&t-tTick>1100-1000*S.finder.heat){tTick=t;beep(900+900*S.finder.heat,.018,.05)}
+ drawLeds(t);
+ if(t-lastEmb>70){lastEmb=t;embDraw()}
+ livePhone(t);
+ requestAnimationFrame(loop);
+}
+
+/* ================= boot ================= */
+initLeds();
+tp('EmbedLink terminal · connected to bruce@t-embed over BLE','dim');tp("type 'help' — or tap a chip above",'dim');
+pkt('e2p','link connected · MTU 247 · 2M PHY');pkt('p2e','sync time + subscribe ANCS/AMS');
+logAct('Connected to T-Embed');
+renderAll();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

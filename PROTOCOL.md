@@ -1,0 +1,113 @@
+# EmbedLink BLE protocol — v0.1
+
+Contract between the T-Embed firmware (peripheral) and the iPhone app (central). Both sides implement exactly this.
+Change process: see **Proposed changes** at the bottom.
+
+## 1. Transport
+
+- The T-Embed advertises as `Bruce` (Bruce's configurable BLE name) and includes the EmbedLink service UUID in its advertisement or scan response.
+- **EmbedLink service** = Nordic UART Service UUIDs (so generic apps like Bluefruit Connect / nRF Toolbox can test it):
+  - Service `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`
+  - RX `6E400002-…` (phone → device, Write / Write Without Response)
+  - TX `6E400003-…` (device → phone, Notify)
+- Request MTU 247 and 2M PHY when available.
+- **Bonding + encryption are required.** iOS only exposes ANCS/AMS to bonded peers.
+- Also on the same connection:
+  - **HID over GATT, Consumer Control only** (Volume Up/Down, Play/Pause, Next, Previous). No keyboard report, so iOS doesn't hide the on-screen keyboard.
+  - The device acts as a **GATT client** to the iPhone's **ANCS** (notifications) and **AMS** (now playing), plus **CTS** (time).
+
+## 2. Framing
+
+- UTF-8 **JSON Lines**: one JSON object per message, terminated by `\n`. Messages longer than one ATT payload are split across writes/notifications. The receiver buffers until `\n`.
+- Every message has `"t"` (type). Requests that expect an answer carry `"id"` (uint, per-sender counter). The reply echoes `"id"`.
+- Generic replies: `{"t":"ok","id":N, ...extra}` / `{"t":"err","id":N,"code":"…","msg":"…"}`.
+- Binary data travels base64 in `"b64"` fields, in chunks of ≤ 180 raw bytes per message.
+- Unknown `"t"` → reply `err` with `code:"unknown_type"`, never crash. Unknown fields are ignored.
+
+## 3. Session
+
+| Dir | Message | Notes |
+|---|---|---|
+| P→D | `{"t":"hello","id":1,"app":"EmbedLink","ver":"0.1.0","proto":1}` | first message after subscribe |
+| D→P | `{"t":"ok","id":1,"fw":"Bruce <ver>+embedlink <ver>","board":"T-Embed CC1101","proto":1,"caps":["ir","sub","nfc","bt","gps","fs","sh","viz","hid","ancs"],"fs":{"littlefs":[used,total],"sd":null}}` | |
+| P→D | `{"t":"time.sync","epoch":1764800000,"tz":"Europe/Amsterdam"}` | after hello, then hourly |
+| D→P | `{"t":"status","batt":87,"heap":182000,"screen":"IR Read"}` | on change, ≤ 1/s |
+| P→D | `{"t":"cfg.set","id":N,"key":"storage.default","val":"device"\|"phone"\|"both"}` | also `gps.source` = `iphone`\|`module` |
+| P→D | `{"t":"cfg.get","id":N}` → `ok` with `{"cfg":{…}}` | |
+
+## 4. Shell (Terminal tab)
+
+- P→D `{"t":"sh","id":N,"line":"ls /littlefs"}`
+- D→P `{"t":"sh.out","id":N,"data":"…"}` (0..n), then `{"t":"sh.end","id":N,"code":0}`
+- Built on Bruce's existing serial command interpreter, plus Linux-style aliases: `ls cat rm mkdir df free uptime uname whoami reboot clear` and the radio commands (`ir tx`, `ir rx`, `subghz rx|tx`, `nfc read`, `led`, `bt scan`, `wardrive start|stop`).
+
+## 5. IR
+
+- P→D `{"t":"ir.tx","id":N,"proto":"NEC","addr":"0x04","cmd":"0x08","rep":1}`. Protocols use Flipper/Bruce names (NEC, NECext, Samsung32, RC5, RC6, SIRC, …).
+- P→D raw: `{"t":"ir.tx","id":N,"freq":38000,"duty":0.33,"raw":[9000,4500,560,…]}`
+- P→D `{"t":"ir.rx","id":N,"timeout":10}` → D→P `{"t":"cap","kind":"ir","name":"Learned_1.ir","file":"<Flipper .ir text>","meta":"NEC a=0x20 c=0x10","save":"phone"|"both"|"none"}`
+- Device-side picker needing a phone file: D→P `{"t":"ir.get","id":N,"file":"LG_TV.ir","button":"Power"}` → P→D `ok` with the signal fields (`proto/addr/cmd` or `freq/raw`).
+
+## 6. Sub-GHz (CC1101)
+
+- P→D `{"t":"sub.rx","id":N,"freq":433.92,"preset":"AM650","raw":false}` → D→P `{"t":"cap","kind":"sub",…,"file":"<Flipper .sub text>"}`
+- P→D `{"t":"sub.tx","id":N,"path":"/littlefs/sub/Garage.sub","rep":3}` (file already on device), or upload first with `fs.put` to `psram:` and then `sub.tx` with `"path":"psram:"`. Never stream live while transmitting; BLE timing is too jittery.
+
+## 7. NFC (PN532)
+
+- P→D `{"t":"nfc.read","id":N}` → D→P `{"t":"cap","kind":"nfc","uid":"04:A2:…","type":"NTAG215","atqa":"00 44","sak":"00","file":"<Flipper .nfc text>",…}`
+- P→D `{"t":"nfc.write","id":N,"ndef":{"uri":"https://…"}}` → `ok` when written.
+
+## 8. Files
+
+- Roots: `/littlefs`, `/sd` (if mounted), `psram:` (one temp buffer, up to 4 MB). The phone's own storage is addressed by the device as `iphone:`.
+- P→D `{"t":"fs.ls","id":N,"path":"/littlefs/ir"}` → `ok` with `{"files":[{"name":"LG_TV.ir","size":2048,"dir":false}]}`
+- Upload P→D: `{"t":"fs.put","id":N,"path":"/littlefs/ir/X.ir","size":2048,"crc32":"…"}` → `ok`, then `{"t":"fs.chunk","id":N,"seq":0,"b64":"…"}` … then `{"t":"fs.end","id":N}` → `ok`/`err crc`.
+- Download P→D: `{"t":"fs.get","id":N,"path":"…"}` → D→P `fs.chunk` stream + `fs.end` with `crc32`.
+- `{"t":"fs.rm","id":N,"path":"…"}`.
+- Device browsing the phone (Files › iPhone, pickers): D→P `{"t":"fs.ls","id":N,"path":"iphone:/ir"}` → P→D `ok` + files. D→P `fs.get` with `iphone:` path → phone streams chunks. Device save to phone: D→P `fs.put` with `iphone:` path (same chunk flow, roles swapped).
+- A `cap` message with `"save":"phone"|"both"` means the user picked that on the device. The phone stores the `file` text under the matching folder (`ir/`, `sub/`, `nfc/`).
+
+## 9. Bluetooth finder
+
+- P→D `{"t":"bt.scan","id":N,"dur":4}` → D→P `{"t":"adv","mac":"…","name":"AirPods Pro","rssi":-61}` (deduped, ≤ 10/s) → `ok` at end.
+- P→D `{"t":"bt.track","id":N,"mac":"…"}` → D→P `{"t":"rssi","mac":"…","rssi":-58}` at ~4 Hz until `{"t":"bt.track.stop"}`.
+
+## 10. GPS / wardriving
+
+- While `gps.source=iphone` and the device needs GPS: D→P `{"t":"gps.want","on":true}`; the phone then sends at 1 Hz `{"t":"gps","lat":52.37,"lon":4.89,"alt":4,"acc":4.0,"spd":1.2,"ts":1764800000}` until `{"t":"gps.want","on":false}`.
+- D→P per new network `{"t":"wd.net","bssid":"…","ssid":"…","sec":"WPA2","ch":6,"rssi":-70,"lat":…,"lon":…}`. D→P `{"t":"wd.state","on":true,"mode":"WiFi"|"BLE"|"WiFi+BLE","count":123}`.
+- The phone can request `{"t":"wd.start","id":N,"mode":"WiFi"}` / `{"t":"wd.stop","id":N}`. Logs are WiGLE CSV, saved per `storage.default`.
+
+## 11. iPhone section features
+
+- **Find Phone:** D→P `{"t":"alarm","on":true,"sound":"siren"|"voice"|"horn"}` (device first sends HID Volume Up ×16), `{"t":"alarm","on":false}`. Either side may stop it (P→D same message).
+- **Leash:** P→D `{"t":"cfg.set","key":"leash","val":{"on":true,"m":8}}`. The device watches link RSSI and sends D→P `{"t":"leash","rssi":-88}`. The phone plays the alarm.
+- **Link RSSI:** both sides can read it locally. The device shows it in Phone Link / Find Phone.
+- **Fake call:** D→P `{"t":"fakecall","name":"Mom","delay":3}` → the phone shows a CallKit incoming call.
+- **Visualizer:** D→P `{"t":"viz","on":true}` asks the phone to start the mic. The phone streams `{"t":"viz.f","b":"<8 bytes base64: LED levels 0-255>","beat":true}` at ~20 Hz, and `{"t":"viz","on":false}` to stop. Modes: P→D `cfg.set` `viz.mode` = `pulse|rainbow|spectrum`. Fallback without a phone: the T-Embed's own mic.
+- **Volume knob / camera shutter:** pure HID consumer reports, no JSON.
+- **Notifications:** the device reads ANCS directly. Dismiss uses ANCS "perform negative action".
+
+## 12. Errors / limits
+
+- Max JSON line: 4096 bytes. Max file via BLE: 1 MB (bigger files: Wi-Fi / Bruce WebUI).
+- `err` codes: `unknown_type, bad_args, busy, no_hw, no_file, crc, too_big, denied, timeout`.
+
+## Proposed changes
+
+_(Add proposals here: date, side, message, reason, backward-compat plan.)_
+
+### 2026-12-04 · firmware · implementation notes + small additions (all backward compatible)
+
+1. **`time.sync` optional `"off"`** (int, seconds east of UTC incl. DST, e.g. `3600`). The device has no tz database, so it cannot resolve `"tz":"Europe/Amsterdam"` itself. Without `off` it falls back to Bruce's own timezone setting (Config › Clock). Phones should send both. The device also reads CTS once paired, which already carries local time.
+2. **`ir.list`** (D→P) so the device can show button names before fetching a single signal (§5 "only the chosen signal is fetched"): `{"t":"ir.list","id":N,"file":"LG_TV.ir","path":"iphone:/ir/LG_TV.ir"}` → P→D `{"t":"ok","id":N,"buttons":["Power","Vol+",…]}`. Then the existing `ir.get`. If the phone answers `err` or times out, the device falls back to `fs.get` of the whole file. `ir.get` also carries `"path"` (extra field, ignorable).
+3. **`cap` echoes `"id"`** of the phone request that triggered it (`ir.rx`, `sub.rx`, `nfc.read`); no separate `ok` follows. Failures are `err` (`timeout`, …). These requests accept an optional `"timeout"` (s for ir/sub, ms for nfc) and `ir.rx`/`sub.rx` accept `"raw":true`.
+4. **NFC capture format:** Bruce writes `.rfid` text (`Filetype: Bruce RFID File`), not Flipper `.nfc`. `cap` for `kind:"nfc"` uses name `Card_<UID>.rfid`, plus `uid/type/atqa/sak`. Phone should store it under `nfc/` and accept `.rfid` as well as `.nfc`.
+5. **Folder mapping** used by the device for `iphone:` paths: Bruce `/BruceIR`↔`/ir`, `/BruceRF`↔`/sub`, `/BruceRFID`↔`/nfc`, `/BadUSB`↔`/badusb`, `/scripts`↔`/js`; anything else is passed through (e.g. `iphone:/` lists the phone's top-level folders). Phone `fs.ls` replies should include sub-folders as `{"dir":true}`.
+6. **`fs.end` (D→P) carries `"size"`**. For a device-initiated `fs.get iphone:` the device tolerates an optional `ok` before the chunk stream and ends on `fs.end` (crc checked when present) or `err`.
+7. **Non-JSON lines on RX** are executed as Bruce CLI lines with raw text output (keeps compatibility with stock "BLE API" clients that use the same NUS UUIDs). JSON clients are unaffected.
+8. **`status`** is sent on battery/screen change, or every 30 s (heap alone does not trigger it, to save airtime).
+9. **Extra `cfg` keys:** `alarm.sound` (`siren|voice|horn`), `fakecall.name`, `autostart` (bool, start the link at boot). `cfg.get` also returns `ble.name` (read-only).
+10. **`wd.start` / `wd.stop` from the phone** currently answer `err denied` (wardriving is started on the device: GPS › Wardriving, with GPS Source = iPhone). `wd.state`/`wd.net` are sent as specified while it runs.
+11. **Pause:** while a stock BLE feature runs (BLE menu, Toggle BLE API) the device drops the link and stops advertising; it comes back when the user leaves that menu. Phones should simply auto-reconnect.

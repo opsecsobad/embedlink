@@ -1,0 +1,7 @@
+# Bruce fork is its own git repo (branch embedlink); not tracked here
+firmware/bruce/
+firmware/.venv/
+firmware/logs/
+*.log
+firmware/webflasher/firmware/*.bin
+.DS_Store

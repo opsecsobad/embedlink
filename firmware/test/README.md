@@ -21,6 +21,8 @@ It works with the **v0.3.0 iPhone app** as-is: the wire protocol only gains thin
 | DLE requested on connect (and as default), GAP listener records PHY / data length | 244-byte notifications as one link-layer packet where the phone supports it (the iPhone does). |
 | `fs.get` and device→phone uploads: lines packed back to back into full notifications (`LineBatch`), file read in 1.8 KB blocks, base64 without temporary Strings | A 180-byte chunk line no longer costs a full notification plus a 46-byte one. |
 | RX bytes in a PSRAM buffer, all complete lines parsed in one pass | Uploads have no per-chunk ack: a fast phone used to pile its backlog into internal RAM (and erasing line by line was quadratic). |
+| Link starts **before Bruce's boot animation** (new hook `EMBEDLINK_EARLY_BOOT()` in `main.cpp`); jobs (shell, menus, IR/RF, files) wait until `EMBEDLINK_BOOT()` says Bruce is ready | After a reboot the iPhone is back during the animation, about 5 s before the main menu. Before, advertising only started at ~8.6 s. |
+| Web flasher (dev page): bootloader, partition table and app as three parts instead of one merged image | Updating without erase no longer wipes NVS, so the **iPhone stays paired** across updates. |
 | Phone-FS listing cache: stale entries (> 8 s) evicted, at most 8 folders | Every browsed iPhone folder used to stay in internal RAM until the link dropped. |
 | **System monitor:** `sys` message + `top` shell command (`el_sys.cpp`) | Per-core CPU load, per-task CPU %/stack, internal/PSRAM/DMA RAM, NimBLE placement, LittleFS/SD, link counters, EmbedLink services. Used by the app's System Monitor. |
 | `meminfo` shows the NimBLE placement | For debugging. |
@@ -66,6 +68,9 @@ The iPhone negotiates both.
 | Download 64 / 256 KB | 17.1–17.3 KB/s | **18.8 KB/s** |
 | Largest RX backlog during a 256 KB upload | n/a | **732 B**: the device keeps up with the link |
 | Internal RAM low point during the 256 KB upload | n/a | 66 KB (backlog in PSRAM) |
+
+**Boot (serial log, iPhone bonded):** advertising 1–2 s into the boot animation, iPhone connected + `hello` 2 s
+later, Bruce's main menu at 8.8 s, so the phone is linked ~5 s before the menu shows.
 
 **With the user's iPhone (EmbedLink app), from the serial link log:** connects within 1 s of advertising, 2M PHY,
 DLE 251/251, MTU 247, **15 ms / latency 0 when active** (after one retry), 45 ms when idle. 71 KB internal free

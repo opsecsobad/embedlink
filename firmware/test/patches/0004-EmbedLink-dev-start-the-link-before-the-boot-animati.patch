@@ -1,0 +1,102 @@
+From e75f029d5bc82f9bf04681225b27d6d3244394a0 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 19:53:47 +0100
+Subject: [PATCH 4/4] EmbedLink dev: start the link before the boot animation
+ (phone reconnects ~5 s before the main menu), jobs wait for Bruce
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/main.cpp                         |  1 +
+ src/modules/iphone/el_link.cpp       | 15 ++++++++++++++-
+ src/modules/iphone/embedlink.h       |  1 +
+ src/modules/iphone/embedlink_hooks.h |  3 +++
+ 4 files changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/main.cpp b/src/main.cpp
+index fb9ee7dd..00efa238 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -546,6 +546,7 @@ void setup() {
+         &xHandle                       // Task handle (not used)
+     );
+     _late_setup_gpio();
++    EMBEDLINK_EARLY_BOOT(); // EmbedLink: link up before the boot animation, so the phone reconnects during it
+ #if !defined(USE_DUMMY_TFT)
+     bruceConfig.openThemeFile(bruceConfig.themeFS(), bruceConfig.themePath, false);
+     if (!bruceConfig.instantBoot) {
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 370f8d50..9c3c9b34 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -541,8 +541,10 @@ static void workerTask(void *) {
+ struct JobMsg {
+     char *line;
+ };
++static volatile bool s_bruceReady = false; // EmbedLink dev: set by boot(), see bootEarly()
+ static void jobTask(void *) {
+     JobMsg m;
++    while (!s_bruceReady) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)); // EmbedLink dev: see bootEarly()
+     for (;;) {
+         if (xQueueReceive(s_jobQ, &m, portMAX_DELAY) != pdTRUE) continue;
+         Doc doc;
+@@ -771,12 +773,23 @@ void stop() {
+     s_mtu = 23;
+ }
+ 
+-void boot() {
++// EmbedLink dev: bootEarly() runs before Bruce's boot animation + startup sound (~6 s), so the phone is
++// usually reconnected by the time the main menu shows. Quick requests (hello, cfg, sys, status) are answered
++// on the link worker right away; jobs (shell, menus, IR/RF, files) wait until boot() says Bruce is ready.
++static bool s_booted = false;
++void bootEarly() {
++    if (s_booted) return;
++    s_booted = true;
+     loadCfg();
+     loadMemPolicy(); // EmbedLink dev: where NimBLE's pools go (el_mem.cpp)
+     ensureTasks();
+     if (s_cfg.autostart) start();
+ }
++void boot() {
++    bootEarly(); // no-op when the early hook ran
++    s_bruceReady = true;
++    if (s_jobTask) xTaskNotifyGive(s_jobTask);
++}
+ 
+ bool running() { return s_running; }
+ bool connected() { return s_running && s_connected; }
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 66cb3277..9f099c1f 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -37,6 +37,7 @@ void loadCfg();
+ 
+ // ---------------------------------------------------------------- lifecycle
+ void boot();          // called once from setup()
++void bootEarly();     // EmbedLink dev: setup(), before the boot animation
+ bool start();         // bring up NimBLE + services + advertising
+ void stop();          // tear everything down
+ bool running();       // BLE stack owned by EmbedLink
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index dd7e9c73..6b050d55 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -8,6 +8,8 @@
+ 
+ // main.cpp setup(): start the phone link
+ #define EMBEDLINK_BOOT() EL::boot()
++// main.cpp setup(), before the boot animation: radio up early, jobs wait for EMBEDLINK_BOOT (EmbedLink dev)
++#define EMBEDLINK_EARLY_BOOT() EL::bootEarly()
+ // main_menu.cpp: around each main-menu entry
+ #define EMBEDLINK_MENU_ENTER(name) EL::onMenuEnter(name)
+ #define EMBEDLINK_MENU_EXIT(name) EL::onMenuExit(name)
+@@ -36,6 +38,7 @@
+ #else
+ 
+ #define EMBEDLINK_BOOT()
++#define EMBEDLINK_EARLY_BOOT()
+ #define EMBEDLINK_MENU_ENTER(name)
+ #define EMBEDLINK_MENU_EXIT(name)
+ #define EMBEDLINK_SAVE_PROMPT(fs) false
+-- 
+2.56.0
+

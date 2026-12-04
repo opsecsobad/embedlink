@@ -133,9 +133,12 @@ Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
   `hello EmbedLink 0.1.0`): 2M PHY, DLE 251, MTU 247, 15 ms active / 45 ms idle, 71 KB internal free with ANCS.
 - Overnight: `firmware/logs/serial-night.log` (serial logger, gitignored) records the iPhone session + any crash.
 
+- Round 3 (`e75f029d`, patch 0004): link starts before the boot animation (phone back ~5 s before the main
+  menu); jobs gated until Bruce is ready. Dev web flasher writes 3 parts (NVS untouched → bonds survive updates).
+
 ### Next (firmware, dev)
-1. Web flasher: multi-part manifest (bootloader/partitions/app) so updates don't wipe NVS (bonds).
-2. Soak test (hours) for leaks; then promote (see `test/README.md`).
+1. Soak test (hours) for leaks: the overnight serial log has a health line per minute.
+2. Then promote (see `test/README.md`); the main web flasher should get the 3-part manifest too.
 
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
@@ -155,7 +158,7 @@ None.
 
 ## Touched upstream files (all minimal `// EmbedLink:` hooks, guarded)
 - `boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini` (`-DEMBEDLINK=1`, EmbedLink partition CSV)
-- `src/main.cpp` (include + `EMBEDLINK_BOOT()` after serial cmds task)
+- `src/main.cpp` (include + `EMBEDLINK_BOOT()` after serial cmds task); dev adds `EMBEDLINK_EARLY_BOOT()` after `_late_setup_gpio()`
 - `src/core/main_menu.h`, `src/core/main_menu.cpp` (iPhone entry before Config; menu enter/exit hooks)
 - `src/core/settings.cpp` (Toggle BLE API pauses/resumes link)
 - `src/core/display.cpp` (dim mode: `wakeUpScreen()` bypass; `loopOptions()` heartbeat for phone remote menus)

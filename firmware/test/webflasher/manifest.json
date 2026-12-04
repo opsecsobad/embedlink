@@ -1,11 +1,24 @@
 {
   "name": "Bruce + EmbedLink DEV (optimized, T-Embed CC1101)",
-  "version": "1.17-10-geef8ae9b+embedlink-eef8ae9b",
+  "version": "1.17-11-ge75f029d+embedlink-e75f029d",
   "new_install_prompt_erase": true,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
-      "parts": [{ "path": "firmware/Bruce-EmbedLink-dev-lilygo-t-embed-cc1101.bin", "offset": 0 }]
+      "parts": [
+        {
+          "path": "firmware/bootloader.bin",
+          "offset": 0
+        },
+        {
+          "path": "firmware/partitions.bin",
+          "offset": 32768
+        },
+        {
+          "path": "firmware/Bruce-EmbedLink-dev-app-0x10000.bin",
+          "offset": 65536
+        }
+      ]
     }
   ]
 }

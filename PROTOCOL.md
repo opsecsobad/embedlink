@@ -109,7 +109,7 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
 7. **Non-JSON lines on RX** are executed as Bruce CLI lines with raw text output (keeps compatibility with stock "BLE API" clients that use the same NUS UUIDs). JSON clients are unaffected.
 8. **`status`** is sent on battery/screen change, or every 30 s (heap alone does not trigger it, to save airtime).
 9. **Extra `cfg` keys:** `alarm.sound` (`siren|voice|horn`), `fakecall.name`, `autostart` (bool, start the link at boot). `cfg.get` also returns `ble.name` (read-only).
-10. **`wd.start` / `wd.stop` from the phone** currently answer `err denied` (wardriving is started on the device: GPS › Wardriving, with GPS Source = iPhone). `wd.state`/`wd.net` are sent as specified while it runs.
+10. **`wd.start` / `wd.stop` from the phone**: superseded, see the v0.3.0 entry below (older firmware answers `err denied`). `wd.state`/`wd.net` are sent as specified while it runs.
 11. **Pause:** while a stock BLE feature runs (BLE menu, Toggle BLE API) the device drops the link and stops advertising; it comes back when the user leaves that menu. Phones should simply auto-reconnect.
 
 ### 2026-12-04 · iOS · implementation notes + small additions (all backward compatible)
@@ -159,3 +159,13 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
    On leaving, the link resumes when ≥ 90 KB internal is free (idle Wi-Fi is switched off; a joined network is kept
    and the link waits, retried every 5 s). Phones just auto-reconnect.
 5. **`menu`** now reports the list really on screen (many Bruce menus use a local options vector), with escaped labels.
+
+### 2026-12-04 · firmware · wd.start/wd.stop, stricter killswitch (v0.3.0, implemented, backward compatible)
+
+1. **`wd.start`** now starts Bruce's own GPS › Wardriving through `menurun` (`mode` `WiFi` → Scan WiFi Networks,
+   `BLE` → Scan BLE Devices, `WiFi+BLE` → Scan Both) and answers `ok`; `wd.state` follows as before. Needs
+   `gps.source=iphone` first, else `err denied`. A failed menu walk answers `err busy` with the reason.
+   **`wd.stop`** presses Back until a menu is on screen (`ok`, or `err busy`). The app's existing `denied`
+   fallback still covers older firmware.
+2. **Killswitch match** is now key/value based (`"t"` : `"reboot"` and `"force"` : `true`, any JSON spacing or key
+   order) instead of loose substrings, so a shell line that merely mentions those words can't reboot the device.

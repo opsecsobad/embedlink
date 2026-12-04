@@ -1,6 +1,6 @@
 # Firmware progress
 
-## Status (2026-12-04, session 2: BUILDS, verified, not flashed yet)
+## Status (2026-12-04, session 2: BUILDS, verified, FLASHED on the user's T-Embed)
 - **Upstream base:** BruceDevices/firmware `2b6ba4d4` ("1.17", = main HEAD at clone time). Branch `embedlink` in `firmware/bruce`, last commit `4b2be709` "EmbedLink: builds; 5 MB app partition, wd.state hook, device request ids >= 1e6".
 - Repo-local git identity set (`EmbedLink agent <embedlink@localhost>`); push URL of `origin` set to `no-push-configured` on purpose.
 - **PlatformIO:** venv at `firmware/.venv` (PlatformIO Core 6.2.0, Python 3.14).
@@ -18,14 +18,18 @@
 - Web flasher: page/manifest/bin served and checked with curl (http://localhost:8000). Erase guidance updated
   for the partition change.
 
-## Flashing (approved; do it only with the device plugged in)
-Device not connected during session 2 (no /dev/ttyACM*). When it is:
-```sh
-PY=~/.platformio/penv/bin/python; ET=~/.platformio/packages/tool-esptoolpy/esptool.py
-$PY $ET --chip esp32s3 --port /dev/ttyACM0 erase-flash
-$PY $ET --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0x0 webflasher/firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101.bin
-```
-(or the web flasher with "erase" ticked). If no port appears: hold the knob (BOOT) while plugging in / pressing RST.
+## Flashed (2026-12-04)
+- Full `erase-flash` + `write-flash 0x0` of the merged image (sha256 3cd46918…) via /dev/ttyACM0, esptool verify OK.
+  Port access: udev rule `/etc/udev/rules.d/70-esp32.rules` (303a → uaccess; must sort before 73-seat-late).
+- Checked over serial: boots to main menu, CLI works, LittleFS mounted + read/write/remove OK (bruce.conf created).
+  SD errors are expected (no card).
+- BLE from the laptop: advertises as `Keyboard_4d` (Bruce's bleName) with HID 0x1812 + NUS 6E400001 → link autostarts.
+- **Watch:** internal heap after setup is ~56 KB free (largest block ~29.7 KB), down from ~155 KB before
+  WiFi/BLE init. Check stock Bruce's figure for comparison; if Wi-Fi-heavy features (WebUI, evil portal) fail
+  with the link up, consider not autostarting the link or trimming NimBLE buffers.
+- Re-flash: `PY=~/.platformio/penv/bin/python; ET=~/.platformio/packages/tool-esptoolpy/esptool.py;`
+  `$PY $ET --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0x0 webflasher/firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101.bin`
+  (add `erase-flash` first only to wipe LittleFS).
 
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
@@ -37,11 +41,11 @@ $PY $ET --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0x0 webflas
 - Stock BLE apps pause/resume the link.
 
 ## Next steps
-1. Flash (above) when the T-Embed is connected; go through the hardware list.
+1. Go through the hardware list with the iPhone app (install via SideStore).
 2. Optional polish: status-bar phone indicator, phone `wd.start` (currently `err denied`).
 
 ## Blockers
-None. Needs the device plugged in for flashing.
+None.
 
 ## Touched upstream files (all minimal `// EmbedLink:` hooks, guarded)
 - `boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini` (`-DEMBEDLINK=1`, EmbedLink partition CSV)

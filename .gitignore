@@ -5,3 +5,8 @@ firmware/logs/
 *.log
 firmware/webflasher/firmware/*.bin
 .DS_Store
+ios/dist/
+ios/EmbedLink.xcodeproj/
+ios/build/
+ios/EmbedLinkCore/.build/
+ios/EmbedLink/Resources/Info.plist

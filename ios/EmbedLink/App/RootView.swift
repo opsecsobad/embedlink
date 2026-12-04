@@ -1,0 +1,153 @@
+import SwiftUI
+import EmbedLinkCore
+
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        ZStack {
+            TabView(selection: $model.tab) {
+                NavigationStack { HomeView() }
+                    .tabItem { Label("Home", systemImage: "house.fill") }
+                    .tag(AppModel.Tab.home)
+                NavigationStack { RemotesView() }
+                    .tabItem { Label("Remotes", systemImage: "av.remote.fill") }
+                    .tag(AppModel.Tab.remotes)
+                NavigationStack { FinderView() }
+                    .tabItem { Label("Finder", systemImage: "dot.radiowaves.left.and.right") }
+                    .tag(AppModel.Tab.finder)
+                NavigationStack { WardriveView() }
+                    .tabItem { Label("Wardrive", systemImage: "mappin.and.ellipse") }
+                    .tag(AppModel.Tab.wardrive)
+                NavigationStack { TerminalView() }
+                    .tabItem { Label("Terminal", systemImage: "terminal.fill") }
+                    .tag(AppModel.Tab.terminal)
+            }
+
+            if let toast = model.toast {
+                VStack {
+                    Spacer()
+                    Text(toast.text)
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.bottom, 70)
+                        .padding(.horizontal, 24)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .allowsHitTesting(false)
+                .id(toast.id)
+            }
+
+            if let alarm = model.alarm {
+                AlarmOverlayView(alarm: alarm) { model.stopAlarm() }
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+
+            if let name = model.fallbackCall {
+                CallScreen(name: name) { model.endFallbackCall() }
+                    .transition(.move(edge: .bottom))
+                    .zIndex(11)
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: model.toast)
+        .animation(.easeOut(duration: 0.25), value: model.alarm)
+        .animation(.easeOut(duration: 0.25), value: model.fallbackCall)
+        .sheet(item: $model.pendingSave) { p in
+            SaveSheet(pending: p)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+/// Flashing red full-screen alarm (emulator `showAlarm`).
+struct AlarmOverlayView: View {
+    var alarm: AlarmOverlay
+    var stop: () -> Void
+    @State private var flash = false
+
+    var body: some View {
+        ZStack {
+            (flash ? Color(hex: "#d70015") : Color(hex: "#ff3b30")).ignoresSafeArea()
+            VStack(spacing: 10) {
+                Text(alarm.sound == .voice ? "😱" : "📢").font(.system(size: 64))
+                Text(alarm.title).font(.largeTitle.weight(.heavy)).multilineTextAlignment(.center)
+                Text("\(alarm.subtitle) · silent mode bypassed")
+                    .opacity(0.85)
+                    .multilineTextAlignment(.center)
+                    .padding(.bottom, 34)
+                Button(action: stop) {
+                    Text("I found it — stop")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color(hex: "#d70015"))
+                        .frame(width: 220)
+                        .padding(.vertical, 14)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+            }
+            .foregroundStyle(.white)
+            .padding(24)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.35).repeatForever(autoreverses: true)) { flash = true }
+        }
+    }
+}
+
+/// In-app incoming call screen, used only when CallKit is unavailable.
+struct CallScreen: View {
+    var name: String
+    var end: () -> Void
+    @State private var accepted = false
+    @State private var seconds = 0
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(hex: "#2b3a4a"), Color(hex: "#0d1117")], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            VStack {
+                VStack(spacing: 4) {
+                    Text(accepted ? String(format: "%02d:%02d", seconds / 60, seconds % 60) : "mobile")
+                        .opacity(0.7)
+                        .font(.subheadline)
+                    Text(name).font(.system(size: 38))
+                }
+                .padding(.top, 80)
+                Spacer()
+                HStack {
+                    callButton(color: Color(hex: "#ff3b30"), label: accepted ? "End" : "Decline", rotate: true, action: end)
+                    if !accepted {
+                        Spacer()
+                        callButton(color: .elGreen, label: "Accept", rotate: false) { accepted = true }
+                    }
+                }
+                .frame(maxWidth: accepted ? 72 : .infinity)
+                .padding(.horizontal, 48)
+                .padding(.bottom, 70)
+            }
+            .foregroundStyle(.white)
+        }
+        .onReceive(timer) { _ in if accepted { seconds += 1 } }
+    }
+
+    private func callButton(color: Color, label: String, rotate: Bool, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 6) {
+            Button(action: action) {
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 30))
+                    .rotationEffect(.degrees(rotate ? 135 : 0))
+                    .frame(width: 72, height: 72)
+                    .background(color, in: Circle())
+            }
+            .buttonStyle(.plain)
+            Text(label).font(.footnote)
+        }
+    }
+}

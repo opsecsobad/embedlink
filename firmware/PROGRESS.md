@@ -39,6 +39,17 @@
 - Check on hardware: app Home › Bruce tiles open the real menus; rows follow the knob; a feature shows
   "Running on T-Embed"; Back stops it. Dim mode: screen off, knob still works, screen returns when the app disconnects.
 
+## Session 3b (2026-12-04): hardware-tested over BLE, crash fixed
+- Flashed fork `ad32b597` (no erase; LittleFS kept). App 4,673,104 B (89 %). sha256 of merged bin `65ecab02…`.
+- **Crash found and fixed:** `main_menu.cpp` EmbedLink hook read the lambda's captures after `optionsMenu()`
+  had cleared `options` (which destroys that lambda) → LoadProhibited at 0x4 in loopTask under fast menu switching.
+  Decoded from the coredump partition (`esp-coredump` + `firmware.elf`). Now copies the item pointer to the stack.
+- `menu`/`menusel` served on the UI thread via `menuTick()`; new `menunav` (stock `nav` prints options cross-thread).
+- Verified on hardware from a Linux BLE client (bleak, Just Works pairing): hello, `menu`, `menusel` (+ out of
+  range), RF/IR enter/leave ×24 at 0.6 s pacing, `cfg.set screen.off` on/off, `menunav esc` while dark. No reboot.
+  USB: 40 fast enter/leave rounds via stock `options N` / `nav esc`, no reboot.
+- Opening BLE from the main menu drops the link by design (EMBEDLINK_MENU_ENTER); app shows "link paused".
+
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
 - Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.

@@ -132,7 +132,11 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
    - `menusel N` (EmbedLink) selects item N of the menu on screen; answers `menusel: no menu on screen` (code 1) when
      no menu is live. Use it instead of stock `options N`, which can read `options[-1]` (prints garbage, may crash)
      when the UI thread consumes the choice before the command prints it.
-   - `nav up|down|prev|next|sel|esc|nextpage|prevpage` is stock Bruce.
+   - `menunav up|down|prev|next|sel|esc|nextpage|prevpage` (EmbedLink) presses one key. Prefer it to stock `nav`,
+     whose trailing `optionsList()` reads the UI thread's options vector from the link task.
+   - Thread safety: `menu` and `menusel` don't read Bruce's `options` from the link task. They post a request that
+     `loopOptions()` answers on the UI thread (≤ 600 ms). When no menu is on screen, `menu` returns the last menu seen.
+   - Opening **BLE** from the main menu pauses the link (item 11 above); the phone shows "link paused" and reconnects.
    - Labels inside `optionsJSON` are not JSON-escaped by Bruce; the phone parses leniently.
 2. **Dim mode:** P→D `cfg.set` key `screen.off` (bool). On: backlight off and Bruce's wake-on-press is bypassed, so
    knob presses act normally while the screen stays dark. Not persisted. The device turns the screen back on when

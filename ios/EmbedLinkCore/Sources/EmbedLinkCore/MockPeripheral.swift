@@ -695,7 +695,7 @@ public final class MockPeripheral: LinkTransport {
                 out(bruceNode.kids.enumerated().map { "\($0.offset) - \($0.element.name)" }.joined(separator: "\n") + "\n")
             }
             return
-        case "nav", "navigate":
+        case "menunav", "nav", "navigate":
             bruceNav((a.first ?? "").lowercased())
             out("")
             return

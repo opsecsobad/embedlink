@@ -54,18 +54,18 @@ final class BruceRemoteTests: XCTestCase {
     func testOpenAppSelectRunAndBack() async {
         let (m, dir) = await makeModel()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let ok = await m.openBruceApp("BLE")
+        let ok = await m.openBruceApp("RF")
         XCTAssertTrue(ok)
-        XCTAssertEqual(m.bruceMenu?.title, "BLE")
+        XCTAssertEqual(m.bruceMenu?.title, "RF")
         XCTAssertEqual(m.bruceMenu?.live, true)
-        XCTAssertEqual(m.activity.first?.text, "T-Embed › BLE")
+        XCTAssertEqual(m.activity.first?.text, "T-Embed › RF")
 
         // A leaf runs a feature: the menu is no longer live.
-        let scan = m.bruceMenu!.index(of: "BLE Scan")!
+        let scan = m.bruceMenu!.index(of: "Scan/copy")!
         m.selectBruceOption(scan)
         await waitUntil { m.bruceMenu?.live == false && !m.bruceBusy }
-        XCTAssertEqual(m.mock?.bruceRunning, "BLE Scan")
-        XCTAssertEqual(m.bruceMenu?.screen, "BLE Scan")
+        XCTAssertEqual(m.mock?.bruceRunning, "Scan/copy")
+        XCTAssertEqual(m.bruceMenu?.screen, "Scan/copy")
 
         // Back (esc) stops it.
         m.bruceNav(.esc)
@@ -91,6 +91,17 @@ final class BruceRemoteTests: XCTestCase {
         let missing = await m.openBruceApp("Not A Menu")
         XCTAssertFalse(missing)
         XCTAssertEqual(m.toast?.text, "Not A Menu isn't in this firmware's main menu")
+        m.disconnect()
+    }
+
+    @MainActor
+    func testBLEAppPausesLinkWithoutWaiting() async {
+        let (m, dir) = await makeModel()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ok = await m.openBruceApp("BLE")
+        XCTAssertTrue(ok)
+        XCTAssertNil(m.bruceMenu)
+        XCTAssertEqual(m.toast?.text, "🔵 BLE is open on the T-Embed — the link reconnects when you leave it")
         m.disconnect()
     }
 

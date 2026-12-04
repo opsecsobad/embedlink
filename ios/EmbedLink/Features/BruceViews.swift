@@ -16,7 +16,18 @@ struct BruceAppView: View {
     var body: some View {
         Page(title: title) {
             header
-            if !model.isConnected {
+            if !model.isConnected, opened, app?.pausesLink == true {
+                Card {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "pause.circle.fill").font(.title2).foregroundStyle(Color.elBlue)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Link paused").font(.body.weight(.semibold))
+                            Text("Bruce's Bluetooth apps need the T-Embed's radio, so the phone link pauses while the BLE menu is open. Use the knob on the device; EmbedLink reconnects by itself when you leave the menu.")
+                                .font(.footnote).foregroundStyle(Color.elMute)
+                        }
+                    }
+                }
+            } else if !model.isConnected {
                 Card {
                     Text("Connect to the T-Embed on Home to use \(title). Everything runs on the device itself; this app shows its menus and works as the knob.")
                         .font(.footnote).foregroundStyle(Color.elMute)

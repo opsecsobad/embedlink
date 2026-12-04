@@ -4,7 +4,7 @@ import Foundation
 //
 // Uses Bruce's own CLI through `sh`: `menu` (EmbedLink: Bruce's optionsJSON + whether a menu is
 // really on screen), `menusel N` (EmbedLink: select item N of the menu on screen, a safe `options N`)
-// and Bruce's `nav up|down|sel|esc`.
+// and `menunav up|down|sel|esc|…` (EmbedLink: Bruce's `nav` without its cross-thread options printout).
 // Features run on the T-Embed itself; the phone shows the menu and acts as the knob.
 
 /// The menu currently on the T-Embed's screen.
@@ -116,6 +116,10 @@ public struct BruceApp: Identifiable, Equatable, Sendable {
     public var subtitle: String
     public var id: String { name }
 
+    /// Bruce's BLE apps need the T-Embed's Bluetooth radio, so the device drops the phone link while
+    /// that menu is open (PROTOCOL 2026-12-04 item 11) and the phone reconnects when the user leaves it.
+    public var pausesLink: Bool { name == "BLE" }
+
     /// Bruce's main menu (lilygo-t-embed-cc1101, non-LITE) in device order. iPhone has its own tiles above.
     public static let catalog: [BruceApp] = {
         let base: [(String, String, String, String)] = [
@@ -219,7 +223,7 @@ extension AppModel {
             if cur.live, let i = cur.options.firstIndex(where: { $0.lowercased() == "main menu" }) {
                 _ = await bruceShell("menusel \(i)")
             } else {
-                _ = await bruceShell("nav esc")
+                _ = await bruceShell("menunav esc")
             }
             m = await awaitMenuChange(from: cur, tries: 4)
         }
@@ -239,6 +243,14 @@ extension AppModel {
         guard let i = main.index(of: name) else {
             showToast("\(name) isn't in this firmware's main menu")
             return false
+        }
+        if BruceApp.catalog.first(where: { $0.name == name })?.pausesLink == true {
+            // No reply is coming: the device drops the link to free its radio.
+            _ = await bruceShell("menusel \(i)")
+            bruceMenu = nil
+            logActivity("T-Embed › \(name) (link paused)")
+            showToast("🔵 \(name) is open on the T-Embed — the link reconnects when you leave it")
+            return true
         }
         _ = await bruceShell("menusel \(i)")
         _ = await awaitMenuChange(from: main)
@@ -281,7 +293,7 @@ extension AppModel {
         services.tap()
         Task {
             let old = self.bruceMenu
-            _ = await self.bruceShell("nav \(n.rawValue)")
+            _ = await self.bruceShell("menunav \(n.rawValue)")
             _ = await self.awaitMenuChange(from: old, tries: 3)
         }
     }

@@ -95,6 +95,18 @@ Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
    GPS › Wardriving on the device, `wd.state` arrives.
 2. Session 4 items 2–4 still open (RAM while wardriving, shell jobs after wardriving, dim + Find Phone visual checks).
 
+## Session 6 (2026-12-04, local): v0.3.0 flashed and checked on hardware
+- Flashed the v0.3.0 release asset (sha256 `a7b9778d…63166`, rebuilt by the release workflow, so not the sha in the
+  release notes; app 4,678,944 B, image + partition table verified). No erase; LittleFS kept. Local fork = patch 0007
+  (`a2914ca7`).
+- Hardware (BLE from Linux): `menurun` 0.3 s, `menunav`, `wd.start` → `ok` and GPS › Wardriving starts; a shell line
+  that only *mentions* `"t": "reboot", "force": true` does NOT reboot. Real killswitch with spaced JSON reboots,
+  **even while the device was starved** (the client sees "GATT Unlikely Error" because the chip restarts inside the
+  write handler before acking). No v0.3.0 coredump (the one in the partition is from an older build).
+- **Problem:** wardriving + phone link = internal RAM 6 KB free, **largest block 260 B**, commands take ~12 s.
+  The Wardrive tab now starts exactly this. Fix next: free RAM while wardriving (e.g. stop ANCS/HID extras, lower
+  NimBLE use, or pause the link and buffer GPS differently).
+
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
 - Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.

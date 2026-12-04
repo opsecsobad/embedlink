@@ -86,7 +86,9 @@ Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
 - Local builds don't work in cloud sessions: the PlatformIO registry is blocked by the network policy (the
   pioarduino toolchain from GitHub downloads fine once the proxy CA is added to the venv's and
   `~/.platformio/penv`'s certifi bundles). New `.github/workflows/firmware.yml` builds from the patches instead.
-- **Release v0.3.0**: firmware bin built by CI from patches 0001–0007.
+- v0.3.0 firmware built by CI (run 47278463727): app 4,678,944 B (89 %), merged bin sha256
+  `6b254c6fe076c32bed919ac669651d6cfe48eb412908e4790dd90c6685139446`. Release not published yet (user does it;
+  the session can't create releases). Notes in `release-notes/v0.3.0.md`.
 
 ### Next (firmware)
 1. Flash v0.3.0 (no erase keeps LittleFS) and check: killswitch from the app, Wardrive tab Start/Stop runs

@@ -1,7 +1,7 @@
 From e75f029d5bc82f9bf04681225b27d6d3244394a0 Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 19:53:47 +0100
-Subject: [PATCH 4/6] EmbedLink dev: start the link before the boot animation
+Subject: [PATCH 4/7] EmbedLink dev: start the link before the boot animation
  (phone reconnects ~5 s before the main menu), jobs wait for Bruce
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

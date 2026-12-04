@@ -199,3 +199,7 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
    asks for a 15 ms connection interval while the phone sends requests and 30–45 ms after 20 s without one,
    within Apple's accessory guidelines. Measured with the iPhone: 15 ms / latency 0 when active (after one retry,
    iOS answers the first request with a transaction collision), 45 ms when idle, 2M PHY, DLE 251/251, MTU 247.
+6. The same packing phone → device (app 0.4.0): while writes wait for the radio, the next line tops up the last
+   waiting write. A line that fits in one write is never split, so the device's per-write killswitch match
+   (`{"t":"reboot","force":true}`) keeps working. Every firmware buffers RX bytes and splits on `\n` (§2), v0.3.0
+   included, so nothing changes on the device side.

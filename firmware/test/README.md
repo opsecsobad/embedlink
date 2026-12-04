@@ -24,6 +24,10 @@ It works with the **v0.3.0 iPhone app** as-is: the wire protocol only gains thin
 | Link starts **before Bruce's boot animation** (new hook `EMBEDLINK_EARLY_BOOT()` in `main.cpp`); jobs (shell, menus, IR/RF, files) wait until `EMBEDLINK_BOOT()` says Bruce is ready | After a reboot the iPhone is back during the animation, about 5 s before the main menu. Before, advertising only started at ~8.6 s. |
 | Web flasher (dev page): bootloader, partition table and app as three parts instead of one merged image | Updating without erase no longer wipes NVS, so the **iPhone stays paired** across updates. |
 | Phone-FS listing cache: stale entries (> 8 s) evicted, at most 8 folders | Every browsed iPhone folder used to stay in internal RAM until the link dropped. |
+| Link resumes after a BLE/WiFi menu at **76 KB** free internal RAM (was 90 KB) | The link now costs 43.6 KB internal at start instead of ~60 KB, so the same headroom is left for Bruce. With policy `0` (stock placement) it stays 90 KB. |
+| Notification retry budget 160 ms (was 40 ms) | Three connection events at the 45 ms idle interval: a burst that fills the buffer pool before the switch to 15 ms no longer aborts a transfer. |
+| Knob / shutter HID reports count as activity | The link switches to 15 ms while the Volume Knob is used, like it does for requests. |
+| App (0.4.0): queued writes packed back to back (`WritePacker`); `hello` carries the real app version | ~1.2 packets per upload chunk line instead of 2. Short messages are never split, so the per-write killswitch still matches. |
 | **System monitor:** `sys` message + `top` shell command (`el_sys.cpp`) | Per-core CPU load, per-task CPU %/stack, internal/PSRAM/DMA RAM, NimBLE placement, LittleFS/SD, link counters, EmbedLink services. Used by the app's System Monitor. |
 | `meminfo` shows the NimBLE placement | For debugging. |
 
@@ -69,6 +73,13 @@ The iPhone negotiates both.
 | Largest RX backlog during a 256 KB upload | n/a | **732 B**: the device keeps up with the link |
 | Internal RAM low point during the 256 KB upload | n/a | 66 KB (backlog in PSRAM) |
 
+**Link cost at start (serial log):** internal RAM 131.5 KB → 87.9 KB (43.6 KB), largest block 59.4 → 31.7 KB.
+
+**Leaving a Wi-Fi menu (driven with Bruce's serial `nav` command):** WiFi → the link pauses (phone disconnected),
+Connect to Wifi scan, Back × 3 → link resumed at 97.0 KB free (→ 53.6 KB with the link), iPhone reconnected within
+1 s, `hello`, 15 ms interval. Wi-Fi use keeps ~34 KB internal RAM after Wi-Fi is off (lwIP task, event loops,
+network interfaces: arduino-esp32 never frees them; stock Bruce has the same cost).
+
 **Boot (serial log, iPhone bonded):** advertising 1–2 s into the boot animation, iPhone connected + `hello` 2 s
 later, Bruce's main menu at 8.8 s, so the phone is linked ~5 s before the menu shows.
 
@@ -89,6 +100,9 @@ The test scripts (bleak, Linux) are not in the repo. They used: scan with `bluet
 - **Lab mode:** put a central's address in `/embedlink_lab.txt` (`storage write /embedlink_lab.txt`, the address,
   `EOF`, then `reboot`). Only that central may connect. Use it when a bonded phone would grab the link first.
   Remove the file and reboot to get back to normal.
+- **Driving the UI without touching the device:** Bruce's serial CLI has `nav sel`, `nav esc`, `nav next`, `nav prev`
+  (the real input path, so EmbedLink's menu hooks fire). `loader open <menu>` calls a menu directly and skips the
+  main-menu hooks.
 - **ELF archive:** `test/build.sh` keeps every `firmware.elf` as `test/elf/<sha12>.elf` (gitignored). That is the hash a
   coredump records, so a crash from any tested build can be decoded.
 

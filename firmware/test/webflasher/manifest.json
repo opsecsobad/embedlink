@@ -1,6 +1,6 @@
 {
   "name": "Bruce + EmbedLink DEV (optimized, T-Embed CC1101)",
-  "version": "1.17-13-g358df5d6+embedlink-358df5d6",
+  "version": "1.17-14-g03b5c7eb+embedlink-03b5c7eb",
   "new_install_prompt_erase": true,
   "builds": [
     {

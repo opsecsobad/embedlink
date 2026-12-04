@@ -77,3 +77,24 @@ final class CoreAdditionsTests: XCTestCase {
         m2.disconnect()
     }
 }
+
+final class FirmwareCompatTests: XCTestCase {
+    func testRfidIsNFC() {
+        XCTAssertEqual(FileKind(fileName: "Card_04A1B2.rfid"), .nfc)
+        let f = NFCFile.parse("Filetype: Bruce RFID File\nVersion 1\nDevice type: MIFARE Classic 1K\nUID: 04 A1 B2 C3\nSAK: 08\nATQA: 00 04\n")
+        XCTAssertEqual(f.deviceType, "MIFARE Classic 1K")
+        XCTAssertEqual(f.uid, "04 A1 B2 C3")
+        XCTAssertEqual(f.sak, "08")
+    }
+
+    func testRescanAdoptsRfid() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("el-rfid-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileStore(root: dir)
+        let nfcDir = dir.appendingPathComponent("nfc")
+        try FileManager.default.createDirectory(at: nfcDir, withIntermediateDirectories: true)
+        try Data("Device type: NTAG215\nUID: 04 11 22\n".utf8).write(to: nfcDir.appendingPathComponent("Tag.rfid"))
+        store.rescan()
+        XCTAssertEqual(store.entry(kind: .nfc, name: "Tag.rfid")?.meta, "NTAG215 · 04 11 22")
+    }
+}

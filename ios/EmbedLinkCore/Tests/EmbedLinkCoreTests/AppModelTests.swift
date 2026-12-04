@@ -175,7 +175,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(m.finderScanning)
         await waitUntil { !m.finderScanning }
         XCTAssertEqual(m.foundDevices.count, 7)
-        XCTAssertEqual(m.foundDevices.first?.name, "Apple Watch")  // closest first
+        // Strongest first (the simulator adds ±3 dB jitter, so exact order of near devices may vary).
+        XCTAssertEqual(m.foundDevices.map(\.rssi), m.foundDevices.map(\.rssi).sorted(by: >))
+        XCTAssertTrue(["Apple Watch", "DualSense"].contains(m.foundDevices.first?.name ?? ""))
         let pods = m.foundDevices.first { $0.name == "AirPods Pro" }!
         m.track(pods)
         await waitUntil { (m.tracking?.history.count ?? 0) >= 1 }

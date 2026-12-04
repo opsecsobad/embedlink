@@ -111,3 +111,14 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
 9. **Extra `cfg` keys:** `alarm.sound` (`siren|voice|horn`), `fakecall.name`, `autostart` (bool, start the link at boot). `cfg.get` also returns `ble.name` (read-only).
 10. **`wd.start` / `wd.stop` from the phone** currently answer `err denied` (wardriving is started on the device: GPS › Wardriving, with GPS Source = iPhone). `wd.state`/`wd.net` are sent as specified while it runs.
 11. **Pause:** while a stock BLE feature runs (BLE menu, Toggle BLE API) the device drops the link and stops advertising; it comes back when the user leaves that menu. Phones should simply auto-reconnect.
+
+### 2026-12-04 · iOS · implementation notes + small additions (all backward compatible)
+
+1. **`crc32` text format:** 8 lowercase hex digits of the zlib/IEEE CRC-32 (`"crc32":"1c291ca3"`). Readers should accept upper case too.
+2. **Device-originated request ids** (`ir.get`, `ir.list`, `fs.get iphone:`, …) use ids **≥ 1,000,000** so they never collide with phone ids in `fs.chunk`/`fs.end`/`ok`/`err`. The phone keeps its own ids below that. A device that already uses small ids keeps working as long as it never has a request outstanding with the same id as a phone request.
+3. **`cfg.set knob.mode`** = `volume|camera` tells the device which knob mode to open (App › Knob segment). Devices that don't know the key answer `err bad_args`; the phone ignores that.
+4. **Optional D→P `cfg` echo** `{"t":"cfg","key":"storage.default","val":"phone"}` when a setting changes on the device, so the app's Settings stay in sync. Handled keys: `storage.default`, `gps.source`. Unknown keys are ignored.
+5. **`cap` with `id`:** the app accepts firmware item 3 as is (`cap` ends the request; no `ok` needed). A `cap` without `id` (device-initiated capture with save prompt) opens the save sheet, or saves directly when it carries `"save":"phone"|"both"`.
+6. **Alarm sound:** the phone's own alarm-sound setting wins over `alarm.sound` in D→P `alarm` (the user picks the sound in the app). `cfg.set alarm.sound` from the phone is still sent so the device can show it.
+7. **`.rfid`** (firmware item 4) is treated as an NFC file and stored under `nfc/`; the app keeps the extension.
+8. **`wd.start` denied** (firmware item 10): the app shows "Start it on the T-Embed: GPS › Wardriving (GPS Source: iPhone)" and follows `wd.state`/`wd.net` as usual.

@@ -85,7 +85,7 @@ public enum FileKind: String, CaseIterable, Codable, Sendable {
         switch (fileName as NSString).pathExtension.lowercased() {
         case "ir": self = .ir
         case "sub": self = .sub
-        case "nfc": self = .nfc
+        case "nfc", "rfid": self = .nfc
         case "js": self = .js
         case "txt": self = .badusb
         case "csv": self = .wd

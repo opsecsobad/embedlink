@@ -40,8 +40,11 @@ extension AppModel {
         let c = p.capture
         let kind: FileKind? = c.kind == .other ? nil : c.kind
         var name = FileStore.sanitize(rawName.isEmpty ? p.name : rawName)
-        let ext = "." + (kind ?? FileKind(fileName: p.name)).rawValue
-        if kind != nil, !name.lowercased().hasSuffix(ext), [FileKind.ir, .sub, .nfc].contains(kind!) { name += ext }
+        // Keep a matching extension (".rfid" is a valid NFC one); otherwise add the folder's default.
+        if let k = kind, [FileKind.ir, .sub, .nfc].contains(k), FileKind(fileName: name) != k {
+            let orig = (p.name as NSString).pathExtension
+            name += "." + (FileKind(fileName: p.name) == k && !orig.isEmpty ? orig : k.rawValue)
+        }
         let data = Data(c.fileText.utf8)
         let meta = c.meta.isEmpty ? nil : c.meta
         Task {
@@ -497,6 +500,9 @@ extension AppModel {
                     self.wardrive.mode = "WiFi"
                     self.logActivity("Wardrive started (WiFi)")
                 }
+            } catch LinkError.remote(let code, _) where code == "denied" {
+                // Firmware starts wardriving on the device only (PROTOCOL.md proposals, firmware item 10).
+                self.showToast("Start it on the T-Embed: GPS › Wardriving (GPS Source: iPhone)")
             } catch { self.report(error, "wardrive") }
         }
     }

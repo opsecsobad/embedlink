@@ -182,6 +182,39 @@ public final class FileStore {
         save()
     }
 
+    /// Adopts files that appeared in Documents/<kind>/ outside the app (Files app, iTunes sharing)
+    /// and drops phone-only entries whose file vanished. Returns true if anything changed.
+    @discardableResult
+    public func rescan() -> Bool {
+        var changed = false
+        for kind in FileKind.allCases where kind != .other {
+            let dir = root.appendingPathComponent(kind.folder, isDirectory: true)
+            let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+            let present = Set(names.filter { !$0.hasPrefix(".") })
+            for name in present.sorted() where entry(kind: kind, name: name) == nil {
+                let u = dir.appendingPathComponent(name)
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: u.path, isDirectory: &isDir), !isDir.boolValue,
+                      let data = try? Data(contentsOf: u) else { continue }
+                let attrs = try? fm.attributesOfItem(atPath: u.path)
+                let mod = attrs?[.modificationDate] as? Date ?? Date()
+                entries.append(FileEntry(name: name, kind: kind, location: .phone,
+                                         meta: Self.describe(kind: kind, data: data), size: data.count, modified: mod))
+                changed = true
+            }
+            for e in entries where e.kind == kind && e.location.hasPhoneCopy && !present.contains(e.name) {
+                if e.location == .both {
+                    if let i = entries.firstIndex(where: { $0.id == e.id }) { entries[i].location = .device }
+                } else {
+                    entries.removeAll { $0.id == e.id }
+                }
+                changed = true
+            }
+        }
+        if changed { save() }
+        return changed
+    }
+
     /// Device listing for one folder arrived: reconcile badges.
     /// - present on device and phone → both; device only → device;
     /// - previously device/both but now missing on device → phone (or dropped if no phone copy).

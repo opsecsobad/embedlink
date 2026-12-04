@@ -143,6 +143,7 @@ public final class AppModel {
         static let storage = "el.storage", keep = "el.keepAlive", sound = "el.alarmSound", leash = "el.leash", leashM = "el.leashM"
         static let gps = "el.gpsPhone", wigle = "el.wigleToken", callName = "el.callName", nfcURL = "el.nfcURL", vizMode = "el.vizMode"
         static let vizIR = "el.vizIR", sim = "el.simulator", seeded = "el.seeded", xp = "el.wdXP", ach = "el.wdAch"
+        static let auto = "el.auto"
     }
 
     public init(services: PlatformServices, storeRoot: URL, defaults: UserDefaults = .standard, seedSamples: Bool = true) {
@@ -170,6 +171,7 @@ public final class AppModel {
             }
             defaults.set(true, forKey: K.seeded)
         }
+        store.rescan()
         files = store.entries
         termLines = [
             TermLine(text: "EmbedLink terminal · talks to bruce@t-embed over BLE", style: .dim),
@@ -253,14 +255,50 @@ public final class AppModel {
         l.onLog = { [weak self] d, t in self?.appendLog(d, t) }
         link = l
         userWantsConnection = true
+        defaults.set(true, forKey: K.auto)
         updateKeepAlive()
         l.start()
         transportChanged(transport.state)
     }
 
+    /// App launch: reconnect if the user was connected last time.
+    public func autoConnectIfNeeded() {
+        guard !userWantsConnection, defaults.bool(forKey: K.auto) else { return }
+        connect()
+    }
+
+    /// Picks up files dropped into Documents/<kind>/ via the Files app.
+    public func refreshLocalFiles() {
+        store.rescan()
+        reloadFiles()
+    }
+
+    /// `.fileImporter` / "Open in EmbedLink": stores a phone copy and returns the entry.
+    @discardableResult
+    public func importFile(name: String, data: Data) -> FileEntry? {
+        let kind = FileKind(fileName: name)
+        guard kind != .other else {
+            showToast("⚠️ Unsupported file type: \(name)")
+            return nil
+        }
+        let unique = store.uniqueName(FileStore.sanitize(name), kind: kind)
+        do {
+            let e = try store.save(name: unique, kind: kind, data: data, location: .phone)
+            remoteCache[e.id] = nil
+            reloadFiles()
+            showToast("📥 Imported \(e.name)")
+            logActivity("Imported \(e.name)")
+            return e
+        } catch {
+            report(error, "Import failed")
+            return nil
+        }
+    }
+
     public func disconnect() {
         let was = isConnected
         userWantsConnection = false
+        defaults.set(false, forKey: K.auto)
         tearDownLink()
         linkStatus = .disconnected
         updateKeepAlive()

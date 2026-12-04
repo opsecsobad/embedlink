@@ -31,6 +31,14 @@
   `$PY $ET --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0x0 webflasher/firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101.bin`
   (add `erase-flash` first only to wipe LittleFS).
 
+## Session 3 (2026-12-04): Bruce remote + dim mode
+- `menu` shell command (Bruce optionsJSON + `live` heartbeat), `cfg.set screen.off`, `knob.mode` accepted.
+- Built `5bc…` see git log; app 4,671,632 B (89 %); merged image verified (checksums, partition table, app bytes).
+- **Not flashed yet** (device unplugged). Flash without erase to keep LittleFS:
+  `$PY $ET --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0x0 webflasher/firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101.bin`
+- Check on hardware: app Home › Bruce tiles open the real menus; rows follow the knob; a feature shows
+  "Running on T-Embed"; Back stops it. Dim mode: screen off, knob still works, screen returns when the app disconnects.
+
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
 - Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.
@@ -52,6 +60,7 @@ None.
 - `src/main.cpp` (include + `EMBEDLINK_BOOT()` after serial cmds task)
 - `src/core/main_menu.h`, `src/core/main_menu.cpp` (iPhone entry before Config; menu enter/exit hooks)
 - `src/core/settings.cpp` (Toggle BLE API pauses/resumes link)
+- `src/core/display.cpp` (dim mode: `wakeUpScreen()` bypass; `loopOptions()` heartbeat for phone remote menus)
 - `src/core/menu_items/FileMenu.cpp` (Files › iPhone)
 - `src/core/menu_items/GpsMenu.cpp` (GPS › Config › GPS Source)
 - `src/modules/gps/wardriving.h`, `wardriving.cpp`, `gps_tracker.h` (GPS serial shim, keep BLE, wd.net, wd.state)

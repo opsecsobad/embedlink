@@ -122,3 +122,16 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
 6. **Alarm sound:** the phone's own alarm-sound setting wins over `alarm.sound` in D→P `alarm` (the user picks the sound in the app). `cfg.set alarm.sound` from the phone is still sent so the device can show it.
 7. **`.rfid`** (firmware item 4) is treated as an NFC file and stored under `nfc/`; the app keeps the extension.
 8. **`wd.start` denied** (firmware item 10): the app shows "Start it on the T-Embed: GPS › Wardriving (GPS Source: iPhone)" and follows `wd.state`/`wd.net` as usual.
+
+### 2026-12-04 · both · Bruce remote + dim mode (backward compatible, implemented on both sides)
+
+1. **Bruce remote menus** use the existing `sh` message with Bruce's own CLI, plus one EmbedLink shell command:
+   - `menu` → one line `{"live":bool,"screen":"…","m":<Bruce optionsJSON>}`. `live` is true only while Bruce's
+     `loopOptions()` is actually polling (heartbeat hook, < 400 ms old). While a feature runs, Bruce's options list
+     still holds the parent menu, so `live:false` tells the phone to show "running on T-Embed" instead of stale rows.
+   - `options N` (select item N of the menu on screen) and `nav up|down|prev|next|sel|esc|nextpage|prevpage` are stock Bruce.
+   - Labels inside `optionsJSON` are not JSON-escaped by Bruce; the phone parses leniently.
+2. **Dim mode:** P→D `cfg.set` key `screen.off` (bool). On: backlight off and Bruce's wake-on-press is bypassed, so
+   knob presses act normally while the screen stays dark. Not persisted. The device turns the screen back on when
+   the link drops (or on reboot). Older firmware answers `err bad_args`; the app then reverts its toggle.
+3. `cfg.set knob.mode` is now accepted (`ok`) by the firmware (iOS item 3).

@@ -35,6 +35,10 @@ public final class MockPeripheral: LinkTransport {
     private var framer = LineFramer()
     private var tasks: [String: Task<Void, Never>] = [:]
     private var trackedMAC: String?
+    // Simulated Bruce menus (`menu`, `options N`, `nav …`)
+    private var brucePath: [Int] = []
+    private var bruceCursor = 0
+    public private(set) var bruceRunning: String?
     private var wdRunning = false
     private var wdCount = 0
     private var gpsWanted = false
@@ -602,6 +606,58 @@ public final class MockPeripheral: LinkTransport {
         return true
     }
 
+    // MARK: simulated Bruce menus
+
+    private var bruceNode: BruceTreeNode {
+        var n = BruceTreeNode.root ?? BruceTreeNode(name: "Main Menu", kids: [])
+        for i in brucePath where i < n.kids.count { n = n.kids[i] }
+        return n
+    }
+
+    /// Same shape as EmbedLink's `menu` command on the device.
+    func bruceMenuJSON() -> String {
+        let node = bruceNode
+        let opts: [JSONValue] = node.kids.enumerated().map { i, k in ["n": .int(i), "label": .string(k.name)] }
+        let m: JSONValue = [
+            "width": 320, "height": 170,
+            "menu": .string(brucePath.isEmpty ? "main_menu" : "sub_menu"),
+            "menu_title": .string(node.name),
+            "options": .array(opts),
+            "active": .int(min(bruceCursor, max(0, node.kids.count - 1))),
+        ]
+        let v: JSONValue = ["live": .bool(bruceRunning == nil), "screen": .string(bruceRunning ?? node.name), "m": m]
+        return v.serialized()
+    }
+
+    @discardableResult
+    func bruceSelect(_ i: Int) -> String? {
+        guard bruceRunning == nil else { return nil }
+        let node = bruceNode
+        guard i >= 0, i < node.kids.count else { return nil }
+        let k = node.kids[i]
+        switch k.name {
+        case "Main Menu": brucePath = []
+        case "Back": if !brucePath.isEmpty { brucePath.removeLast() }
+        default:
+            if k.isLeaf { bruceRunning = k.name } else { brucePath.append(i) }
+        }
+        bruceCursor = 0
+        return k.name
+    }
+
+    func bruceNav(_ n: String) {
+        switch n {
+        case "esc", "back":
+            if bruceRunning != nil { bruceRunning = nil } else if !brucePath.isEmpty {
+                bruceCursor = brucePath.removeLast()
+            }
+        case "up", "prev", "prevpage": bruceCursor = max(0, bruceCursor - 1)
+        case "down", "next", "nextpage": bruceCursor = min(max(0, bruceNode.kids.count - 1), bruceCursor + 1)
+        case "sel", "select": bruceSelect(bruceCursor)
+        default: break
+        }
+    }
+
     // MARK: shell
 
     private func runShell(_ line: String, id: Int?) {
@@ -622,6 +678,20 @@ public final class MockPeripheral: LinkTransport {
             }
         }
         switch cmd {
+        case "menu":
+            out(bruceMenuJSON() + "\n")
+            return
+        case "options", "option":
+            if let n = a.first.flatMap(Int.init), let label = bruceSelect(n) {
+                out("Selected option \(n): \(label)\n")
+            } else {
+                out(bruceNode.kids.enumerated().map { "\($0.offset) - \($0.element.name)" }.joined(separator: "\n") + "\n")
+            }
+            return
+        case "nav", "navigate":
+            bruceNav((a.first ?? "").lowercased())
+            out("")
+            return
         case "ls":
             let p = a.first ?? ""
             if p.hasPrefix("/iphone") || p.hasPrefix("iphone:") {

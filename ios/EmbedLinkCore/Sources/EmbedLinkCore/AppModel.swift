@@ -139,6 +139,11 @@ public final class AppModel {
     public internal(set) var termLines: [TermLine] = []
     public internal(set) var termHistory: [String] = []
 
+    // MARK: Bruce remote / dim mode
+    public internal(set) var bruceMenu: BruceMenu?
+    public internal(set) var bruceBusy = false
+    public internal(set) var screenOff = false
+
     enum K {
         static let storage = "el.storage", keep = "el.keepAlive", sound = "el.alarmSound", leash = "el.leash", leashM = "el.leashM"
         static let gps = "el.gpsPhone", wigle = "el.wigleToken", callName = "el.callName", nfcURL = "el.nfcURL", vizMode = "el.vizMode"
@@ -324,6 +329,9 @@ public final class AppModel {
         irLearning = false
         finderScanning = false
         tracking = nil
+        bruceMenu = nil
+        bruceBusy = false
+        screenOff = false  // the device turns its screen back on when the link drops
         if vizOn { stopViz(notify: false) }
         if wardrive.running { finishWardrive() }
         services.stopLocation()

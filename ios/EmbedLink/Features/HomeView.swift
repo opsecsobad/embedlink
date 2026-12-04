@@ -3,6 +3,7 @@ import EmbedLinkCore
 
 enum HomeRoute: Hashable {
     case settings, findPhone, subGhz, nfc, viz, knob, call
+    case bruce(String), appStore
 }
 
 /// Home tab (emulator `pgHome`).
@@ -20,6 +21,20 @@ struct HomeView: View {
                 tile(.knob, "Knob", "Volume · shutter", "#0a84ff", "dial.medium")
                 tile(.call, "Fake Call", "Escape button", "#2fa84f", "phone.fill")
             }
+            SectionHeader("T-Embed · Bruce")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                NavigationLink(value: HomeRoute.appStore) {
+                    BruceTile(title: "App Store", subtitle: "Bruce apps for the T-Embed", symbol: "bag.fill", color: .elBlue)
+                }
+                .buttonStyle(.plain)
+                ForEach(BruceApp.catalog) { app in
+                    NavigationLink(value: HomeRoute.bruce(app.name)) {
+                        BruceTile(title: app.title, subtitle: app.subtitle, symbol: app.symbol, color: Color(hex: app.colorHex))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Footnote("Bruce's own apps run on the T-Embed. Here you get their live menus and a remote knob.")
             Rows {
                 NavigationLink(value: HomeRoute.settings) {
                     HStack(spacing: 12) {
@@ -61,6 +76,8 @@ struct HomeView: View {
             case .viz: VisualizerView()
             case .knob: KnobView()
             case .call: FakeCallView()
+            case .bruce(let name): BruceAppView(app: BruceApp.catalog.first { $0.name == name })
+            case .appStore: BruceAppView(app: nil, appStore: true)
             }
         }
     }
@@ -89,16 +106,17 @@ struct HomeView: View {
     }
 
     private var deviceCard: some View {
+        VStack(spacing: 0) {
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(LinearGradient(colors: [Color(hex: "#3a3a3c"), Color(hex: "#1c1c1e")], startPoint: .top, endPoint: .bottom))
                 .frame(width: 52, height: 52)
                 .overlay(Circle().stroke(Color.elAccent, lineWidth: 3).frame(width: 26, height: 26))
             VStack(alignment: .leading, spacing: 3) {
-                Text("T-Embed CC1101 Plus").font(.body.weight(.semibold))
+                Text("T-Embed CC1101 Plus").font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                 HStack(spacing: 6) {
                     Circle().fill(statusColor).frame(width: 7, height: 7)
-                    Text(statusText).font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
+                    Text(statusText).font(.footnote).foregroundStyle(Color.elMute).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 if model.useSimulator {
                     Text("Simulated device").font(.caption2).foregroundStyle(Color.elAccent)
@@ -109,8 +127,27 @@ struct HomeView: View {
                        accent: model.linkStatus == .disconnected) {
                 model.toggleConnection()
             }
+            .layoutPriority(1)
         }
         .padding(14)
+        if model.isConnected {
+            Rectangle().fill(Color.elCard2).frame(height: 0.5).padding(.leading, 14)
+            HStack(spacing: 12) {
+                Image(systemName: model.screenOff ? "moon.fill" : "moon")
+                    .foregroundStyle(model.screenOff ? Color.elPurple : Color.elMute)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Dim mode")
+                    Text(model.screenOff ? "T-Embed screen off · still working" : "Turn the T-Embed screen off, keep using it")
+                        .font(.footnote).foregroundStyle(Color.elMute).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(get: { model.screenOff }, set: { model.setScreenOff($0) })).labelsHidden()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        }
         .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 

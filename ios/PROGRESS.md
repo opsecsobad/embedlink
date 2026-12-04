@@ -29,18 +29,23 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
 - Pushed to the private repo; CI builds the unsigned `.ipa`.
 
 ## In progress
-- First CI run of the app target (fix compile errors from `gh run view --log-failed`).
+- Nothing half-written.
 
-## Exact next step (resume here)
-1. `gh run list --workflow ios.yml`; if failed: `gh run view <id> --log-failed | grep error:`, fix, commit, push.
-2. When green: `gh run download --name EmbedLink-ipa --dir ios/dist`.
-3. PROTOCOL.md "Proposed changes" (append only): crc32 text = 8 lowercase hex (zlib CRC-32); device-originated request
-   ids ≥ 1,000,000; `cfg.set knob.mode` = volume|camera; optional D→P `cfg` echo; `cap` may carry the request `id`;
-   phone's own alarm-sound setting wins over `alarm.sound`.
+## Build status
+- CI run 47244541730 (2026-12-04): **green**. Core tests on macOS + app build → artifact `EmbedLink-ipa` (895 KB zip).
+  Checked locally: `ios/dist/EmbedLink.ipa` → `Payload/EmbedLink.app`, arm64 Mach-O, bundle `com.embedlink.app`, min iOS 17.0,
+  background modes bluetooth-central/audio/location, AppIcon present.
+- Get it: `gh run download <id> --name EmbedLink-ipa --dir ios/dist`; install via SideStore (see BUILD.md).
+
+## Next steps
+1. Install on the iPhone via SideStore; try the Simulated T-Embed first, then pair with the flashed device.
+2. Hardware checks: pairing prompt on TX subscribe, reconnect after walking away, Find Phone while locked
+   (keep-alive on), CallKit fake call, mic permission → visualizer, location "Always" for locked wardriving.
+3. Polish after real use: Notifications list (ANCS is device-side only), device status-bar indicator.
 
 ## Blockers
 - None.
 
 ## Verified vs unverified
 - Verified (Linux): everything in `EmbedLinkCore` (51 tests incl. end-to-end AppModel ⇄ DeviceLink ⇄ MockPeripheral).
-- Unverified until CI is green: the SwiftUI/UIKit app target (cannot compile on Linux). Never run on a real iPhone yet.
+- Compiles (CI, Xcode 16, iphoneos). Unverified: never run on a real iPhone yet; BLE transport untested against hardware.

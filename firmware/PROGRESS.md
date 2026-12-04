@@ -136,8 +136,20 @@ Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
 - Round 3 (`e75f029d`, patch 0004): link starts before the boot animation (phone back ~5 s before the main
   menu); jobs gated until Bruce is ready. Dev web flasher writes 3 parts (NVS untouched → bonds survive updates).
 
+- Round 4 (patches 0005–0007): the link logs its RAM cost at start (131.5 → 87.9 KB internal: **43.6 KB**), so
+  the resume threshold after BLE/WiFi menus drops 90 → 76 KB (same headroom; 90 KB with policy 0). Notification
+  retry budget 40 → 160 ms (three 45 ms idle events). Knob/shutter HID reports keep the 15 ms interval. App:
+  packed writes (`WritePacker`), real version in `hello`. Wi-Fi menu pause → resume checked with Bruce's serial
+  `nav` command: the iPhone was back within 1 s of the resume. CI green for both (ipa 36 s build, 84 Core tests).
+- Considered and left alone: freeing the ~34 KB Wi-Fi keeps after `WIFI_OFF` (lwIP/event tasks, arduino-esp32
+  never frees them), moving the worker/host stacks to PSRAM (both write flash: LittleFS uploads, NVS bonds),
+  BT controller config (Arduino's is already minimal: 3 activities, 30-entry dup filter), slower advertising
+  after 30 s (the iPhone reconnects within 1 s now; saves ~1 % of the device's draw).
+
 ### Next (firmware, dev)
-1. Soak test (hours) for leaks: the overnight serial log has a health line per minute.
+1. Soak test: 45 min heavy-load soak passed (603 rounds, 0 errors, RAM flat; menu pause/resume ×6 no leak).
+   Device now runs `03b5c7eb` (lab mode off, iPhone reconnected). The overnight serial log keeps the idle
+   iPhone session's health lines.
 2. Then promote (see `test/README.md`); the main web flasher should get the 3-part manifest too.
 
 ## Untested on hardware (check after flashing)

@@ -90,6 +90,11 @@ with ANCS running, flat over hours.
 Stress test: `sys` polled every 0.5 s, `sh help` running in a loop and 3 × 64 KB upload + download verified, all at the
 same time. Result: 0 errors, `txFail` 0, internal free stayed at 61 KB or more.
 
+**Soak (round 4, 45 min, laptop in lab mode):** a loop of `sh help`, 32 KB upload + download with byte compare, and
+`sys` with tasks. Result: 603 rounds (~19 MB each way), 0 errors, `txFail` 0, internal free 74.8–75.0 KB with a
+65.7 KB low point, PSRAM free unchanged: no leak. Six WiFi-menu pause/resume cycles: the link resumed at the same
+119.6 KB every time (52 B variation).
+
 The test scripts (bleak, Linux) are not in the repo. They used: scan with `bluetoothctl scan le`, pair once, connect,
 `hello`, and then the requests above.
 

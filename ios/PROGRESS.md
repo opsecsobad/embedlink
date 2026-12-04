@@ -49,3 +49,10 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
 ## Verified vs unverified
 - Verified (Linux): everything in `EmbedLinkCore` (51 tests incl. end-to-end AppModel ⇄ DeviceLink ⇄ MockPeripheral).
 - Compiles (CI, Xcode 16, iphoneos). Unverified: never run on a real iPhone yet; BLE transport untested against hardware.
+
+## 2026-12-04 · v0.2.1
+- Done: "+" import buttons (`UI/AddFiles.swift`, `AppModel.importFiles(_:accept:)`) on Remotes, Sub-GHz, NFC (+ Saved cards),
+  Settings and the Bruce IR/RF/RFID/JS/Others/BLE/Files screens; uploads to the device when default save is Device/Both.
+- Done: Bruce remote uses `menu`, `menusel`, `menunav` (thread-safe on firmware ad32b597). BLE tile shows "link paused".
+- Verified: 64 Core tests on Linux; CI build 47264799666; firmware side tested over BLE from Linux (not yet from the phone).
+- Next: confirm on the iPhone — Bruce tiles, remote pad, dim mode, + import from iCloud Drive.

@@ -69,12 +69,14 @@ no serial, no BLE tests. Build and test what you can, and mark the rest as "veri
   on push (main, `claude/**`) and on release; artifact `EmbedLink-firmware` (merged bin, SHA256SUMS, manifest, elf).
 - **iOS:** Core tests on Linux with `ios/scripts/test-core-linux.sh` (needs a Swift toolchain or Docker). The app is
   built by GitHub Actions (`.github/workflows/ios.yml`) on push; artifact `EmbedLink-ipa`.
-- **Releases:** `gh release create vX.Y.Z --prerelease --target <commit> --notes ...` (no files needed): both
-  workflows run on `release: published` and attach the `.ipa` and the merged firmware bin themselves. (Artifact
-  downloads from Actions are blocked by the cloud proxy, so don't rely on downloading and re-uploading.)
+- **Releases:** the user creates them (cloud sessions get HTTP 403 on the releases API): pre-release `vX.Y.Z` on
+  main, notes from `release-notes/vX.Y.Z.md`. No files needed: both workflows run on `release: published` and
+  attach the `.ipa` and the merged firmware bin themselves. (Actions artifact downloads are blocked by the cloud
+  proxy too.)
 - **Where things stand / next steps:** `firmware/PROGRESS.md` (Session 4, "Next") and `ios/PROGRESS.md`.
   v0.3.0 (one-command `menurun`, killswitch, dim fix, Wi-Fi pause, Find Phone 100 % volume, custom sounds,
-  phone-started wardriving) is released from CI; nothing in it is hardware-tested yet.
+  phone-started wardriving) builds green on CI (ipa + firmware, 89 %); the user still has to merge to main and
+  publish the release. Not flashed / not tried on the iPhone yet.
 - **Design facts learned the hard way:**
   - Bruce menus run on the UI thread. Never read Bruce's `options` from EmbedLink tasks; use the heartbeat hook
     (`EMBEDLINK_MENU_TICK(options, menuType, subText, index)`).

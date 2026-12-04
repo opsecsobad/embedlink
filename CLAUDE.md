@@ -57,6 +57,7 @@ no serial, no BLE tests. Build and test what you can, and mark the rest as "veri
   ```
   git clone https://github.com/BruceDevices/firmware firmware/bruce
   cd firmware/bruce && git checkout -b embedlink 2b6ba4d4 && git am --keep-cr ../patches/*.patch
+  git submodule update --init --recursive   # lib/Adafruit-BusIO etc. are submodules
   ```
   (`--keep-cr` matters: some upstream files have CRLF line endings. Verified: reproduces the fork exactly.)
   After committing fork changes, re-export: `git format-patch -q 2b6ba4d4..embedlink -o ../patches` (delete the

@@ -29,6 +29,7 @@ jobs:
           cd firmware/bruce
           git checkout -q -b embedlink 2b6ba4d4
           git -c user.name=ci -c user.email=ci@localhost am --keep-cr ../patches/*.patch
+          git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
           git log --oneline -3
 
       - uses: actions/cache@v4

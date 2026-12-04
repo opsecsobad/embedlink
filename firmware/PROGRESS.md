@@ -75,6 +75,24 @@ on the T-Embed (build 15). The killswitch-whitespace fix below is not in it yet.
 3. After leaving wardriving once, shell jobs stopped answering until reboot (not reproduced). Investigate.
 4. Verify dim mode visually; verify Find Phone volume reaches 100 % on a real iPhone.
 
+## Session 5 (2026-12-04, cloud, no hardware): wd.start, strict killswitch, CI builds
+Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
+- Killswitch match is now key/value (`"t"` : `"reboot"` and `"force"` : `true`, any spacing/order) via
+  `jsonHasKV()` in `el_link.cpp`. Unit-tested on the host (spaced, reordered, `force:false`, and a `sh` line that
+  only mentions the words: no reboot). Replaces "Next 1" from session 4.
+- Phone `wd.start` (mode WiFi / BLE / WiFi+BLE) now walks GPS › Wardriving › Scan … with `menuRun` on the job
+  task; needs GPS Source = iPhone (else `err denied`), failed walk = `err busy`. `wd.stop` = `menuEscape()`
+  (Back until a menu shows; factored out of `menuRun`). The app already sends `gps.source=iphone` first.
+- Local builds don't work in cloud sessions: the PlatformIO registry is blocked by the network policy (the
+  pioarduino toolchain from GitHub downloads fine once the proxy CA is added to the venv's and
+  `~/.platformio/penv`'s certifi bundles). New `.github/workflows/firmware.yml` builds from the patches instead.
+- **Release v0.3.0**: firmware bin built by CI from patches 0001–0007.
+
+### Next (firmware)
+1. Flash v0.3.0 (no erase keeps LittleFS) and check: killswitch from the app, Wardrive tab Start/Stop runs
+   GPS › Wardriving on the device, `wd.state` arrives.
+2. Session 4 items 2–4 still open (RAM while wardriving, shell jobs after wardriving, dim + Find Phone visual checks).
+
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
 - Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.
@@ -99,6 +117,7 @@ None.
 - `src/core/display.cpp` (dim mode: `wakeUpScreen()` bypass; `loopOptions()` heartbeat for phone remote menus)
 - `src/core/menu_items/FileMenu.cpp` (Files › iPhone)
 - `src/core/menu_items/GpsMenu.cpp` (GPS › Config › GPS Source)
+- (Session 5 touched only `src/modules/iphone/`.)
 - `src/modules/gps/wardriving.h`, `wardriving.cpp`, `gps_tracker.h` (GPS serial shim, keep BLE, wd.net, wd.state)
 - `src/modules/ir/ir_read.cpp` (save prompt), `src/modules/ir/custom_ir.cpp` (iPhone source)
 - `src/modules/rf/rf_scan.cpp`, `src/modules/rf/save.cpp` (save prompt), `src/modules/rf/rf_send.cpp` (iPhone source)

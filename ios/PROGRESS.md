@@ -66,3 +66,9 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
   (Documents/sounds, `importSound`, chips on Find Phone page, long-press delete).
 - 69 Core tests pass on Linux.
 - Next: push → CI → `gh release create v0.3.0` with the ipa + rebuilt firmware bin; test on the iPhone.
+
+## 2026-12-04 · session 5 · v0.3.0
+- App version 0.3.0 (build 3) in `project.yml`. No app code changes: the Wardrive tab's Start already sends
+  `gps.source=iphone` + `wd.start`; firmware 0007 now answers `ok` and starts GPS › Wardriving (older firmware: `denied` toast).
+- CI: ios.yml also runs on `claude/**` pushes and attaches the `.ipa` to a published release.
+- Next: install v0.3.0 via SideStore, test Wardrive Start/Stop, killswitch, Bruce tiles, Find Phone volume, custom sounds.

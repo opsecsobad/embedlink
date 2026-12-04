@@ -4,7 +4,9 @@ import Foundation
 public enum EmbedLinkProtocol {
     public static let version = 1
     public static let appName = "EmbedLink"
-    public static let appVersion = "0.1.0"
+    /// The app's marketing version (Info.plist), sent in `hello` and the WiGLE CSV header; "0.4.0" without a bundle.
+    public static let appVersion: String =
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "0.4.0"
 
     /// Nordic UART Service UUIDs (§1).
     public static let serviceUUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"

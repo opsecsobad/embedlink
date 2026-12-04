@@ -201,7 +201,7 @@ final class FlipperTests: XCTestCase {
 
 final class ProtocolModelTests: XCTestCase {
     func testOutgoingMatchesSpecExamples() {
-        XCTAssertEqual(Outgoing.hello(id: 1).json, #"{"t":"hello","id":1,"app":"EmbedLink","proto":1,"ver":"0.1.0"}"#)
+        XCTAssertEqual(Outgoing.hello(id: 1).json, #"{"t":"hello","id":1,"app":"EmbedLink","proto":1,"ver":""# + EmbedLinkProtocol.appVersion + #""}"#)
         XCTAssertEqual(Outgoing.timeSync(date: Date(timeIntervalSince1970: 1_764_800_000), timeZone: TimeZone(identifier: "Europe/Amsterdam")!).json,
                        #"{"t":"time.sync","epoch":1764800000,"tz":"Europe/Amsterdam"}"#)
         XCTAssertEqual(Outgoing.cfgSet(id: 3, key: "storage.default", value: "phone").json, #"{"t":"cfg.set","id":3,"key":"storage.default","val":"phone"}"#)

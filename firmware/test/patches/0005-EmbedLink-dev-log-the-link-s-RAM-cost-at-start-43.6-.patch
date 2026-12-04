@@ -1,0 +1,56 @@
+From 3fd36c93680d8c37ee03a5e99b8bc0bc3571600f Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 20:07:09 +0100
+Subject: [PATCH 5/6] EmbedLink dev: log the link's RAM cost at start (43.6 KB
+ measured), resume threshold 76 KB to match (90 KB with stock placement)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/modules/iphone/el_hooks.cpp | 5 ++++-
+ src/modules/iphone/el_link.cpp  | 6 +++++-
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/modules/iphone/el_hooks.cpp b/src/modules/iphone/el_hooks.cpp
+index b3825da3..57620e53 100644
+--- a/src/modules/iphone/el_hooks.cpp
++++ b/src/modules/iphone/el_hooks.cpp
+@@ -26,8 +26,11 @@ void onMenuEnter(const String &name) {
+ // kept (the link waits); idle Wi-Fi is switched off by Bruce's own helper when `mayFreeWifi`.
+ // Measured on the T-Embed: the link starts from ~100 KB free internal RAM in blocks of <= 29 KB
+ // (Bruce's 48 KB contiguous rule is from the Cardputer and would keep the link off after any Wi-Fi use).
++// EmbedLink dev: with NimBLE's pools in PSRAM the link costs ~44 KB internal at start (measured 131.5 -> 87.9 KB)
++// instead of ~60 KB, so the same headroom for Bruce is left at 76 KB free (stock placement, policy 0: 90 KB).
+ static bool roomForLink() {
+-    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= 90 * 1024 && radioLargestDmaBlock() >= 24 * 1024;
++    size_t need = blePsramPolicy() ? 76 * 1024 : 90 * 1024;
++    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= need && radioLargestDmaBlock() >= 24 * 1024;
+ }
+ 
+ void tryResume(bool mayFreeWifi) {
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 9c3c9b34..886af814 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -680,6 +680,8 @@ bool start() {
+         return false;
+     }
+     String name = bruceConfigPins.bleName.length() ? bruceConfigPins.bleName : String("Bruce");
++    size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++    size_t blockBefore = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+     if (!NimBLEDevice::init(name.c_str())) return false;
+     NimBLEDevice::setPower(9);
+     NimBLEDevice::setMTU(247);
+@@ -741,7 +743,9 @@ bool start() {
+         }
+     }
+     adv->start();
+-    Serial.printf("[EmbedLink] advertising as %s\n", name.c_str());
++    Serial.printf("[EmbedLink] advertising as %s (internal RAM %u -> %u, block %u -> %u)\n", name.c_str(),
++                  (unsigned)freeBefore, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)blockBefore,
++                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+ 
+     s_running = true;
+     s_wanted = true;
+-- 
+2.56.0
+

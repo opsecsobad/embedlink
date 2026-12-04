@@ -1,7 +1,7 @@
 From eef8ae9bcf077abcd018c9b49368f514997588d7 Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 19:44:43 +0100
-Subject: [PATCH 3/4] EmbedLink dev: link speed (15 ms when active / 30-45 ms
+Subject: [PATCH 3/6] EmbedLink dev: link speed (15 ms when active / 30-45 ms
  idle, DLE, packed fs.get + uploads), RX backlog in PSRAM, link-layer facts in
  sys, serial link log, lab mode, phone-FS cache eviction
 

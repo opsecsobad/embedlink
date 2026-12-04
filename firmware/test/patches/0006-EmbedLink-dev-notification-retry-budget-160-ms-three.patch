@@ -1,0 +1,29 @@
+From 358df5d6a14aa84696c5a9107aed996eb1878bab Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 20:16:39 +0100
+Subject: [PATCH 6/6] EmbedLink dev: notification retry budget 160 ms (three 45
+ ms idle connection events)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/modules/iphone/el_link.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 886af814..73ebf96c 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -276,7 +276,9 @@ static bool notifyChunked(const uint8_t *data, size_t len, uint16_t lines = 1) {
+     xSemaphoreTake(s_txMtx, portMAX_DELAY);
+     for (size_t off = 0; off < len && ok; off += chunk) {
+         size_t n = min(chunk, len - off);
+-        ok = bleNotifyRetry(s_tx, data + off, n, 40);
++        // EmbedLink dev: up to ~160 ms per notification (1 ms ticks): three connection events at the 45 ms idle
++        // interval, so a burst that fills the buffer pool before the switch to 15 ms doesn't abort a transfer.
++        ok = bleNotifyRetry(s_tx, data + off, n, 160);
+     }
+     if (ok) {
+         s_stats.txBytes += len;
+-- 
+2.56.0
+

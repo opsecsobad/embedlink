@@ -125,11 +125,17 @@ Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
 - After wardriving stops, internal free is back to ~57 KB but the largest block is 16 KB (was 31.7 KB):
   Wi-Fi leaves fragmentation (stock Bruce `wifiDisconnect`). Not changed.
 
+- Round 2 (`eef8ae9b`, patch 0003): 15 ms interval while active / 30–45 ms idle (with retry: iOS answers the first
+  request with HCI 0x2A transaction collision), DLE requested, packed `fs.get`/uploads, RX backlog in PSRAM,
+  link-layer facts in `sys`, serial link log + health line, lab mode (`/embedlink_lab.txt`), phone-FS cache
+  eviction. Laptop: round trip 60 → 30 ms, upload 14 KB/s at link speed with ≤ 732 B backlog, download 18.8 KB/s
+  (laptop has no DLE/2M). **The user's iPhone is bonded and auto-connects** (Apple OUI 08:8E:DC, app sends
+  `hello EmbedLink 0.1.0`): 2M PHY, DLE 251, MTU 247, 15 ms active / 45 ms idle, 71 KB internal free with ANCS.
+- Overnight: `firmware/logs/serial-night.log` (serial logger, gitignored) records the iPhone session + any crash.
+
 ### Next (firmware, dev)
-1. Link speed: connection parameters (15 ms), 2M PHY, DLE (the session-7 DLE removal was a false suspect; the bond
-   loss was the real cause), fs.get pacing (download is 17 KB/s at MTU 23 *and* 247 → device-paced).
-2. Web flasher: multi-part manifest (bootloader/partitions/app) so updates don't wipe NVS (bonds).
-3. Soak test (hours) for leaks; then promote (see `test/README.md`).
+1. Web flasher: multi-part manifest (bootloader/partitions/app) so updates don't wipe NVS (bonds).
+2. Soak test (hours) for leaks; then promote (see `test/README.md`).
 
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.

@@ -1,0 +1,610 @@
+From eef8ae9bcf077abcd018c9b49368f514997588d7 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 19:44:43 +0100
+Subject: [PATCH 3/3] EmbedLink dev: link speed (15 ms when active / 30-45 ms
+ idle, DLE, packed fs.get + uploads), RX backlog in PSRAM, link-layer facts in
+ sys, serial link log, lab mode, phone-FS cache eviction
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/modules/iphone/el_internal.h  |  23 +++
+ src/modules/iphone/el_link.cpp    | 242 ++++++++++++++++++++++++++----
+ src/modules/iphone/el_phonefs.cpp |  27 +++-
+ src/modules/iphone/el_proto.cpp   |  42 ++++--
+ src/modules/iphone/el_sys.cpp     |  19 ++-
+ 5 files changed, 301 insertions(+), 52 deletions(-)
+
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index 51c1c6ae..ae7dbcf6 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -19,9 +19,32 @@ struct Doc : JsonDocument {
+ void sysReport(JsonObject o, bool tasks);
+ String topText();
+ 
++// el_link.cpp: whole JSON lines packed into full notifications (fs.get / device uploads)
++class LineBatch {
++public:
++    explicit LineBatch(size_t cap = 4096);
++    ~LineBatch();
++    bool add(JsonDocument &d); // flushes first when the line doesn't fit
++    bool flush();
++
++private:
++    char *m_buf;
++    size_t m_len, m_cap;
++    uint16_t m_lines;
++};
++
++// link-layer facts (el_link.cpp), false when not connected
++struct LinkPhy {
++    uint16_t itvlUnits, latency, timeoutMs, dlTx, dlRx;
++    uint8_t phyTx, phyRx;
++};
++bool linkPhy(LinkPhy &o);
++size_t b64encodeTo(const uint8_t *data, size_t len, char *out, size_t cap); // NUL-terminated, 0 on error
++
+ // link counters (el_link.cpp)
+ struct LinkStats {
+     uint32_t txBytes, rxBytes, txMsgs, rxMsgs, txFail, connAt;
++    uint32_t rxqMax; // largest RX backlog (bytes received, not yet parsed)
+ };
+ LinkStats linkStats();
+ 
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index fed3ebd1..370f8d50 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -49,7 +49,20 @@ static NimBLECharacteristic *s_hidIn = nullptr;
+ static SemaphoreHandle_t s_rxMtx = nullptr;
+ static SemaphoreHandle_t s_txMtx = nullptr;
+ static SemaphoreHandle_t s_reqMtx = nullptr;
+-static std::string s_rxBuf;
++// EmbedLink dev: RX bytes live in PSRAM. Uploads aren't acknowledged per chunk, so a phone that writes faster
++// than LittleFS stores (flash erases take tens of ms) builds a backlog here; in internal RAM that starved Bruce.
++template <class T> struct PsAllocator {
++    using value_type = T;
++    PsAllocator() = default;
++    template <class U> PsAllocator(const PsAllocator<U> &) {}
++    T *allocate(size_t n) { return static_cast<T *>(psAlloc(n * sizeof(T))); }
++    void deallocate(T *p, size_t) { free(p); }
++    template <class U> bool operator==(const PsAllocator<U> &) const { return true; }
++    template <class U> bool operator!=(const PsAllocator<U> &) const { return false; }
++};
++using PsString = std::basic_string<char, std::char_traits<char>, PsAllocator<char>>;
++static PsString s_rxBuf;
++static bool s_rxDropping = false; // worker only: discarding a runaway line up to its newline
+ static TaskHandle_t s_worker = nullptr;
+ static TaskHandle_t s_jobTask = nullptr;
+ static QueueHandle_t s_jobQ = nullptr;
+@@ -69,6 +82,82 @@ static LinkStats s_stats = {};
+ 
+ LinkStats linkStats() { return s_stats; }
+ 
++// EmbedLink dev: link-layer facts (data length, PHY) seen by a GAP listener, for the system monitor and to
++// check that DLE / 2M PHY / 15 ms are really in use with the phone. NimBLE-Arduino doesn't forward these.
++static struct ble_gap_event_listener s_gapListener;
++extern "C" uint16_t g_max_tx_octets[], g_max_rx_octets[]; // NimBLE host (ble_gap.c): last data length per conn
++static volatile uint32_t s_lastRxLine = 0;
++static volatile uint8_t s_itvlMode = 0;      // 0 = none asked yet, 1 = fast, 2 = relaxed
++static volatile uint8_t s_itvlTries = 0;     // requests sent for the current mode (max 3)
++static volatile uint32_t s_itvlRetryAt = 0;  // != 0: ask again after this time (collision / not granted)
++static volatile uint16_t s_dlTx = 27, s_dlRx = 27;
++static volatile uint8_t s_phyTx = 1, s_phyRx = 1;
++static int gapListener(struct ble_gap_event *ev, void *) {
++    if (ev->type == BLE_GAP_EVENT_DATA_LEN_CHG && ev->data_len_chg.conn_handle == s_conn) {
++        s_dlTx = ev->data_len_chg.max_tx_octets;
++        s_dlRx = ev->data_len_chg.max_rx_octets;
++        Serial.printf("[EmbedLink] data length tx %u rx %u\n", s_dlTx, s_dlRx);
++    } else if (ev->type == BLE_GAP_EVENT_PHY_UPDATE_COMPLETE && ev->phy_updated.conn_handle == s_conn &&
++               ev->phy_updated.status == 0) {
++        s_phyTx = ev->phy_updated.tx_phy;
++        s_phyRx = ev->phy_updated.rx_phy;
++        Serial.printf("[EmbedLink] PHY tx %uM rx %uM\n", s_phyTx, s_phyRx);
++    } else if (ev->type == BLE_GAP_EVENT_CONN_UPDATE && ev->conn_update.conn_handle == s_conn) {
++        struct ble_gap_conn_desc desc;
++        if (ev->conn_update.status == 0 && ble_gap_conn_find(s_conn, &desc) == 0) {
++            Serial.printf("[EmbedLink] interval %.2f ms, latency %u, timeout %u ms\n", desc.conn_itvl * 1.25f,
++                          desc.conn_latency, desc.supervision_timeout * 10);
++            bool granted = s_itvlMode == 1 ? (desc.conn_itvl <= 12 && desc.conn_latency == 0)
++                                           : (desc.conn_itvl >= 24 && desc.conn_itvl <= 36);
++            s_itvlRetryAt = granted || !s_itvlMode ? 0 : millis() + 2000;
++        } else {
++            Serial.printf("[EmbedLink] connection update failed (status %d)\n", ev->conn_update.status);
++            s_itvlRetryAt = millis() + 1000;
++        }
++    }
++    return 0;
++}
++
++// EmbedLink dev: the connection interval follows use. 15 ms while the phone is talking to us (menus, terminal,
++// transfers, monitor: half the round trip of iOS's default 30 ms), 30-45 ms after 20 s without a request, so
++// a link the app keeps open in the background all day costs the phone less radio time. Both are within
++// Apple's accessory guidelines (min >= 15 ms, max >= min + 15 ms or min == max == 15 ms, timeout 2-6 s).
++static void itvlAsk(uint8_t mode) {
++    s_itvlTries++;
++    s_itvlRetryAt = 0;
++    if (mode == 1) s_server->updateConnParams(s_conn, 12, 12, 0, 400);
++    else s_server->updateConnParams(s_conn, 24, 36, 0, 400);
++}
++// iOS sometimes answers our request with "different transaction collision" (it runs its own PHY / parameter
++// procedure right after connecting) or picks other values; the listener then schedules a retry (max 3).
++static void itvlTick() {
++    if (!s_running || !s_connected || !s_server || s_conn == BLE_HS_CONN_HANDLE_NONE) return;
++    uint8_t want = millis() - s_lastRxLine < 20000 ? 1 : 2;
++    if (want != s_itvlMode) {
++        s_itvlMode = want;
++        s_itvlTries = 0;
++        itvlAsk(want);
++    } else if (s_itvlRetryAt && (int32_t)(millis() - s_itvlRetryAt) >= 0) {
++        if (s_itvlTries < 3) itvlAsk(want);
++        else s_itvlRetryAt = 0;
++    }
++}
++
++bool linkPhy(LinkPhy &o) {
++    if (!s_running || !s_connected || s_conn == BLE_HS_CONN_HANDLE_NONE) return false;
++    struct ble_gap_conn_desc desc;
++    if (ble_gap_conn_find(s_conn, &desc) != 0) return false;
++    o.itvlUnits = desc.conn_itvl; // 1.25 ms units
++    o.latency = desc.conn_latency;
++    o.timeoutMs = desc.supervision_timeout * 10;
++    o.phyTx = s_phyTx;
++    o.phyRx = s_phyRx;
++    uint16_t h = s_conn;
++    o.dlTx = h <= MYNEWT_VAL(BLE_MAX_CONNECTIONS) && g_max_tx_octets[h] ? g_max_tx_octets[h] : s_dlTx;
++    o.dlRx = h <= MYNEWT_VAL(BLE_MAX_CONNECTIONS) && g_max_rx_octets[h] ? g_max_rx_octets[h] : s_dlRx;
++    return true;
++}
++
+ Config &cfg() { return s_cfg; }
+ 
+ // ------------------------------------------------------------------ helpers
+@@ -79,18 +168,31 @@ void *psAlloc(size_t n) {
+ }
+ 
+ static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+-String b64encode(const uint8_t *d, size_t n) {
+-    String o;
+-    o.reserve((n + 2) / 3 * 4 + 1);
++size_t b64encodeTo(const uint8_t *d, size_t n, char *out, size_t cap) {
++    size_t need = (n + 2) / 3 * 4;
++    if (cap < need + 1) return 0;
++    char *o = out;
+     for (size_t i = 0; i < n; i += 3) {
+         uint32_t v = d[i] << 16;
+         if (i + 1 < n) v |= d[i + 1] << 8;
+         if (i + 2 < n) v |= d[i + 2];
+-        o += B64[(v >> 18) & 63];
+-        o += B64[(v >> 12) & 63];
+-        o += (i + 1 < n) ? B64[(v >> 6) & 63] : '=';
+-        o += (i + 2 < n) ? B64[v & 63] : '=';
++        *o++ = B64[(v >> 18) & 63];
++        *o++ = B64[(v >> 12) & 63];
++        *o++ = (i + 1 < n) ? B64[(v >> 6) & 63] : '=';
++        *o++ = (i + 2 < n) ? B64[v & 63] : '=';
+     }
++    *o = 0;
++    return need;
++}
++String b64encode(const uint8_t *d, size_t n) {
++    String o;
++    size_t need = (n + 2) / 3 * 4;
++    if (!o.reserve(need + 1)) return o;
++    char *tmp = (char *)psAlloc(need + 1);
++    if (!tmp) return o;
++    b64encodeTo(d, n, tmp, need + 1);
++    o = tmp;
++    free(tmp);
+     return o;
+ }
+ static int b64val(char c) {
+@@ -166,7 +268,7 @@ void saveCfg() {
+ }
+ 
+ // ------------------------------------------------------------------ TX
+-static bool notifyChunked(const uint8_t *data, size_t len) {
++static bool notifyChunked(const uint8_t *data, size_t len, uint16_t lines = 1) {
+     if (!s_running || !s_tx || !s_subscribed || !NimBLEDevice::isInitialized()) return false;
+     size_t chunk = s_mtu > 3 ? s_mtu - 3 : 20;
+     if (chunk > 244) chunk = 244;
+@@ -178,7 +280,7 @@ static bool notifyChunked(const uint8_t *data, size_t len) {
+     }
+     if (ok) {
+         s_stats.txBytes += len;
+-        s_stats.txMsgs++;
++        s_stats.txMsgs += lines;
+     } else s_stats.txFail++;
+     xSemaphoreGive(s_txMtx);
+     return ok;
+@@ -210,6 +312,32 @@ bool send(JsonDocument &doc) {
+     return ok;
+ }
+ 
++// EmbedLink dev: complete JSON lines packed back to back and sent with one notifyChunked call, so only the
++// batch's last notification is partly empty (a 180-byte fs.chunk line is ~290 B: 244 + 46 when sent alone).
++// The receiver reassembles lines from the byte stream anyway (PROTOCOL.md section 2). Other senders can't
++// interleave: notifyChunked holds the TX mutex for the whole batch, and a batch is always whole lines.
++LineBatch::LineBatch(size_t cap) : m_buf((char *)psAlloc(cap)), m_len(0), m_cap(m_buf ? cap : 0), m_lines(0) {}
++LineBatch::~LineBatch() { free(m_buf); }
++
++bool LineBatch::add(JsonDocument &d) {
++    size_t n = measureJson(d);
++    if (m_len && m_len + n + 1 > m_cap && !flush()) return false;
++    if (n + 1 > m_cap) return send(d); // bigger than the whole batch (or no buffer): on its own
++    serializeJson(d, m_buf + m_len, m_cap - m_len);
++    m_buf[m_len + n] = '\n';
++    m_len += n + 1;
++    m_lines++;
++    return true;
++}
++
++bool LineBatch::flush() {
++    if (!m_len) return true;
++    bool ok = s_running && s_subscribed && notifyChunked(reinterpret_cast<const uint8_t *>(m_buf), m_len, m_lines);
++    m_len = 0;
++    m_lines = 0;
++    return ok;
++}
++
+ uint32_t nextId() {
+     uint32_t v = s_idCounter + 1;
+     if (v < 1000000) v = 1000000; // wrap guard
+@@ -311,6 +439,7 @@ static bool routeStream(JsonDocument &doc) {
+ // ------------------------------------------------------------------ RX / worker
+ static void handleLine(const String &line) {
+     s_stats.rxMsgs++;
++    s_lastRxLine = millis();
+     Doc doc;
+     DeserializationError e = deserializeJson(doc, line);
+     if (e || !doc.is<JsonObject>()) {
+@@ -341,22 +470,36 @@ static void workerTask(void *) {
+     uint32_t lastTick = 0;
+     for (;;) {
+         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
++        // EmbedLink dev: take the whole backlog at once and parse every complete line in one pass (the old loop
++        // erased each line from the front of the buffer, which is quadratic when a fast upload queues up).
+         for (;;) {
+-            String line;
+-            bool have = false;
++            PsString in;
+             xSemaphoreTake(s_rxMtx, portMAX_DELAY);
+-            size_t nl = s_rxBuf.find('\n');
+-            if (nl != std::string::npos) {
+-                line = String(s_rxBuf.substr(0, nl).c_str());
+-                s_rxBuf.erase(0, nl + 1);
+-                have = true;
+-            } else if (s_rxBuf.size() > EL_MAX_LINE) {
+-                s_rxBuf.clear(); // runaway line: drop it
+-            }
++            in.swap(s_rxBuf);
+             xSemaphoreGive(s_rxMtx);
+-            if (!have) break;
+-            line.trim();
+-            if (line.length()) handleLine(line);
++            if (in.empty()) break;
++            size_t pos = 0, nl;
++            while ((nl = in.find('\n', pos)) != PsString::npos) {
++                if (s_rxDropping) s_rxDropping = false; // end of a runaway line
++                else if (nl > pos) {
++                    String line;
++                    line.concat(in.data() + pos, nl - pos);
++                    line.trim();
++                    if (line.length()) handleLine(line);
++                }
++                pos = nl + 1;
++            }
++            if (pos >= in.size()) continue; // all consumed; look for more
++            if (s_rxDropping || in.size() - pos > EL_MAX_LINE) {
++                s_rxDropping = true; // runaway line: drop it up to its newline
++                continue;
++            }
++            // a partial line: put it back in front of whatever arrived meanwhile
++            xSemaphoreTake(s_rxMtx, portMAX_DELAY);
++            s_rxBuf.insert(0, in, pos, PsString::npos);
++            bool more = s_rxBuf.find('\n') != PsString::npos;
++            xSemaphoreGive(s_rxMtx);
++            if (!more) break;
+         }
+         // A stock feature may have torn NimBLE down under us.
+         if (s_running && !NimBLEDevice::isInitialized()) {
+@@ -376,6 +519,20 @@ static void workerTask(void *) {
+         }
+         if (millis() - lastTick >= 100) {
+             lastTick = millis();
++            itvlTick();
++            static uint32_t lastStats = 0; // EmbedLink dev: one health line a minute on serial while linked
++            if (s_connected && millis() - lastStats >= 60000) {
++                lastStats = millis();
++                LinkPhy ph = {};
++                bool lp = linkPhy(ph);
++                Serial.printf("[EmbedLink] up %lus, int free %u (min %u, block %u), rx %u, tx %u msgs, fail %u, mtu %u, "
++                              "itvl %.2f lat %u, phy %u, dl %u/%u, rxq max %u\n",
++                              millis() / 1000, heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
++                              heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
++                              heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), s_stats.rxMsgs, s_stats.txMsgs,
++                              s_stats.txFail, s_mtu, lp ? ph.itvlUnits * 1.25f : 0.0f, ph.latency, ph.phyTx, ph.dlTx,
++                              ph.dlRx, s_stats.rxqMax);
++            }
+             tick();
+         }
+     }
+@@ -412,12 +569,24 @@ class ServerCb : public NimBLEServerCallbacks {
+         s_connected = true;
+         s_encrypted = ci.isEncrypted();
+         s_peer = ci.getIdAddress().toString().c_str();
+-        // 15..30 ms, within Apple's accessory design guidelines
+-        srv->updateConnParams(ci.getConnHandle(), 12, 24, 0, 400);
++        // 15 ms now (the app syncs right after connecting); itvlTick() relaxes it when idle
++        srv->updateConnParams(ci.getConnHandle(), 12, 12, 0, 400);
++        s_itvlMode = 1;
++        s_itvlTries = 1;
++        s_itvlRetryAt = 0;
++        s_lastRxLine = millis();
++        // EmbedLink dev: LE Data Length Extension: a 244-byte notification becomes one 251-byte link-layer
++        // packet instead of ten 27-byte ones (needs a peer with BT 4.2+; otherwise stays at 27).
++        s_dlTx = s_dlRx = 27;
++        s_phyTx = s_phyRx = 1;
++        int dlrc = ble_gap_set_data_len(ci.getConnHandle(), 251, 2120);
++        if (dlrc) Serial.printf("[EmbedLink] data length request failed (%d)\n", dlrc);
+         s_stats.connAt = millis();
++        Serial.printf("[EmbedLink] connected %s\n", s_peer.c_str());
+         NimBLEDevice::startSecurity(ci.getConnHandle());
+     }
+-    void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int) override {
++    void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int reason) override {
++        Serial.printf("[EmbedLink] disconnected (reason 0x%X)\n", reason); // EmbedLink dev: link log
+         s_connected = s_subscribed = s_hello = s_encrypted = false;
+         s_conn = BLE_HS_CONN_HANDLE_NONE;
+         s_mtu = 23;
+@@ -426,6 +595,8 @@ class ServerCb : public NimBLEServerCallbacks {
+     void onMTUChange(uint16_t m, NimBLEConnInfo &) override { s_mtu = m; }
+     void onAuthenticationComplete(NimBLEConnInfo &ci) override {
+         s_encrypted = ci.isEncrypted();
++        Serial.printf("[EmbedLink] security %s\n", s_encrypted ? (ci.isBonded() ? "encrypted, bonded" : "encrypted")
++                                                             : "FAILED (phone has old keys? forget the device and pair again)");
+         if (s_encrypted) ancsStart();
+     }
+ };
+@@ -459,7 +630,8 @@ class NusCb : public NimBLECharacteristicCallbacks {
+         }
+         s_stats.rxBytes += v.size();
+         xSemaphoreTake(s_rxMtx, portMAX_DELAY);
+-        s_rxBuf.append(v);
++        s_rxBuf.append(v.data(), v.size());
++        if (s_rxBuf.size() > s_stats.rxqMax) s_stats.rxqMax = s_rxBuf.size(); // backlog high-water mark
+         xSemaphoreGive(s_rxMtx);
+         if (s_worker) xTaskNotifyGive(s_worker);
+     }
+@@ -509,6 +681,8 @@ bool start() {
+     if (!NimBLEDevice::init(name.c_str())) return false;
+     NimBLEDevice::setPower(9);
+     NimBLEDevice::setMTU(247);
++    ble_gap_write_sugg_def_data_len(251, 2120);                          // EmbedLink dev: DLE by default
++    ble_gap_event_listener_register(&s_gapListener, gapListener, nullptr); // once; later calls: EALREADY
+ #if !defined(CONFIG_IDF_TARGET_ESP32)
+     NimBLEDevice::setDefaultPhy(
+         BLE_GAP_LE_PHY_1M_MASK | BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_1M_MASK | BLE_GAP_LE_PHY_2M_MASK
+@@ -551,7 +725,21 @@ bool start() {
+     adv->setAdvertisementData(ad);
+     adv->setScanResponseData(sr);
+     adv->enableScanResponse(true);
++    // EmbedLink dev, lab mode: /embedlink_lab.txt holding a central's address (aa:bb:cc:dd:ee:ff) lets only
++    // that central connect, e.g. a test laptop while a bonded phone would otherwise grab the link at once.
++    // Delete the file (and reboot) for normal use.
++    if (LittleFS.exists("/embedlink_lab.txt")) {
++        File lf = LittleFS.open("/embedlink_lab.txt", FILE_READ);
++        String mac = lf ? lf.readStringUntil('\n') : String();
++        if (lf) lf.close();
++        mac.trim();
++        if (mac.length() == 17 && NimBLEDevice::whiteListAdd(NimBLEAddress(std::string(mac.c_str()), BLE_ADDR_PUBLIC))) {
++            adv->setScanFilter(false, true);
++            Serial.printf("[EmbedLink] LAB MODE: only %s may connect\n", mac.c_str());
++        }
++    }
+     adv->start();
++    Serial.printf("[EmbedLink] advertising as %s\n", name.c_str());
+ 
+     s_running = true;
+     s_wanted = true;
+diff --git a/src/modules/iphone/el_phonefs.cpp b/src/modules/iphone/el_phonefs.cpp
+index 21b8fc41..9b066a15 100644
+--- a/src/modules/iphone/el_phonefs.cpp
++++ b/src/modules/iphone/el_phonefs.cpp
+@@ -80,7 +80,7 @@ static bool listDir(const String &dirIn, std::vector<Entry> &out) {
+     }
+     xSemaphoreGive(s_cmtx);
+     if (!ensureLink()) return false;
+-    JsonDocument req, rep;
++    Doc req, rep;
+     req["t"] = "fs.ls";
+     req["path"] = phoneUri(dir);
+     if (!request(req, rep, 6000)) return false;
+@@ -89,6 +89,13 @@ static bool listDir(const String &dirIn, std::vector<Entry> &out) {
+         out.push_back({String((const char *)(f["name"] | "")), f["size"] | 0u, f["dir"] | false});
+     }
+     xSemaphoreTake(s_cmtx, portMAX_DELAY);
++    // EmbedLink dev: listings are only trusted for 8 s, so drop stale ones instead of keeping every folder
++    // ever browsed (names are Strings on the internal heap) until the link goes down; at most 8 folders.
++    for (auto c = s_cache.begin(); c != s_cache.end();) {
++        if (millis() - c->second.at >= 8000) c = s_cache.erase(c);
++        else ++c;
++    }
++    while (s_cache.size() >= 8) s_cache.erase(s_cache.begin());
+     s_cache[dir] = {out, millis()};
+     xSemaphoreGive(s_cmtx);
+     return true;
+@@ -202,7 +209,7 @@ static bool upload(const String &path, const uint8_t *data, size_t len) {
+     if (len > 1024 * 1024) return false;
+     if (!ensureLink()) return false;
+     uint32_t id = nextId();
+-    JsonDocument req, rep;
++    Doc req, rep;
+     req["t"] = "fs.put";
+     req["id"] = id;
+     req["path"] = phoneUri(path);
+@@ -210,16 +217,20 @@ static bool upload(const String &path, const uint8_t *data, size_t len) {
+     req["crc32"] = crcHex(crc32Update(0, data, len));
+     if (!request(req, rep, 5000)) return false;
+     uint32_t seq = 0;
++    char b64[244];
++    LineBatch batch; // EmbedLink dev: packed notifications
+     for (size_t off = 0; off < len; off += 180) {
+         size_t n = min((size_t)180, len - off);
++        b64encodeTo(data + off, n, b64, sizeof(b64));
+         Doc c;
+         c["t"] = "fs.chunk";
+         c["id"] = id;
+         c["seq"] = seq++;
+-        c["b64"] = b64encode(data + off, n);
+-        if (!send(c)) return false;
++        c["b64"] = (const char *)b64;
++        if (!batch.add(c)) return false;
+     }
+-    JsonDocument end, rep2;
++    if (!batch.flush()) return false;
++    Doc end, rep2;
+     end["t"] = "fs.end";
+     end["id"] = id;
+     bool ok = request(end, rep2, 8000);
+@@ -363,7 +374,7 @@ public:
+     bool rename(const char *, const char *) override { return false; }
+     bool remove(const char *p) override {
+         if (!ensureLink()) return false;
+-        JsonDocument req, rep;
++        Doc req, rep;
+         req["t"] = "fs.rm";
+         req["path"] = phoneUri(p);
+         bool ok = request(req, rep, 5000);
+@@ -528,7 +539,7 @@ void phoneCustomIR() {
+         String path = loopSD(s_phoneFs, true, "IR", "/BruceIR");
+         if (path == "") return;
+         String fname = path.substring(path.lastIndexOf('/') + 1);
+-        JsonDocument req, rep;
++        Doc req, rep;
+         req["t"] = "ir.list";
+         req["file"] = fname;
+         req["path"] = phoneUri(path);
+@@ -550,7 +561,7 @@ void phoneCustomIR() {
+             for (auto &b : buttons) o.push_back(Option(b, [&chosen, b]() { chosen = b; }));
+             idx = loopOptions(o, MENU_TYPE_SUBMENU, fname.c_str(), idx);
+             if (!chosen.length()) break;
+-            JsonDocument g, sig;
++            Doc g, sig;
+             g["t"] = "ir.get";
+             g["file"] = fname;
+             g["path"] = phoneUri(path);
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index 66d0f292..8f6cc425 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -190,12 +190,13 @@ static void cfgSet(JsonDocument &d) {
+ static void hello(JsonDocument &d) {
+     uint32_t id = d["id"] | 0u;
+     markHello();
++    Serial.printf("[EmbedLink] hello from %s %s\n", (const char *)(d["app"] | "?"), (const char *)(d["ver"] | "?"));
+     Doc r;
+     r["fw"] = String("Bruce ") + BRUCE_VERSION + "+embedlink " + EMBEDLINK_VERSION;
+     r["board"] = "T-Embed CC1101";
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+-    for (const char *c : {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ancs"}) caps.add(c);
++    for (const char *c : {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ancs", "sys"}) caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+     lf.add((uint32_t)LittleFS.usedBytes());
+@@ -460,30 +461,39 @@ static void jobFsGet(JsonDocument &d, uint32_t id) {
+     File f = fs->open(rel, FILE_READ);
+     if (!f || f.isDirectory()) return (void)replyErr(id, "no_file", path);
+     if (f.size() > 1024u * 1024) return (void)replyErr(id, "too_big");
+-    uint8_t buf[180];
++    // EmbedLink dev: 180-byte chunks as before (PROTOCOL), but read in 1.8 KB blocks and sent packed (LineBatch).
++    const size_t BLK = 180 * 10;
++    uint8_t *blk = (uint8_t *)psAlloc(BLK);
++    if (!blk) return (void)replyErr(id, "no_mem");
++    char b64[244];
++    LineBatch batch;
+     uint32_t crc = 0, seq = 0, total = 0;
+-    while (f.available()) {
+-        size_t n = f.read(buf, sizeof(buf));
+-        if (!n) break;
+-        crc = crc32Update(crc, buf, n);
+-        total += n;
+-        Doc c;
+-        c["t"] = "fs.chunk";
+-        c["id"] = id;
+-        c["seq"] = seq++;
+-        c["b64"] = b64encode(buf, n);
+-        if (!send(c)) {
+-            f.close();
+-            return;
++    bool ok = true;
++    while (ok && f.available()) {
++        size_t got = f.read(blk, BLK);
++        if (!got) break;
++        crc = crc32Update(crc, blk, got);
++        total += got;
++        for (size_t off = 0; ok && off < got; off += 180) {
++            size_t n = min((size_t)180, got - off);
++            b64encodeTo(blk + off, n, b64, sizeof(b64));
++            Doc c;
++            c["t"] = "fs.chunk";
++            c["id"] = id;
++            c["seq"] = seq++;
++            c["b64"] = (const char *)b64;
++            ok = batch.add(c);
+         }
+     }
+     f.close();
++    free(blk);
++    if (!ok) return;
+     Doc e;
+     e["t"] = "fs.end";
+     e["id"] = id;
+     e["size"] = total;
+     e["crc32"] = crcHex(crc);
+-    send(e);
++    if (batch.add(e)) batch.flush();
+ }
+ 
+ void runJob(JsonDocument &d) {
+diff --git a/src/modules/iphone/el_sys.cpp b/src/modules/iphone/el_sys.cpp
+index 76ace3c0..03adb98e 100644
+--- a/src/modules/iphone/el_sys.cpp
++++ b/src/modules/iphone/el_sys.cpp
+@@ -187,6 +187,19 @@ void sysReport(JsonObject o, bool withTasks) {
+     l["txMsgs"] = st.txMsgs;
+     l["rxMsgs"] = st.rxMsgs;
+     l["txFail"] = st.txFail;
++    l["rxq"] = st.rxqMax; // EmbedLink dev: worst RX backlog; small = the device keeps up with the phone
++    LinkPhy ph;
++    if (linkPhy(ph)) { // EmbedLink dev: what the link layer negotiated
++        l["itvl"] = ph.itvlUnits * 1.25f; // ms
++        l["lat"] = ph.latency;
++        l["to"] = ph.timeoutMs;
++        JsonArray py = l["phy"].to<JsonArray>(); // 1 = 1M, 2 = 2M, 3 = coded
++        py.add(ph.phyTx);
++        py.add(ph.phyRx);
++        JsonArray dl = l["dl"].to<JsonArray>(); // link-layer payload octets (27 = no DLE, 251 = DLE)
++        dl.add(ph.dlTx);
++        dl.add(ph.dlRx);
++    }
+ 
+     if (withTasks && rows) {
+         JsonArray ta = o["tasks"].to<JsonArray>();
+@@ -245,7 +258,11 @@ String topText() {
+     r += "\nram internal " + kb(o["ram"]["int"][0]) + " free of " + kb(o["ram"]["int"][1]) + " (min " +
+          kb(o["ram"]["intMin"]) + ", block " + kb(o["ram"]["intBlk"]) + ")  psram " + kb(o["ram"]["ps"][0]) +
+          " free\nlittlefs " + kb(o["fs"]["littlefs"][0]) + " of " + kb(o["fs"]["littlefs"][1]) + "  link " +
+-         String((const char *)o["link"]["state"]) + "\n";
++         String((const char *)o["link"]["state"]);
++    if (!o["link"]["itvl"].isNull())
++        r += " (" + String(o["link"]["itvl"].as<float>(), 2) + " ms, PHY " + (o["link"]["phy"][0] == 2 ? "2M" : "1M") +
++             ", DL " + String((int)o["link"]["dl"][0]) + ", MTU " + String((int)o["link"]["mtu"]) + ")";
++    r += "\n";
+     r += "TASK             CORE PRI S  STACK  CPU%\n";
+     for (JsonObject t : o["tasks"].as<JsonArray>()) {
+         int c = t["c"];
+-- 
+2.56.0
+

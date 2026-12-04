@@ -177,7 +177,9 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
    `up` (s), `screen`, `batt`, `cpu:{mhz,load:[core0,core1],temp}` (load in %, `-1` = not known yet),
    `ram:{int:[free,total],intMin,intBlk,dma,ps:[free,total],blePs}` (bytes; `blePs` = NimBLE host bytes placed in
    PSRAM), `fs:{littlefs:[used,total],sd:[used,total]|null}`,
-   `link:{state,rssi,mtu,enc,secs,tx,rx,txMsgs,rxMsgs,txFail}`,
+   `link:{state,rssi,mtu,enc,secs,tx,rx,txMsgs,rxMsgs,txFail,rxq,itvl,lat,to,phy:[tx,rx],dl:[tx,rx]}` (`rxq` =
+   largest receive backlog in bytes; link layer while connected: `itvl` interval in ms, `lat` peripheral latency,
+   `to` supervision timeout in ms, `phy` 1 = 1M / 2 = 2M / 3 = coded, `dl` link-layer payload octets, 27 = no DLE),
    `tasks:[{n,c,p,s,st,cpu}]` (FreeRTOS task: name, core `-1` = either, priority, state `R|Y|B|S|D`, stack never
    used in bytes, CPU % of one core since the previous snapshot or `-1`), `svc:[{n,on,d}]` (EmbedLink/Bruce
    services: phone link, notifications, phone GPS, wardriving, BT finder, visualizer, Find Phone, dim mode, Wi-Fi,
@@ -190,3 +192,10 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
    (251 B) on connect, serializes messages into PSRAM, and coalesces shell output into fewer `sh.out` messages
    (a line goes out at once unless another one went out < 120 ms earlier; everything is flushed before `sh.end`).
    Apps must already accept `sh.out` data holding several lines (v0.3.0 does).
+4. `hello` reply `caps` gains `"sys"`, so an app can skip the `unknown_type` probe.
+5. More transport-level changes (dev, measured): whole JSON lines are packed back to back into full notifications
+   for `fs.get` and device-side uploads (§2 already says lines are split across notifications; the receiver
+   reassembles from the byte stream, v0.3.0's `LineFramer` does). Chunk size stays ≤ 180 raw bytes. The device
+   asks for a 15 ms connection interval while the phone sends requests and 30–45 ms after 20 s without one,
+   within Apple's accessory guidelines. Measured with the iPhone: 15 ms / latency 0 when active (after one retry,
+   iOS answers the first request with a transaction collision), 45 ms when idle, 2M PHY, DLE 251/251, MTU 247.

@@ -41,6 +41,20 @@ final class SystemMonitorTests: XCTestCase {
         XCTAssertEqual(s.internalUsedFraction!, 1 - 74512.0 / 358000, accuracy: 1e-9)
     }
 
+    func testLinkLayerFields() throws {
+        let line = #"{"t":"ok","id":5,"up":1,"link":{"state":"encrypted","mtu":247,"itvl":15,"lat":0,"to":4000,"phy":[2,2],"dl":[251,251]}}"#
+        let s = SystemSnapshot(sysReply: try Message.parse(line: line))
+        XCTAssertEqual(s.link.intervalMs, 15)
+        XCTAssertEqual(s.link.supervisionMs, 4000)
+        XCTAssertEqual(s.link.phyTx, 2)
+        XCTAssertEqual(s.link.dataLengthRx, 251)
+        XCTAssertEqual(s.link.radioSummary, "15 ms · 2M PHY · DLE 251 B")
+        let slow = #"{"t":"ok","id":6,"link":{"state":"encrypted","itvl":11.25,"phy":[1,1],"dl":[27,27]}}"#
+        XCTAssertEqual(SystemSnapshot(sysReply: try Message.parse(line: slow)).link.radioSummary, "11.25 ms · 1M PHY · no DLE")
+        let old = #"{"t":"ok","id":7,"link":{"state":"encrypted","mtu":185}}"#
+        XCTAssertNil(SystemSnapshot(sysReply: try Message.parse(line: old)).link.radioSummary, "v0.3.0-era dev firmware")
+    }
+
     func testSortAndPressure() throws {
         var s = SystemSnapshot(sysReply: try Message.parse(line: deviceLine))
         XCTAssertEqual(s.sortedTasks(.cpu).map(\.name), ["IDLE1", "loopTask", "sys_evt"])

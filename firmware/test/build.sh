@@ -35,3 +35,10 @@ EL_MANIFEST_NAME="Bruce + EmbedLink DEV (optimized, T-Embed CC1101)" \
 # (The merged image above starts at 0x0 and fills NVS at 0x9000 with 0xFF: every phone must re-pair after it.)
 cp "$HERE/bruce/.pio/build/lilygo-t-embed-cc1101/firmware.bin" "$TEST/webflasher/firmware/Bruce-EmbedLink-dev-app-0x10000.bin"
 echo "app-only: $TEST/webflasher/firmware/Bruce-EmbedLink-dev-app-0x10000.bin (flash at 0x10000, keeps pairings)"
+
+# Keep every ELF by its SHA-256 prefix (the hash a coredump records), so crash dumps from any build flashed
+# during testing can be decoded later: esp-coredump info_corefile -c core.bin test/elf/<sha12>.elf
+mkdir -p "$TEST/elf"
+ELF="$HERE/bruce/.pio/build/lilygo-t-embed-cc1101/firmware.elf"
+cp "$ELF" "$TEST/elf/$(sha256sum "$ELF" | cut -c1-12).elf"
+echo "elf: $TEST/elf/$(sha256sum "$ELF" | cut -c1-12).elf"

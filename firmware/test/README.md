@@ -17,6 +17,11 @@ It works with the **v0.3.0 iPhone app** as-is: the wire protocol only gains thin
 | ANCS client: one persistent task with its stack in PSRAM (instead of a new task per session) | ~4 KB internal RAM saved, no create/delete churn. |
 | `sh` output coalesced (flush at 200 B or after 120 ms) | `help` goes from 51 `sh.out` messages to 14. |
 | `menuEscape` notices the menu within 30 ms and presses Back for up to ~9 s | Faster `wd.stop`/`menurun` from a feature. Wardriving now stops reliably: it only reads Back between scan passes. |
+| Connection interval follows use: **15 ms** while the phone sends requests, 30–45 ms after 20 s idle; retries when iOS answers with a transaction collision | Halves every round trip; an idle background link costs the iPhone less radio time. |
+| DLE requested on connect (and as default), GAP listener records PHY / data length | 244-byte notifications as one link-layer packet where the phone supports it (the iPhone does). |
+| `fs.get` and device→phone uploads: lines packed back to back into full notifications (`LineBatch`), file read in 1.8 KB blocks, base64 without temporary Strings | A 180-byte chunk line no longer costs a full notification plus a 46-byte one. |
+| RX bytes in a PSRAM buffer, all complete lines parsed in one pass | Uploads have no per-chunk ack: a fast phone used to pile its backlog into internal RAM (and erasing line by line was quadratic). |
+| Phone-FS listing cache: stale entries (> 8 s) evicted, at most 8 folders | Every browsed iPhone folder used to stay in internal RAM until the link dropped. |
 | **System monitor:** `sys` message + `top` shell command (`el_sys.cpp`) | Per-core CPU load, per-task CPU %/stack, internal/PSRAM/DMA RAM, NimBLE placement, LittleFS/SD, link counters, EmbedLink services. Used by the app's System Monitor. |
 | `meminfo` shows the NimBLE placement | For debugging. |
 
@@ -49,11 +54,38 @@ The value is read at boot, so reboot afterwards. Boot prints `[EmbedLink] NimBLE
 | `sys` round trip | n/a | ~170 ms, 1.7 KB |
 | App image | 4,678,944 B (89 %) | 4,695,904 B (89.6 %) |
 
+### Round 2 (link speed), laptop in lab mode
+
+The laptop's adapter negotiates neither DLE nor 2M PHY (`dl 27`, `phy 1`), so throughput here is link-bound.
+The iPhone negotiates both.
+
+| | before | after |
+|---|---|---|
+| `cfg.get` round trip, median | 60 ms | **30 ms** (15 ms interval) |
+| Upload at link speed (BlueZ AcquireWrite, 64 / 256 KB) | not measured (D-Bus writes: 5–6 KB/s) | **13.5–14.3 KB/s**, CRC ok |
+| Download 64 / 256 KB | 17.1–17.3 KB/s | **18.8 KB/s** |
+| Largest RX backlog during a 256 KB upload | n/a | **732 B**: the device keeps up with the link |
+| Internal RAM low point during the 256 KB upload | n/a | 66 KB (backlog in PSRAM) |
+
+**With the user's iPhone (EmbedLink app), from the serial link log:** connects within 1 s of advertising, 2M PHY,
+DLE 251/251, MTU 247, **15 ms / latency 0 when active** (after one retry), 45 ms when idle. 71 KB internal free
+with ANCS running, flat over hours.
+
 Stress test: `sys` polled every 0.5 s, `sh help` running in a loop and 3 × 64 KB upload + download verified, all at the
 same time. Result: 0 errors, `txFail` 0, internal free stayed at 61 KB or more.
 
 The test scripts (bleak, Linux) are not in the repo. They used: scan with `bluetoothctl scan le`, pair once, connect,
 `hello`, and then the requests above.
+
+## Debugging aids (dev only)
+
+- **Serial link log:** `[EmbedLink] connected/disconnected/security/hello/interval/PHY/data length` lines, plus a
+  health line every minute while linked (RAM, message counts, interval, PHY, data length, RX backlog).
+- **Lab mode:** put a central's address in `/embedlink_lab.txt` (`storage write /embedlink_lab.txt`, the address,
+  `EOF`, then `reboot`). Only that central may connect. Use it when a bonded phone would grab the link first.
+  Remove the file and reboot to get back to normal.
+- **ELF archive:** `test/build.sh` keeps every `firmware.elf` as `test/elf/<sha12>.elf` (gitignored). That is the hash a
+  coredump records, so a crash from any tested build can be decoded.
 
 ## Build
 

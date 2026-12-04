@@ -861,6 +861,7 @@ public final class MockPeripheral: LinkTransport {
             "link": [
                 "state": "encrypted", "rssi": .int(linkRSSI ?? -60), "mtu": 247, "enc": true, "secs": .int(up),
                 "tx": .int(up * 180), "rx": .int(up * 60), "txMsgs": .int(up), "rxMsgs": .int(up / 2), "txFail": 0,
+                "itvl": 15.0, "lat": 0, "to": 4000, "phy": [2, 2], "dl": [251, 251],
             ],
             "svc": [
                 ["n": "Phone link", "on": true, "d": "encrypted"],

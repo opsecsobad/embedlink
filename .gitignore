@@ -16,3 +16,4 @@ firmware/test/webflasher/firmware/SHA256SUMS
 .claude/statusline-usage.sh
 .claude/usage.json*
 .claude/usage-watch.sh
+firmware/test/elf/

@@ -150,11 +150,13 @@ struct SystemMonitorView: View {
             VStack(spacing: 4) {
                 KV("Signal", s.link.rssi.map { "\($0) dBm" } ?? "–")
                 KV("MTU", s.link.mtu.map(String.init) ?? "–")
+                if let r = s.link.radioSummary { KV("Radio", r) }
                 KV("Encrypted", (s.link.encrypted ?? false) ? "yes" : "no")
                 KV("Connected for", SysFormat.uptime(s.link.connectedSeconds))
                 KV("Sent", "\(SysFormat.bytes(s.link.txBytes)) · \(s.link.txMessages ?? 0) msgs")
                 KV("Received", "\(SysFormat.bytes(s.link.rxBytes)) · \(s.link.rxMessages ?? 0) msgs")
                 if let f = s.link.txFailures, f > 0 { KV("Send failures", "\(f)") }
+                if let q = s.link.rxBacklogMax, q > 0 { KV("Largest receive backlog", SysFormat.bytes(q)) }
             }
             .padding(.top, 8)
         }

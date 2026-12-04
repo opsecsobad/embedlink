@@ -82,7 +82,28 @@ public struct SystemSnapshot: Equatable, Sendable {
         public var txMessages: Int?
         public var rxMessages: Int?
         public var txFailures: Int?
+        /// Link layer (dev firmware): connection interval in ms, peripheral latency, supervision timeout in ms.
+        public var intervalMs: Double?
+        public var latency: Int?
+        public var supervisionMs: Int?
+        /// PHY of the device's transmitter / receiver: 1 = 1M, 2 = 2M, 3 = coded.
+        public var phyTx: Int?
+        public var phyRx: Int?
+        /// Link-layer payload octets per packet (27 without Data Length Extension, up to 251 with it).
+        public var dataLengthTx: Int?
+        public var dataLengthRx: Int?
+        /// Largest receive backlog on the device in bytes (small = it keeps up with the phone's writes).
+        public var rxBacklogMax: Int?
         public init() {}
+
+        /// "15 ms · 2M PHY · DLE 251 B", nil on firmware that doesn't report it.
+        public var radioSummary: String? {
+            guard let iv = intervalMs else { return nil }
+            var parts = [iv == iv.rounded() ? "\(Int(iv)) ms" : String(format: "%.2f ms", iv)]
+            if let p = phyTx { parts.append(p == 2 ? "2M PHY" : p == 3 ? "Coded PHY" : "1M PHY") }
+            if let d = dataLengthTx { parts.append(d > 27 ? "DLE \(d) B" : "no DLE") }
+            return parts.joined(separator: " · ")
+        }
     }
 
     public var uptime: Int?
@@ -148,6 +169,14 @@ public struct SystemSnapshot: Equatable, Sendable {
             link.txMessages = l["txMsgs"]?.intValue
             link.rxMessages = l["rxMsgs"]?.intValue
             link.txFailures = l["txFail"]?.intValue
+            link.intervalMs = l["itvl"]?.doubleValue
+            link.latency = l["lat"]?.intValue
+            link.supervisionMs = l["to"]?.intValue
+            link.phyTx = l["phy"]?.arrayValue?.first?.intValue
+            link.phyRx = l["phy"]?.arrayValue?.dropFirst().first?.intValue
+            link.dataLengthTx = l["dl"]?.arrayValue?.first?.intValue
+            link.dataLengthRx = l["dl"]?.arrayValue?.dropFirst().first?.intValue
+            link.rxBacklogMax = l["rxq"]?.intValue
         }
         tasks = (m["tasks"]?.arrayValue ?? []).compactMap { t in
             guard let name = t["n"]?.stringValue else { return nil }

@@ -69,7 +69,7 @@
       <li>Plug the T-Embed into this computer with a USB-C <b>data</b> cable.</li>
       <li>Click <b>Connect &amp; install</b> and pick the port (usually <code>USB JTAG/serial debug unit</code> or <code>ttyACM0</code>).</li>
       <li>If no port shows up: hold the knob button (BOOT) while plugging in or pressing RST, then try again.</li>
-      <li>Choose whether to <b>erase</b> the device. Erasing wipes LittleFS (saved captures, settings). Keep it unchecked to update.</li>
+      <li><b>Coming from stock Bruce (or anything else): tick “erase”.</b> EmbedLink uses a bigger app partition, so LittleFS moves and its old contents (captures, settings) are lost anyway. Back up what you need first. Updating an existing EmbedLink install: leave erase unchecked to keep LittleFS.</li>
       <li>When it finishes, press RST. Bruce boots with a new <span class="ip">iPhone</span> entry just before Config.</li>
     </ol>
   </div>
@@ -85,7 +85,7 @@
   <div class="card warn">
     <h2>Good to know</h2>
     <ul>
-      <li>This flashes a single merged image at offset <code>0x0</code> (bootloader + partitions + app, 16 MB layout).</li>
+      <li>This flashes a single merged image at offset <code>0x0</code> (bootloader + partitions + app, 16 MB layout). Partitions: app 5 MB at <code>0x10000</code>, LittleFS 10.9 MB at <code>0x510000</code> (stock Bruce: 4.44 MB app, LittleFS at <code>0x480000</code>).</li>
       <li>Everything stock Bruce does stays the same. iPhone additions are drawn in <span class="ip">blue</span>.</li>
       <li>Stock BLE apps (BLE menu, Toggle BLE API) take the radio while they run; the phone link pauses and comes back afterwards.</li>
     </ul>

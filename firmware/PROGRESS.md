@@ -1,54 +1,67 @@
 # Firmware progress
 
-## Status (SAVED AND STOPPED, 2026-12-04)
-- **Upstream base:** BruceDevices/firmware `2b6ba4d4` ("1.17", = main HEAD at clone time). Branch `embedlink` in `firmware/bruce`, last commit `4213574c` "EmbedLink: iPhone add-on (WIP, not yet compiled)".
+## Status (2026-12-04, session 2: BUILDS, verified, not flashed yet)
+- **Upstream base:** BruceDevices/firmware `2b6ba4d4` ("1.17", = main HEAD at clone time). Branch `embedlink` in `firmware/bruce`, last commit `4b2be709` "EmbedLink: builds; 5 MB app partition, wd.state hook, device request ids >= 1e6".
 - Repo-local git identity set (`EmbedLink agent <embedlink@localhost>`); push URL of `origin` set to `no-push-configured` on purpose.
 - **PlatformIO:** venv at `firmware/.venv` (PlatformIO Core 6.2.0, Python 3.14).
 - **BLE stack:** NimBLE-Arduino 2.5.1 (not Bluedroid). Stock "Toggle BLE API" (`src/modules/ble_api`) already uses the Nordic UART UUIDs as a raw-text CLI; our link uses the same UUIDs with JSON Lines and still runs non-JSON lines as CLI lines (compat).
 
 ## Done
 - Milestone 1: baseline build OK (numbers below).
-- Code written (all milestones 2-7) but **never compiled yet**:
-  - `src/modules/iphone/`: `embedlink.h` (public API), `el_internal.h`, `embedlink_hooks.h` (macros, empty without EMBEDLINK),
-    `el_link.cpp` (NimBLE server, NUS, HID consumer, bonding, RX worker task + job task, request/reply, pause/resume),
-    `el_proto.cpp` (hello, time.sync, cfg, fs.put/get/ls/rm, ir/sub/nfc jobs, status, leash),
-    `el_shell.cpp` (sh → Bruce serialCli with captured output + Linux aliases),
-    `el_ancs.cpp` (ANCS/AMS/CTS client), `el_phonefs.cpp` (PhoneFS + TeeFS fs::FS, save/source prompts, Custom IR from phone, materialize),
-    `el_gps.{h,cpp}` (EmbedLinkGpsSerial NMEA shim, wd.net), `el_finder.cpp`, `el_misc.cpp` (viz frames, alarm), `el_apps.{h,cpp}` (iPhone screens), `el_hooks.cpp` (menu enter/exit).
-  - `src/core/menu_items/IPhoneMenu.{h,cpp}`.
-  - `webflasher/index.html` (ESP Web Tools 10.1.1, dark/orange), `tools/build.sh` (build → copies Bruce's merged bin → `webflasher/firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101.bin` + writes `manifest.json`; `--serve` serves on :8000).
-  - PROTOCOL.md: appended "Proposed changes" entry 2026-12-04 (items 1-11). NOTE item 10 mentions `wd.state`, which is not emitted yet (only `wd.net`): either add a wd.state hook or reword.
+- Milestones 2-7: all code compiles (warnings only, no errors) with `-DEMBEDLINK=1`.
+- **Partition:** stock factory (0x470000) was 17 KB too small (add-on ≈ 93 KB: ~52 KB ours + NimBLE client/scan).
+  Bruce's merge step only size-checks `ota_0`, so it silently produced an overlapping image. Fixed with
+  `bruce/custom_16Mb_embedlink.csv` (app 0x500000 at 0x10000, LittleFS 0xAE0000 at 0x510000) set in the board ini,
+  plus a hard size + partition-table check in `tools/build.sh`.
+- `wd.state` hook (start/stop of Bruce Wardriving) → PROTOCOL firmware item 10 is now accurate.
+- Device-originated request ids start at 1,000,000 (PROTOCOL iOS item 2).
+- Web flasher: page/manifest/bin served and checked with curl (http://localhost:8000). Erase guidance updated
+  for the partition change.
 
-## In progress / background state at stop
-- The first EmbedLink build (`logs/build1.log`) was **stopped** at save time, before it got to our sources. Nothing is running in the background. Flags changed, so the next build recompiles everything (~20 min).
+## Flashing (approved; do it only with the device plugged in)
+Device not connected during session 2 (no /dev/ttyACM*). When it is:
+```sh
+PY=~/.platformio/penv/bin/python; ET=~/.platformio/packages/tool-esptoolpy/esptool.py
+$PY $ET --chip esp32s3 --port /dev/ttyACM0 erase-flash
+$PY $ET --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0x0 webflasher/firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101.bin
+```
+(or the web flasher with "erase" ticked). If no port appears: hold the knob (BOOT) while plugging in / pressing RST.
 
-## Exact next steps (resume here)
-1. `cd firmware/bruce && ../.venv/bin/pio run -e lilygo-t-embed-cc1101 > ../logs/build2.log 2>&1` (background), then fix compile errors: `grep -n "error:" ../logs/build2.log`.
-   Suspects: `tft.drawString` in el_apps.cpp (Visualizer footer), `FileAccess` access to `File::_p`, Option ctor overloads in GpsMenu hook, `EmbedLinkGpsSerial::begin` arg types (gps_bus.rx/tx types), `bleNotifyRetry` signature, `NimBLEDevice::setPower(9)`.
-2. **Check flash size**: baseline leaves only ~75 KB in the 0x470000 factory partition. If the add-on doesn't fit: trim (already `#pragma GCC optimize("Os")` in our files) or, last resort, an EmbedLink partition CSV with a bigger app (moves LittleFS → data loss on flash; document it).
-3. Commit "builds", update this file (sizes).
-4. `tools/build.sh --no-build`, then `python3 -m http.server` in `webflasher/` (background) and check the page loads (curl / browser pane).
-5. Optional polish: `wd.state` hook in wardriving, status-bar phone indicator, phone `wd.start`.
-6. Final report.
+## Untested on hardware (check after flashing)
+- Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
+- Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.
+- HID volume knob / camera shutter, ANCS notifications, AMS, CTS clock.
+- Save prompts (IR Read, RF, RFID) with iPhone / LittleFS + iPhone; iPhone source in pickers; Files › iPhone.
+- GPS Source: iPhone with Wardriving + GPS Tracker; `wd.state`/`wd.net` to the app.
+- Find Devices LED heat + ticks, Find Phone + leash, Visualizer frames, Fake Call.
+- Stock BLE apps pause/resume the link.
+
+## Next steps
+1. Flash (above) when the T-Embed is connected; go through the hardware list.
+2. Optional polish: status-bar phone indicator, phone `wd.start` (currently `err denied`).
 
 ## Blockers
-None (only time).
+None. Needs the device plugged in for flashing.
 
 ## Touched upstream files (all minimal `// EmbedLink:` hooks, guarded)
-- `boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini` (`-DEMBEDLINK=1`)
+- `boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini` (`-DEMBEDLINK=1`, EmbedLink partition CSV)
 - `src/main.cpp` (include + `EMBEDLINK_BOOT()` after serial cmds task)
 - `src/core/main_menu.h`, `src/core/main_menu.cpp` (iPhone entry before Config; menu enter/exit hooks)
 - `src/core/settings.cpp` (Toggle BLE API pauses/resumes link)
 - `src/core/menu_items/FileMenu.cpp` (Files › iPhone)
 - `src/core/menu_items/GpsMenu.cpp` (GPS › Config › GPS Source)
-- `src/modules/gps/wardriving.h`, `wardriving.cpp`, `gps_tracker.h` (GPS serial shim, keep BLE, wd.net)
+- `src/modules/gps/wardriving.h`, `wardriving.cpp`, `gps_tracker.h` (GPS serial shim, keep BLE, wd.net, wd.state)
 - `src/modules/ir/ir_read.cpp` (save prompt), `src/modules/ir/custom_ir.cpp` (iPhone source)
 - `src/modules/rf/rf_scan.cpp`, `src/modules/rf/save.cpp` (save prompt), `src/modules/rf/rf_send.cpp` (iPhone source)
 - `src/modules/rfid/PN532.cpp` (save prompt + load source prompt)
 - `src/modules/badusb_ble/ducky_typer.cpp` (iPhone source + materialize), `src/modules/bjs_interpreter/interpreter.cpp` (iPhone source)
+- `custom_16Mb_embedlink.csv` (new file, Bruce root)
 
 ## Build status
-- **Baseline (stock Bruce 2b6ba4d, env lilygo-t-embed-cc1101):** SUCCESS in 22m03s (cold: toolchain + libs download).
-  - firmware.bin 4,577,456 B of the 4,653,056 B `factory` partition (`custom_16Mb.csv`, 0x470000) → **98.4 % full, ~75 KB headroom.**
-  - RAM (static) 129,760 B / 327,680 B (39.6 %). Merged image `Bruce-lilygo-t-embed-cc1101.bin` 4,642,992 B (offset 0x0). Copy kept at `logs/Bruce-baseline.bin`.
-- **EmbedLink build:** not yet verified (see "In progress").
+- **Baseline (stock Bruce 2b6ba4d):** firmware.bin 4,577,456 B (98.4 % of stock 0x470000 factory). RAM 129,760 B.
+- **EmbedLink (`4b2be709`, 2026-12-04):** SUCCESS (~21 min full build). firmware.bin **4,670,656 B of 5,242,880 B (89 %)**
+  in `custom_16Mb_embedlink.csv`. RAM 131,024 B / 327,680 B (40.0 %).
+  Merged `webflasher/firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101.bin` 4,736,192 B,
+  sha256 `3cd46918896f8c33e7693ed536f6b59054ee4683687b7adc3f4abd490c82aa74`.
+  Verified: bootloader + app checksums/hashes valid (esptool image-info), partition table in the image is the
+  EmbedLink one, app bytes in the merged image == firmware.bin.

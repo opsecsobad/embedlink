@@ -33,11 +33,24 @@ if [[ ! -f "$MERGED" || "$MERGED" -ot "$BUILD/firmware.bin" ]]; then
     0x0 "$BUILD/bootloader.bin" 0x8000 "$BUILD/partitions.bin" 0x10000 "$BUILD/firmware.bin"
 fi
 
+# Size check against the env's factory partition (Bruce's own check only looks at ota_0).
+CSV_NAME="$(grep -E '^board_build.partitions' "$BRUCE/boards/$ENV/$ENV.ini" | tail -1 | sed 's/.*= *//')"
+APP_PART=$(( $(awk -F, '$1 ~ /^ *factory/ {gsub(/ /,"",$5); print $5}' "$BRUCE/$CSV_NAME") ))
+APP_SIZE=$(stat -c %s "$BUILD/firmware.bin")
+if (( APP_PART == 0 )); then echo "error: no factory partition in $CSV_NAME" >&2; exit 1; fi
+if (( APP_SIZE > APP_PART )); then
+  echo "error: firmware.bin ($APP_SIZE B) exceeds the factory partition ($APP_PART B) in $CSV_NAME" >&2
+  exit 1
+fi
+# The merged image must carry this build's partition table.
+if ! cmp -s <(dd if="$MERGED" bs=1 skip=$((0x8000)) count=$(stat -c %s "$BUILD/partitions.bin") 2>/dev/null) "$BUILD/partitions.bin"; then
+  echo "error: merged image does not contain the current partitions.bin" >&2
+  exit 1
+fi
+
 mkdir -p "$WEB/firmware"
 cp "$MERGED" "$WEB/firmware/$OUT_NAME"
 
-APP_SIZE=$(stat -c %s "$BUILD/firmware.bin")
-APP_PART=$((0x470000))
 VERSION="$(cd "$BRUCE" && git describe --tags --always 2>/dev/null || echo dev)+embedlink-$(cd "$BRUCE" && git rev-parse --short HEAD)"
 cat > "$WEB/manifest.json" <<JSON
 {
@@ -53,7 +66,7 @@ cat > "$WEB/manifest.json" <<JSON
 }
 JSON
 
-echo "app: $APP_SIZE bytes of $APP_PART ($((APP_SIZE * 100 / APP_PART))% of the factory partition)"
+echo "app: $APP_SIZE bytes of $APP_PART ($((APP_SIZE * 100 / APP_PART))% of the factory partition, $CSV_NAME)"
 echo "merged: $WEB/firmware/$OUT_NAME ($(stat -c %s "$WEB/firmware/$OUT_NAME") bytes)"
 echo "manifest: $WEB/manifest.json ($VERSION)"
 

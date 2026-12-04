@@ -28,7 +28,7 @@ final class BLETransport: NSObject, LinkTransport {
     private var rx: CBCharacteristic?
     private var tx: CBCharacteristic?
     private var wanted = false
-    private var queue: [Data] = []
+    private var queue = WritePacker()
     private var rssiTimer: Timer?
 
     override init() {
@@ -60,13 +60,8 @@ final class BLETransport: NSObject, LinkTransport {
 
     func write(_ data: Data) {
         guard let p = peripheral, let rx else { return }
-        let max = p.maximumWriteValueLength(for: .withoutResponse)
-        var i = data.startIndex
-        while i < data.endIndex {
-            let end = data.index(i, offsetBy: max, limitedBy: data.endIndex) ?? data.endIndex
-            queue.append(data.subdata(in: i..<end))
-            i = end
-        }
+        // Lines waiting for the radio are packed back to back (see WritePacker): fewer packets per upload.
+        queue.append(data, max: p.maximumWriteValueLength(for: .withoutResponse))
         pump(p, rx)
     }
 
@@ -74,7 +69,7 @@ final class BLETransport: NSObject, LinkTransport {
 
     private func pump(_ p: CBPeripheral, _ rx: CBCharacteristic) {
         while !queue.isEmpty && p.canSendWriteWithoutResponse {
-            p.writeValue(queue.removeFirst(), for: rx, type: .withoutResponse)
+            if let d = queue.popFirst() { p.writeValue(d, for: rx, type: .withoutResponse) }
         }
     }
 

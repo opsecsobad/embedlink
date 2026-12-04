@@ -85,3 +85,15 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
   `dev` run.
 - The firmware side was measured on the T-Embed over BLE: `sys` ~170 ms round trip, 1.7 KB.
 - Next: install from the `dev` CI ipa, open System Monitor with the dev firmware and with v0.3.0 (fallback).
+
+## 2026-12-04 · session 7 · link speed (branch `dev`)
+- System Monitor link card: radio line ("15 ms · 2M PHY · DLE 251 B"), largest receive backlog (`sys` link fields
+  `itvl`, `lat`, `to`, `phy`, `dl`, `rxq`; all optional, older firmware just doesn't show them).
+- `hello` sends the app's real version (`CFBundleShortVersionString`, "0.4.0" without a bundle) instead of a fixed
+  "0.1.0". The firmware logs it, and the WiGLE CSV header uses it.
+- **Packed writes** (`WritePacker`, used by `BLETransport`): while packets wait for the radio, a new line tops up the
+  last waiting packet. An upload's ~290-byte `fs.chunk` line costs ~1.2 packets instead of 2. A line that fits in
+  one packet is never split (the firmware matches the killswitch per write). Every firmware's line framer buffers
+  bytes and splits on `\n`, so this works with v0.3.0 too. Verified from the laptop: fully packed uploads to the dev
+  firmware, CRC ok; not yet on the iPhone.
+- 84 Core tests pass on Linux (6 new in `WritePackerTests`).

@@ -681,6 +681,13 @@ public final class MockPeripheral: LinkTransport {
         case "menu":
             out(bruceMenuJSON() + "\n")
             return
+        case "menusel":
+            guard bruceRunning == nil else { return out("menusel: no menu on screen\n", code: 1) }
+            guard let n = a.first.flatMap(Int.init), let label = bruceSelect(n) else {
+                return out("menusel: index out of range\n", code: 1)
+            }
+            out("Selected \(n): \(label)\n")
+            return
         case "options", "option":
             if let n = a.first.flatMap(Int.init), let label = bruceSelect(n) {
                 out("Selected option \(n): \(label)\n")

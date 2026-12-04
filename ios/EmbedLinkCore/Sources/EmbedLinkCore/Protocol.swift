@@ -107,6 +107,21 @@ public enum FileKind: String, CaseIterable, Codable, Sendable {
     }
 
     public var devicePath: String { "\(EmbedLinkProtocol.littlefsRoot)/\(folder)" }
+
+    /// File extensions for this kind (import filters, messages).
+    public var extensions: [String] {
+        switch self {
+        case .ir: return ["ir"]
+        case .sub: return ["sub"]
+        case .nfc: return ["nfc", "rfid"]
+        case .js: return ["js"]
+        case .badusb: return ["txt"]
+        case .wd: return ["csv"]
+        case .other: return []
+        }
+    }
+
+    public var extensionsText: String { extensions.map { "." + $0 }.joined(separator: "/") }
 }
 
 public enum AlarmSound: String, CaseIterable, Codable, Sendable {

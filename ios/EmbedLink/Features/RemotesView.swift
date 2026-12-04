@@ -42,6 +42,7 @@ struct RemotesView: View {
             BigButton(title: model.irLearning ? "Waiting for a button press…" : "Learn from a real remote",
                       secondary: true, systemImage: "plus") { model.learnIR() }
         }
+        .addFilesButton([.ir])
         .navigationDestination(for: String.self) { id in
             if let f = model.files.first(where: { $0.id == id }) { RemoteDetailView(entry: f) }
         }

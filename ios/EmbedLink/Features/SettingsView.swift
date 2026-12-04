@@ -5,7 +5,6 @@ import EmbedLinkCore
 /// Storage & Settings (emulator `pgSettings`) plus app-only settings and the simulator panel.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var importing = false
     @State private var showLog = false
 
     var body: some View {
@@ -43,7 +42,7 @@ struct SettingsView: View {
                 }
             }
             BigButton(title: "Sync favorites to device", secondary: true) { model.syncFavorites() }
-            BigButton(title: "Import files…", secondary: true, systemImage: "square.and.arrow.down") { importing = true }
+            Footnote("Tap + (top right) to add .ir, .sub, .nfc/.rfid, .js, .txt (BadUSB) or .csv files from the Files app.")
 
             SectionHeader("Connection")
             Rows {
@@ -91,14 +90,7 @@ struct SettingsView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .plainText, .commaSeparatedText], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            for url in urls {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url) { model.importFile(name: url.lastPathComponent, data: data) }
-            }
-        }
+        .addFilesButton(nil)
         .sheet(isPresented: $showLog) { LinkLogView() }
     }
 }

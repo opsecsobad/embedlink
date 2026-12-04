@@ -281,23 +281,58 @@ public final class AppModel {
     /// `.fileImporter` / "Open in EmbedLink": stores a phone copy and returns the entry.
     @discardableResult
     public func importFile(name: String, data: Data) -> FileEntry? {
-        let kind = FileKind(fileName: name)
-        guard kind != .other else {
-            showToast("⚠️ Unsupported file type: \(name)")
-            return nil
+        let r = importFiles([(name, data)])
+        return r.first
+    }
+
+    /// The "+" buttons: imports files, optionally only the kinds a screen works with.
+    /// Each file gets a phone copy; with Default save = Device/Both it's also uploaded to the T-Embed (if connected).
+    @discardableResult
+    public func importFiles(_ files: [(name: String, data: Data)], accept: Set<FileKind>? = nil) -> [FileEntry] {
+        var added: [FileEntry] = []
+        var rejected: [String] = []
+        for (name, data) in files {
+            let kind = FileKind(fileName: name)
+            guard kind != .other, accept?.contains(kind) ?? true else {
+                rejected.append(name)
+                continue
+            }
+            let unique = store.uniqueName(FileStore.sanitize(name), kind: kind)
+            do {
+                let e = try store.save(name: unique, kind: kind, data: data, location: .phone)
+                remoteCache[e.id] = nil
+                added.append(e)
+                logActivity("Imported \(e.name)")
+            } catch {
+                report(error, "Import failed")
+            }
         }
-        let unique = store.uniqueName(FileStore.sanitize(name), kind: kind)
-        do {
-            let e = try store.save(name: unique, kind: kind, data: data, location: .phone)
-            remoteCache[e.id] = nil
-            reloadFiles()
-            showToast("📥 Imported \(e.name)")
-            logActivity("Imported \(e.name)")
-            return e
-        } catch {
-            report(error, "Import failed")
-            return nil
+        reloadFiles()
+        if !rejected.isEmpty {
+            let want = accept.map { $0.map(\.extensionsText).sorted().joined(separator: ", ") } ?? "ir, sub, nfc, rfid, js, txt, csv"
+            showToast("⚠️ Skipped \(rejected.count == 1 ? rejected[0] : "\(rejected.count) files") — expected \(want)")
+        } else if added.count == 1 {
+            showToast("📥 Imported \(added[0].name)")
+        } else if added.count > 1 {
+            showToast("📥 Imported \(added.count) files")
         }
+        if storageDefault.hasDeviceCopy, storageDefault != .sd, isConnected, let link, !added.isEmpty {
+            let todo = added
+            Task {
+                for e in todo {
+                    guard let d = self.store.data(for: e), d.count <= EmbedLinkProtocol.maxFileBytes else { continue }
+                    do {
+                        try await link.putFile(path: e.devicePath, data: d)
+                        self.store.setLocation(e, to: .both)
+                    } catch {
+                        self.report(error, "\(e.name) kept on iPhone")
+                        break
+                    }
+                }
+                self.reloadFiles()
+            }
+        }
+        return added
     }
 
     public func disconnect() {

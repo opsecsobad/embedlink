@@ -129,7 +129,10 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
    - `menu` → one line `{"live":bool,"screen":"…","m":<Bruce optionsJSON>}`. `live` is true only while Bruce's
      `loopOptions()` is actually polling (heartbeat hook, < 400 ms old). While a feature runs, Bruce's options list
      still holds the parent menu, so `live:false` tells the phone to show "running on T-Embed" instead of stale rows.
-   - `options N` (select item N of the menu on screen) and `nav up|down|prev|next|sel|esc|nextpage|prevpage` are stock Bruce.
+   - `menusel N` (EmbedLink) selects item N of the menu on screen; answers `menusel: no menu on screen` (code 1) when
+     no menu is live. Use it instead of stock `options N`, which can read `options[-1]` (prints garbage, may crash)
+     when the UI thread consumes the choice before the command prints it.
+   - `nav up|down|prev|next|sel|esc|nextpage|prevpage` is stock Bruce.
    - Labels inside `optionsJSON` are not JSON-escaped by Bruce; the phone parses leniently.
 2. **Dim mode:** P→D `cfg.set` key `screen.off` (bool). On: backlight off and Bruce's wake-on-press is bypassed, so
    knob presses act normally while the screen stays dark. Not persisted. The device turns the screen back on when

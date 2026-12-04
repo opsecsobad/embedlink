@@ -3,7 +3,8 @@ import Foundation
 // MARK: - Bruce remote: the T-Embed's real menus, driven from the phone
 //
 // Uses Bruce's own CLI through `sh`: `menu` (EmbedLink: Bruce's optionsJSON + whether a menu is
-// really on screen), `options N` (select item N of the menu on screen) and `nav up|down|sel|esc`.
+// really on screen), `menusel N` (EmbedLink: select item N of the menu on screen, a safe `options N`)
+// and Bruce's `nav up|down|sel|esc`.
 // Features run on the T-Embed itself; the phone shows the menu and acts as the knob.
 
 /// The menu currently on the T-Embed's screen.
@@ -216,7 +217,7 @@ extension AppModel {
             guard let cur = m else { return nil }
             if cur.live && cur.kind == .main { return cur }
             if cur.live, let i = cur.options.firstIndex(where: { $0.lowercased() == "main menu" }) {
-                _ = await bruceShell("options \(i)")
+                _ = await bruceShell("menusel \(i)")
             } else {
                 _ = await bruceShell("nav esc")
             }
@@ -239,7 +240,7 @@ extension AppModel {
             showToast("\(name) isn't in this firmware's main menu")
             return false
         }
-        _ = await bruceShell("options \(i)")
+        _ = await bruceShell("menusel \(i)")
         _ = await awaitMenuChange(from: main)
         logActivity("T-Embed › \(name)")
         return true
@@ -254,7 +255,7 @@ extension AppModel {
         var done = 1
         for label in path.dropFirst() {
             guard let cur = bruceMenu, cur.live, let i = cur.index(of: label) else { break }
-            _ = await bruceShell("options \(i)")
+            _ = await bruceShell("menusel \(i)")
             _ = await awaitMenuChange(from: cur)
             done += 1
         }
@@ -269,7 +270,7 @@ extension AppModel {
         Task {
             defer { self.bruceBusy = false }
             let old = self.bruceMenu
-            _ = await self.bruceShell("options \(index)")
+            _ = await self.bruceShell("menusel \(index)")
             _ = await self.awaitMenuChange(from: old)
         }
     }

@@ -31,8 +31,10 @@ struct BruceAppView: View {
                 ProgressView().frame(maxWidth: .infinity).padding(30)
             }
             if model.isConnected { remotePad }
+            if let kinds = app?.acceptedKinds { filesSection(kinds) }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .addFilesButton(ifAny: app?.acceptedKinds)
         .task(id: model.isConnected) {
             guard model.isConnected else { return }
             if !opened {
@@ -130,6 +132,29 @@ struct BruceAppView: View {
                 }
             }
         }
+    }
+
+    /// Files this Bruce app can use, stored by EmbedLink (phone and/or LittleFS).
+    @ViewBuilder
+    private func filesSection(_ kinds: Set<FileKind>) -> some View {
+        let files = model.files.filter { kinds.contains($0.kind) }
+        SectionHeader("Your files")
+        Rows {
+            if files.isEmpty {
+                RowView(title: "None yet — tap + to add " + kinds.map(\.extensionsText).sorted().joined(separator: ", "))
+                    .foregroundStyle(Color.elMute)
+            }
+            ForEach(Array(files.enumerated()), id: \.element.id) { i, f in
+                if i > 0 { RowDivider() }
+                RowView(title: f.name, subtitle: f.meta) {
+                    WhereBadge(location: f.location, busy: model.busyFiles.contains(f.id)) { model.cycleLocation(f) }
+                }
+                .contextMenu {
+                    Button(role: .destructive) { model.deleteFile(f) } label: { Label("Delete", systemImage: "trash") }
+                }
+            }
+        }
+        Footnote("On the T-Embed, choose iPhone as the source in the file picker to use a phone copy, or LittleFS for files marked DEVICE/BOTH.")
     }
 
     private var remotePad: some View {

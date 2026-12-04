@@ -108,3 +108,34 @@ final class BruceRemoteTests: XCTestCase {
         XCTAssertFalse(m.screenOff)
     }
 }
+
+final class ImportTests: XCTestCase {
+    @MainActor
+    func testPlusButtonFilterAndUpload() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("el-imp-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults(suiteName: "el-imp-\(UUID())")!
+        defaults.set(true, forKey: "el.simulator")
+        let m = AppModel(services: NullServices(), storeRoot: dir, defaults: defaults, seedSamples: false)
+        m.timeScale = 0.01
+        m.connect()
+        await waitUntil(5) { m.isConnected }
+        XCTAssertEqual(m.storageDefault, .both)
+
+        // NFC screen: accepts .nfc and .rfid, rejects an IR file.
+        let ir = Data("Filetype: IR signals file\n".utf8)
+        let nfc = Data("Device type: NTAG215\nUID: 04 11 22\n".utf8)
+        let added = m.importFiles([("Tag.rfid", nfc), ("Card.nfc", nfc), ("TV.ir", ir)], accept: [.nfc])
+        XCTAssertEqual(added.map(\.name), ["Tag.rfid", "Card.nfc"])
+        XCTAssertEqual(m.toast?.text, "⚠️ Skipped TV.ir — expected .nfc/.rfid")
+        XCTAssertNil(m.files.first { $0.name == "TV.ir" })
+        // Default save = Both → uploaded to the T-Embed too.
+        await waitUntil { m.files.filter { $0.kind == .nfc && $0.location == .both }.count == 2 }
+        XCTAssertNotNil(m.mock?.files["/littlefs/nfc/Tag.rfid"])
+
+        // Settings "+": anything known.
+        let all = m.importFiles([("payload.txt", Data("STRING hi".utf8)), ("x.pdf", Data())])
+        XCTAssertEqual(all.first?.kind, .badusb)
+        m.disconnect()
+    }
+}

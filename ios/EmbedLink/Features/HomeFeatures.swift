@@ -89,6 +89,7 @@ struct SubGhzView: View {
             Footnote("iPhone-only files are uploaded to the T-Embed's PSRAM first, then transmitted. BLE is too slow to stream them live.")
         }
         .navigationBarTitleDisplayMode(.inline)
+        .addFilesButton([.sub])
     }
 }
 
@@ -112,6 +113,21 @@ struct NFCView: View {
                     .padding(.top, 8)
                 }
             }
+            SectionHeader("Saved cards")
+            Rows {
+                let cards = model.files.filter { $0.kind == .nfc }
+                if cards.isEmpty { RowView(title: "No cards yet — read one or tap +").foregroundStyle(Color.elMute) }
+                ForEach(Array(cards.enumerated()), id: \.element.id) { i, f in
+                    if i > 0 { RowDivider() }
+                    RowView(title: f.name, subtitle: f.meta) {
+                        WhereBadge(location: f.location, busy: model.busyFiles.contains(f.id)) { model.cycleLocation(f) }
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) { model.deleteFile(f) } label: { Label("Delete", systemImage: "trash") }
+                    }
+                }
+            }
+            Footnote("To emulate or write one, open RFID on the T-Embed and pick iPhone as the source.")
             SectionHeader("NFC business card")
             Card {
                 Text("Write a link to a cheap NTAG sticker. When friends tap it with their phone, your profile opens.")
@@ -127,6 +143,7 @@ struct NFCView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .addFilesButton([.nfc])
     }
 }
 

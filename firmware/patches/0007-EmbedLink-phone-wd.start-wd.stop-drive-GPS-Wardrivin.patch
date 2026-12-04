@@ -1,0 +1,160 @@
+From 0bdd8766d286b42c2d6d244ed148cea8fa4a58eb Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 06:01:00 +0000
+Subject: [PATCH 7/7] EmbedLink: phone wd.start/wd.stop drive GPS > Wardriving
+ via menurun; key/value killswitch match
+
+---
+ src/modules/iphone/el_link.cpp  | 18 ++++++++++++++++--
+ src/modules/iphone/el_misc.cpp  | 23 +++++++++++++----------
+ src/modules/iphone/el_proto.cpp | 30 +++++++++++++++++++++++++-----
+ src/modules/iphone/embedlink.h  |  1 +
+ 4 files changed, 55 insertions(+), 17 deletions(-)
+
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 6c3871d1..b0ba9262 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -408,6 +408,21 @@ class ServerCb : public NimBLEServerCallbacks {
+ };
+ static ServerCb s_serverCb;
+ 
++// EmbedLink killswitch helper: true if `v` holds "key" <ws> : <ws> value (any JSON spacing).
++static bool jsonHasKV(const std::string &v, const char *key, const char *value) {
++    std::string k = std::string("\"") + key + "\"";
++    size_t vl = strlen(value);
++    for (size_t p = v.find(k); p != std::string::npos; p = v.find(k, p + 1)) {
++        size_t i = p + k.size();
++        while (i < v.size() && isspace((unsigned char)v[i])) i++;
++        if (i >= v.size() || v[i] != ':') continue;
++        i++;
++        while (i < v.size() && isspace((unsigned char)v[i])) i++;
++        if (v.compare(i, vl, value) == 0) return true;
++    }
++    return false;
++}
++
+ class NusCb : public NimBLECharacteristicCallbacks {
+     void onWrite(NimBLECharacteristic *c, NimBLEConnInfo &) override {
+         std::string v = c->getValue();
+@@ -415,8 +430,7 @@ class NusCb : public NimBLECharacteristicCallbacks {
+         // Killswitch: handled right here on the NimBLE host task, so it works even when Bruce's UI loop
+         // or EmbedLink's own worker/job tasks are stuck.
+         // Matched loosely (any JSON spacing/key order): {"t":"reboot","force":true}.
+-        if (v.find("\"reboot\"") != std::string::npos && v.find("\"force\"") != std::string::npos &&
+-            v.find("true") != std::string::npos) {
++        if (jsonHasKV(v, "t", "\"reboot\"") && jsonHasKV(v, "force", "true")) {
+             Serial.println("[EmbedLink] killswitch: rebooting");
+             esp_restart();
+         }
+diff --git a/src/modules/iphone/el_misc.cpp b/src/modules/iphone/el_misc.cpp
+index 754fde3f..131e7dd3 100644
+--- a/src/modules/iphone/el_misc.cpp
++++ b/src/modules/iphone/el_misc.cpp
+@@ -141,23 +141,26 @@ void menuTick(std::vector<Option> &opts, uint8_t type, const char *title, int in
+ 
+ bool menuLive() { return s_menuTick && millis() - s_menuTick < 400; }
+ 
+-int menuRun(const String *path, int n, String &err) {
+-    if (n < 1 || n > 8) {
+-        err = "path must have 1-8 labels";
+-        return 2;
+-    }
+-    if (!s_runDone) s_runDone = xSemaphoreCreateBinary();
+-    // A feature is on screen: press Back until a menu shows again.
++// A feature is on screen: press Back until a menu shows again (0 = a menu is on screen).
++int menuEscape(String &err) {
+     for (int i = 0; i < 8 && !menuLive(); i++) {
+         EscPress = true;
+         AnyKeyPress = true;
+         SerialCmdPress = true;
+         vTaskDelay(pdMS_TO_TICKS(450));
+     }
+-    if (!menuLive()) {
+-        err = "the feature on screen didn't close";
+-        return 1;
++    if (menuLive()) return 0;
++    err = "the feature on screen didn't close";
++    return 1;
++}
++
++int menuRun(const String *path, int n, String &err) {
++    if (n < 1 || n > 8) {
++        err = "path must have 1-8 labels";
++        return 2;
+     }
++    if (!s_runDone) s_runDone = xSemaphoreCreateBinary();
++    if (menuEscape(err)) return 1;
+     xSemaphoreTake(s_runDone, 0);
+     for (int i = 0; i < n; i++) s_runPath[i] = path[i];
+     s_runLen = n;
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index cf7ec8de..335a9a61 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -243,11 +243,7 @@ void dispatch(JsonDocument &d, const String &line) {
+     if (t == "fs.put") return uploadStart(d);
+     if (t == "fs.chunk") return uploadChunk(d);
+     if (t == "fs.end") return uploadEnd(d);
+-    if (t == "wd.start" || t == "wd.stop") {
+-        replyErr(id, "denied", "start/stop wardriving on the device: GPS > Wardriving");
+-        return;
+-    }
+-    if (t == "sh" || t == "ir.tx" || t == "ir.rx" || t == "sub.rx" || t == "sub.tx" || t == "nfc.read" ||
++    if (t == "sh" || t == "wd.start" || t == "wd.stop" || t == "ir.tx" || t == "ir.rx" || t == "sub.rx" || t == "sub.tx" || t == "nfc.read" ||
+         t == "nfc.write" || t == "fs.ls" || t == "fs.get" || t == "fs.rm" || t == "bt.scan") {
+         queueJob(line);
+         return;
+@@ -256,6 +252,29 @@ void dispatch(JsonDocument &d, const String &line) {
+ }
+ 
+ // ------------------------------------------------------------------ jobs (job task)
++// Phone wd.start / wd.stop: drive Bruce's own GPS > Wardriving through the menus (menurun), so the device
++// runs exactly the stock feature. wd.state follows from the Wardriving hook.
++static void jobWardrive(JsonDocument &d, uint32_t id, bool start) {
++    String err;
++    if (!start) {
++        if (menuEscape(err)) replyErr(id, "busy", err);
++        else replyOk(id);
++        return;
++    }
++    if (!cfg().gpsPhone) {
++        replyErr(id, "denied", "set GPS > Config > GPS Source: iPhone on the device");
++        return;
++    }
++    String mode = d["mode"] | "WiFi";
++    mode.toLowerCase();
++    String path[3] = {"GPS", "Wardriving",
++                      mode.indexOf("ble") >= 0 && mode.indexOf("wifi") >= 0 ? "Scan Both"
++                      : mode.indexOf("ble") >= 0                           ? "Scan BLE Devices"
++                                                                           : "Scan WiFi Networks"};
++    if (menuRun(path, 3, err)) replyErr(id, "busy", err);
++    else replyOk(id);
++}
++
+ static String flipperBytes(const String &v) {
+     // "0x04" | "4" | "04 00 00 00" -> "04 00 00 00" (little endian, Flipper .ir style)
+     if (v.indexOf(' ') > 0) return v;
+@@ -504,6 +523,7 @@ void runJob(JsonDocument &d) {
+         return;
+     }
+     if (t == "bt.scan") return finderOnPhoneScan(id, (d["dur"] | 4) * 1000u);
++    if (t == "wd.start" || t == "wd.stop") return jobWardrive(d, id, t == "wd.start");
+ }
+ 
+ // ------------------------------------------------------------------ link lifecycle + periodic
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 1b0b85e9..66cb3277 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -130,6 +130,7 @@ void menuTick(std::vector<Option> &opts, uint8_t menuType, const char *title, in
+ // Phone "just send the command": walk a menu path (labels) from the main menu on the UI thread.
+ // 0 ok; otherwise `err` says why.
+ int menuRun(const String *path, int n, String &err);
++int menuEscape(String &err);
+ void tryResume(bool mayFreeWifi); // paused link: reconnect when Bluetooth fits again
+ void screenTick();      // keeps the backlight fully off in dim mode (worker loop)
+ String memReport();     // `meminfo`
+-- 
+2.43.0
+

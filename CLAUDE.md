@@ -57,18 +57,26 @@ no serial, no BLE tests. Build and test what you can, and mark the rest as "veri
   ```
   git clone https://github.com/BruceDevices/firmware firmware/bruce
   cd firmware/bruce && git checkout -b embedlink 2b6ba4d4 && git am --keep-cr ../patches/*.patch
+  git submodule update --init --recursive   # lib/Adafruit-BusIO etc. are submodules
   ```
   (`--keep-cr` matters: some upstream files have CRLF line endings. Verified: reproduces the fork exactly.)
   After committing fork changes, re-export: `git format-patch -q 2b6ba4d4..embedlink -o ../patches` (delete the
   old patches first) and commit `firmware/patches/` in this repo. Never push the fork anywhere else.
 - **Firmware build:** see `firmware/CLAUDE.md` (PlatformIO venv, `tools/build.sh`, ~5 min). Builds must fit the
-  factory partition (`custom_16Mb_embedlink.csv`, 5 MB; currently 89 %).
+  factory partition (`custom_16Mb_embedlink.csv`, 5 MB; currently 89 %). **Cloud sessions can't build locally**:
+  the PlatformIO registry (`*.registry.platformio.org`) is blocked by the network policy. GitHub Actions does it
+  instead: `.github/workflows/firmware.yml` restores the fork from `firmware/patches/` and runs `tools/build.sh`
+  on push (main, `claude/**`) and on release; artifact `EmbedLink-firmware` (merged bin, SHA256SUMS, manifest, elf).
 - **iOS:** Core tests on Linux with `ios/scripts/test-core-linux.sh` (needs a Swift toolchain or Docker). The app is
-  built by GitHub Actions (`.github/workflows/ios.yml`) on push; artifact `EmbedLink-ipa`. Releases are
-  pre-releases made with `gh release create vX.Y.Z <ipa> <firmware bin> --prerelease` (latest: v0.2.1).
+  built by GitHub Actions (`.github/workflows/ios.yml`) on push; artifact `EmbedLink-ipa`.
+- **Releases:** the user creates them (cloud sessions get HTTP 403 on the releases API): pre-release `vX.Y.Z` on
+  main, notes from `release-notes/vX.Y.Z.md`. No files needed: both workflows run on `release: published` and
+  attach the `.ipa` and the merged firmware bin themselves. (Actions artifact downloads are blocked by the cloud
+  proxy too.)
 - **Where things stand / next steps:** `firmware/PROGRESS.md` (Session 4, "Next") and `ios/PROGRESS.md`.
-  The newest work (one-command `menurun`, killswitch, dim fix, Wi-Fi pause, Find Phone 100 % volume, custom
-  sounds) is committed, but there's no release for it yet (planned v0.3.0).
+  v0.3.0 (one-command `menurun`, killswitch, dim fix, Wi-Fi pause, Find Phone 100 % volume, custom sounds,
+  phone-started wardriving) builds green on CI (ipa + firmware, 89 %); the user still has to merge to main and
+  publish the release. Not flashed / not tried on the iPhone yet.
 - **Design facts learned the hard way:**
   - Bruce menus run on the UI thread. Never read Bruce's `options` from EmbedLink tasks; use the heartbeat hook
     (`EMBEDLINK_MENU_TICK(options, menuType, subText, index)`).

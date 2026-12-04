@@ -1,0 +1,65 @@
+name: Firmware
+
+# Rebuilds the Bruce fork from upstream 2b6ba4d4 + firmware/patches, runs tools/build.sh
+# (build, merge, partition-size check) and publishes the merged web-flasher image.
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["firmware/patches/**", "firmware/tools/**", ".github/workflows/firmware.yml"]
+  workflow_dispatch:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore the Bruce fork
+        run: |
+          git clone -q https://github.com/BruceDevices/firmware firmware/bruce
+          cd firmware/bruce
+          git checkout -q -b embedlink 2b6ba4d4
+          git -c user.name=ci -c user.email=ci@localhost am --keep-cr ../patches/*.patch
+          git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
+          git log --oneline -3
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/bruce/platformio.ini', 'firmware/bruce/boards/lilygo-t-embed-cc1101/*.ini') }}
+
+      - name: Build + merge + size check
+        working-directory: firmware
+        run: tools/build.sh
+
+      - name: Checksums
+        working-directory: firmware/webflasher
+        run: |
+          ls -la firmware/
+          sha256sum firmware/*.bin | tee firmware/SHA256SUMS
+          cat manifest.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EmbedLink-firmware
+          path: |
+            firmware/webflasher/firmware/*.bin
+            firmware/webflasher/firmware/SHA256SUMS
+            firmware/webflasher/manifest.json
+            firmware/bruce/.pio/build/lilygo-t-embed-cc1101/firmware.elf
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" firmware/webflasher/firmware/*.bin --clobber -R "${{ github.repository }}"

@@ -33,7 +33,7 @@
 
 ## Session 3 (2026-12-04): Bruce remote + dim mode
 - `menu` shell command (Bruce optionsJSON + `live` heartbeat), `cfg.set screen.off`, `knob.mode` accepted.
-- Built `5bc…` see git log; app 4,671,632 B (89 %); merged image verified (checksums, partition table, app bytes).
+- Built from fork commit `b8b52e73`; app 4,671,632 B (89 %); merged image verified (checksums, partition table, app bytes).
 - **Not flashed yet** (device unplugged). Flash without erase to keep LittleFS:
   `$PY $ET --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0x0 webflasher/firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101.bin`
 - Check on hardware: app Home › Bruce tiles open the real menus; rows follow the knob; a feature shows

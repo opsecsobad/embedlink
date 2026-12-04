@@ -107,6 +107,30 @@ Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
   The Wardrive tab now starts exactly this. Fix next: free RAM while wardriving (e.g. stop ANCS/HID extras, lower
   NimBLE use, or pause the link and buffer GPS differently).
 
+## Session 7 (2026-12-04, local, hardware): optimized dev firmware (`firmware/test/`, branch `dev`)
+- Fork branch `embedlink-dev` (on `embedlink` a2914ca7): `5367997a` + `18fd4623`, exported to `test/patches/`
+  (verified: `git am` on `embedlink` gives the identical tree). Build: `test/build.sh`; details and numbers in
+  `test/README.md`.
+- **Root cause of the "NimBLE in PSRAM doesn't work" result in session 4:** sdkconfig.h (precompiled) defines
+  `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL`. Fixed with linker `--wrap` (el_mem.cpp): +22 KB internal RAM.
+- Measured (BLE from the laptop): internal free 54.6 → 76 KB with the link up; wardriving + link + phone GPS
+  6 KB / 260 B block / 12 s replies (v0.3.0) → 18–26 KB / 8–12 KB block / 0.2 s. `sh help` 51 → 14 messages.
+  3 × 64 KB up/down + `sys` polling + shell loop concurrently: 0 errors.
+- `wd.stop` from the phone failed (`busy`) on v0.3.0 too: Wardriving reads Back only between scan passes.
+  menuEscape now presses for up to ~9 s; measured `wd.stop` ok in 4.2 s.
+- **Gotcha (cost hours):** the merged image (0x0) overwrites NVS, so every flash of it **deletes all Bluetooth
+  bonds**. Bonded centrals then fail silently (connect timeouts). That looked like a firmware bug. Use the app-only
+  image at 0x10000 for updates; after a merged flash, "Forget" the device on the phone and pair again.
+- Flashed on the T-Embed: dev `18fd4623` (app-only image, policy file removed → default 7).
+- After wardriving stops, internal free is back to ~57 KB but the largest block is 16 KB (was 31.7 KB):
+  Wi-Fi leaves fragmentation (stock Bruce `wifiDisconnect`). Not changed.
+
+### Next (firmware, dev)
+1. Link speed: connection parameters (15 ms), 2M PHY, DLE (the session-7 DLE removal was a false suspect; the bond
+   loss was the real cause), fs.get pacing (download is 17 KB/s at MTU 23 *and* 247 → device-paced).
+2. Web flasher: multi-part manifest (bootloader/partitions/app) so updates don't wipe NVS (bonds).
+3. Soak test (hours) for leaks; then promote (see `test/README.md`).
+
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
 - Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.

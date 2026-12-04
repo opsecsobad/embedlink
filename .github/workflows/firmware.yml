@@ -2,10 +2,12 @@ name: Firmware
 
 # Rebuilds the Bruce fork from upstream 2b6ba4d4 + firmware/patches, runs tools/build.sh
 # (build, merge, partition-size check) and publishes the merged web-flasher image.
+# On the `dev` branch it also applies firmware/test/patches (the optimized test firmware) and runs
+# firmware/test/build.sh instead; that artifact is `EmbedLink-firmware-dev`.
 on:
   push:
-    branches: [main, "claude/**"]
-    paths: ["firmware/patches/**", "firmware/tools/**", ".github/workflows/firmware.yml"]
+    branches: [main, dev, "claude/**"]
+    paths: ["firmware/patches/**", "firmware/test/**", "firmware/tools/**", ".github/workflows/firmware.yml"]
   workflow_dispatch:
   release:
     types: [published]
@@ -30,6 +32,11 @@ jobs:
           git checkout -q -b embedlink 2b6ba4d4
           git -c user.name=ci -c user.email=ci@localhost am --keep-cr ../patches/*.patch
           git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
+          if [[ "${GITHUB_REF_NAME}" == "dev" ]] && ls ../test/patches/*.patch >/dev/null 2>&1; then
+            git checkout -q -b embedlink-dev
+            git -c user.name=ci -c user.email=ci@localhost am --keep-cr ../test/patches/*.patch
+            echo "EL_VARIANT=dev" >> "$GITHUB_ENV"
+          fi
           git log --oneline -3
 
       - uses: actions/cache@v4
@@ -39,16 +46,29 @@ jobs:
 
       - name: Build + merge + size check
         working-directory: firmware
-        run: tools/build.sh
+        run: |
+          if [[ "${EL_VARIANT:-}" == "dev" ]]; then test/build.sh; else tools/build.sh; fi
 
       - name: Checksums
-        working-directory: firmware/webflasher
+        working-directory: firmware
         run: |
-          ls -la firmware/
-          sha256sum firmware/*.bin | tee firmware/SHA256SUMS
-          cat manifest.json
+          W=webflasher; [[ "${EL_VARIANT:-}" == "dev" ]] && W=test/webflasher
+          ls -la $W/firmware/
+          (cd $W && sha256sum firmware/*.bin | tee firmware/SHA256SUMS && cat manifest.json)
 
       - uses: actions/upload-artifact@v4
+        if: env.EL_VARIANT == 'dev'
+        with:
+          name: EmbedLink-firmware-dev
+          path: |
+            firmware/test/webflasher/firmware/*.bin
+            firmware/test/webflasher/firmware/SHA256SUMS
+            firmware/test/webflasher/manifest.json
+            firmware/bruce/.pio/build/lilygo-t-embed-cc1101/firmware.elf
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: env.EL_VARIANT != 'dev'
         with:
           name: EmbedLink-firmware
           path: |
@@ -59,7 +79,7 @@ jobs:
           if-no-files-found: error
 
       - name: Attach to the release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' && env.EL_VARIANT != 'dev'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.event.release.tag_name }}" firmware/webflasher/firmware/*.bin --clobber -R "${{ github.repository }}"

@@ -72,3 +72,16 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
   `gps.source=iphone` + `wd.start`; firmware 0007 now answers `ok` and starts GPS › Wardriving (older firmware: `denied` toast).
 - CI: ios.yml also runs on `claude/**` pushes and attaches the `.ipa` to a published release.
 - Next: install v0.3.0 via SideStore, test Wardrive Start/Stop, killswitch, Bruce tiles, Find Phone volume, custom sounds.
+
+## 2026-12-04 · session 6 · System Monitor (branch `dev`, app 0.4.0 build 4)
+- New Home row **System Monitor** (`Features/SystemMonitorView.swift`), a live task manager: per-core CPU with
+  sparkline, internal/PSRAM RAM, NimBLE placement, LittleFS/SD, link counters, EmbedLink services, and a task list
+  (sort by CPU / stack / name).
+- Core: `SystemMonitor.swift` (`SystemSnapshot` parses the firmware `sys` reply), `AppModel+SystemMonitor.swift`
+  (polls 1 s while the screen is open, keeps 120 samples). On firmware without `sys` (`unknown_type`, i.e. v0.3.0)
+  it falls back to `sh meminfo` every 3 s and shows a "legacy firmware" footnote. Requests stay out of the link log.
+- Mock: `sys`, `meminfo` and `top` (and `legacyFirmware` to test the fallback). Terminal chip `top`.
+- 77 Core tests pass on Linux (8 new in `SystemMonitorTests`). SwiftUI is only compiled by CI (macOS): check the
+  `dev` run.
+- The firmware side was measured on the T-Embed over BLE: `sys` ~170 ms round trip, 1.7 KB.
+- Next: install from the `dev` CI ipa, open System Monitor with the dev firmware and with v0.3.0 (fallback).

@@ -73,6 +73,16 @@ no serial, no BLE tests. Build and test what you can, and mark the rest as "veri
   main, notes from `release-notes/vX.Y.Z.md`. No files needed: both workflows run on `release: published` and
   attach the `.ipa` and the merged firmware bin themselves. (Actions artifact downloads are blocked by the cloud
   proxy too.)
+- **`dev` branch = optimized test firmware + System Monitor** (not on main yet). Promote to main only once it has
+  proven fast and stable on hardware:
+  - Fork branch `embedlink-dev` (on top of `embedlink`), exported to `firmware/test/patches/` (apply *after*
+    `firmware/patches/`). `firmware/test/build.sh [--export] [--no-build]` builds into `firmware/test/webflasher/`
+    (merged bin at 0x0 + app-only bin at 0x10000 that keeps Bluetooth pairings). On `dev`, CI builds this variant
+    (artifact `EmbedLink-firmware-dev`). Details and measurements: `firmware/test/README.md`.
+  - Promote = append the test patches to `firmware/patches/` (renumbered), fast-forward fork `embedlink`, merge
+    `dev` into main.
+  - New protocol message `sys` and shell command `top` (System Monitor). The app falls back to `sh meminfo` on
+    older firmware (`unknown_type`), and v0.3.0 apps ignore both, so each side stays backward compatible.
 - **Where things stand / next steps:** `firmware/PROGRESS.md` (Session 4, "Next") and `ios/PROGRESS.md`.
   v0.3.0 (one-command `menurun`, killswitch, dim fix, Wi-Fi pause, Find Phone 100 % volume, custom sounds,
   phone-started wardriving) builds green on CI (ipa + firmware, 89 %); the user still has to merge to main and
@@ -83,3 +93,13 @@ no serial, no BLE tests. Build and test what you can, and mark the rest as "veri
   - Internal RAM is the limit: the phone link's Bluetooth stack costs ~60 KB; Wi-Fi can't run beside it, so BLE and
     WiFi menus pause the link. Check with `meminfo`.
   - Crash dumps: the `coredump` partition (0xFF0000) decodes with `esp-coredump` + `firmware.elf`.
+  - NimBLE memory placement comes from the framework's precompiled `sdkconfig.h` (`..._MEM_ALLOC_MODE_INTERNAL`),
+    so `-D` flags do nothing. The dev build moves it to PSRAM with linker `--wrap` (`el_mem.cpp`), which gives
+    +22 KB internal RAM. Policy bitmask: 1 = HCI transport, 2 = msys, 4 = other; default 7. Override it
+    without a rebuild by writing one digit to `/embedlink_mem.txt` on LittleFS (`0` = stock).
+  - The merged image (flashed at 0x0) erases NVS, which wipes **all Bluetooth bonds**. After that the phone (or a
+    laptop) has to "Forget" the device and pair again, or connects silently time out. Reflash with the app-only
+    bin at 0x10000 to keep the bonds.
+  - BLE testing from Linux: BlueZ forgets unpaired devices as soon as a scan stops. Use `bluetoothctl` with
+    `scan le` + `pair` in one session. Host-side test scripts must serialize writes (20-byte chunks from two
+    coroutines interleave and corrupt the JSON lines).

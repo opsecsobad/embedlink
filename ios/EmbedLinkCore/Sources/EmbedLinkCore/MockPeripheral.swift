@@ -50,6 +50,8 @@ public final class MockPeripheral: LinkTransport {
     private var phonePending: [Int: (Message) -> Void] = [:]
     private var capN = 1
     private var bootTime = Date()
+    /// Simulate firmware without the `sys` message (v0.3.0 and older): `sys` → err unknown_type.
+    public var legacyFirmware = false
 
     public struct SimDevice: Sendable {
         public var mac: String
@@ -263,6 +265,10 @@ public final class MockPeripheral: LinkTransport {
             ])
 
         case "time.sync": break
+
+        case "sys":
+            if legacyFirmware { return err(id, "unknown_type", "sys") }
+            ok(id, sysReply(tasks: m.bool("tasks") ?? true))
 
         case "reboot":
             // Like the device: restart at once (menus back to the main menu, screen on). No reply.
@@ -812,6 +818,18 @@ public final class MockPeripheral: LinkTransport {
             out("up \(Int(Date().timeIntervalSince(bootTime) / 60)) min, load: 0.\(Int.random(in: 10...60))")
         case "free":
             out("        total    used    free\nsram    512K     \(Int.random(in: 260...320))K    \(Int.random(in: 190...250))K\npsram   8192K    1210K   6982K")
+        case "meminfo":
+            out("internal free \(52_000 + Int.random(in: 0...6000)), largest DMA block 29696, min ever 31200, psram free 8380000\nstack headroom: loopTask=2380 embedlink=3312 embedlinkJob=5120 embedlinkAncs=2100 nimble_host=2600 btController=1500\n")
+        case "top":
+            let r = SystemSnapshot(sysReply: Message("ok", id: 0, sysReply(tasks: true)))
+            var t = "up \(SysFormat.uptime(r.uptime))  cpu \(r.cpuMHz ?? 240) MHz  load \(r.coreLoad.map { SysFormat.percent($0) }.joined(separator: " "))\n"
+            t += "TASK             CORE PRI S  STACK  CPU%\n"
+            for k in r.tasks {
+                func rj(_ v: String, _ w: Int) -> String { String(repeating: " ", count: max(0, w - v.count)) + v }
+                t += k.name.padding(toLength: 17, withPad: " ", startingAt: 0) + rj(k.core.map(String.init) ?? "*", 4) + rj("\(k.priority ?? 0)", 4)
+                    + " " + k.state + rj("\(k.stackFree ?? 0)", 7) + rj(String(format: "%.1f", k.cpu ?? 0), 6) + "\n"
+            }
+            out(t)
         case "whoami": out("root (there is only root)")
         case "uname": out("Bruce 1.x-embedlink esp32s3 xtensa FreeRTOS")
         case "sudo": out("nice try. you are already root.")
@@ -821,6 +839,55 @@ public final class MockPeripheral: LinkTransport {
         default:
             out("\(cmd): command not found (try help)", code: 127)
         }
+    }
+
+    /// Fields of the device's `sys` reply (firmware el_sys.cpp), with plausible live numbers.
+    func sysReply(tasks: Bool) -> [String: JSONValue] {
+        let up = Int(Date().timeIntervalSince(bootTime))
+        let busy = bruceRunning != nil || wdRunning
+        let l0 = Double(Int.random(in: 4...14)) + (busy ? 30 : 0), l1 = Double(Int.random(in: 8...22)) + (busy ? 25 : 0)
+        let used = files.values.reduce(0) { $0 + $1.count } + 1_100_000
+        func task(_ n: String, _ c: Int, _ p: Int, _ st: String, _ stack: Int, _ cpu: Double) -> JSONValue {
+            ["n": .string(n), "c": .int(c), "p": .int(p), "s": .string(st), "st": .int(stack), "cpu": .double(cpu)]
+        }
+        var r: [String: JSONValue] = [
+            "up": .int(up), "screen": .string(bruceRunning ?? "Main Menu"), "batt": .int(battery),
+            "cpu": ["mhz": 240, "load": [.double(l0), .double(l1)], "temp": .double(38.5 + Double(Int.random(in: 0...20)) / 10)],
+            "ram": [
+                "int": [.int(74_000 + Int.random(in: 0...6000)), .int(358_000)], "intMin": 40_200,
+                "intBlk": 45_056, "dma": 45_056, "ps": [.int(8_120_000 + Int.random(in: 0...20000)), .int(8_386_000)], "blePs": 21_480,
+            ],
+            "fs": ["littlefs": [.int(used), .int(4_194_304)], "sd": .null],
+            "link": [
+                "state": "encrypted", "rssi": .int(linkRSSI ?? -60), "mtu": 247, "enc": true, "secs": .int(up),
+                "tx": .int(up * 180), "rx": .int(up * 60), "txMsgs": .int(up), "rxMsgs": .int(up / 2), "txFail": 0,
+            ],
+            "svc": [
+                ["n": "Phone link", "on": true, "d": "encrypted"],
+                ["n": "Notifications", "on": true, "d": "3 on device"],
+                ["n": "Phone GPS", "on": .bool(gpsWanted)],
+                ["n": "Wardriving", "on": .bool(wdRunning), "d": .string(wdRunning ? "WiFi, \(wdCount) found" : "")],
+                ["n": "BT finder", "on": .bool(trackedMAC != nil)],
+                ["n": "Visualizer", "on": false],
+                ["n": "Find Phone", "on": .bool(ringing)],
+                ["n": "Dim mode", "on": .bool(cfg["screen.off"]?.boolValue ?? false)],
+                ["n": "Wi-Fi", "on": .bool(wdRunning)],
+                ["n": "WebUI", "on": false],
+                ["n": "Bluetooth (Bruce)", "on": false],
+                ["n": "SD card", "on": false],
+            ],
+        ]
+        if tasks {
+            r["tasks"] = [
+                task("IDLE1", 1, 0, "R", 1_380, 100 - l1), task("IDLE0", 0, 0, "Y", 1_390, 100 - l0),
+                task("loopTask", 1, 1, "B", 2_380, l1 * 0.7), task("btController", 0, 23, "B", 1_500, l0 * 0.4),
+                task("nimble_host", 0, 21, "B", 2_600, l0 * 0.3), task("embedlink", 0, 2, "B", 3_312, l0 * 0.2),
+                task("embedlinkJob", 1, 1, "B", 5_120, busy ? 6 : 0.2), task("embedlinkAncs", 0, 1, "B", 2_100, 0.1),
+                task("esp_timer", 0, 22, "B", 3_100, 0.4), task("ipc0", 0, 24, "B", 480, 0), task("ipc1", 1, 24, "B", 470, 0),
+                task("sys_evt", -1, 20, "B", 760, 0), task("Tmr Svc", -1, 1, "B", 1_400, 0), task("serialcmds", 1, 1, "B", 2_900, 0.3),
+            ]
+        }
+        return r
     }
 
     private func littlefsListing() -> String {

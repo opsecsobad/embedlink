@@ -610,7 +610,7 @@ extension AppModel {
 // MARK: - Terminal
 
 extension AppModel {
-    public static let terminalChips = ["help", "ls", "df", "neofetch", "ir tx lg power", "led rainbow", "bt scan"]
+    public static let terminalChips = ["help", "ls", "df", "top", "neofetch", "ir tx lg power", "led rainbow", "bt scan"]
 
     static let helpText = """
         commands:

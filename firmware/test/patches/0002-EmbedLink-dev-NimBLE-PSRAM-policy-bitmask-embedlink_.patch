@@ -1,0 +1,218 @@
+From 18fd462319b1f0528e30a21ced6d2cce7cd8aa90 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 18:52:21 +0100
+Subject: [PATCH 2/2] EmbedLink dev: NimBLE PSRAM policy (bitmask,
+ /embedlink_mem.txt override, default all), reliable wd.stop, live wardriving
+ count
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../lilygo-t-embed-cc1101.ini                 |  4 +-
+ src/modules/iphone/el_gps.cpp                 |  7 +--
+ src/modules/iphone/el_internal.h              |  2 +
+ src/modules/iphone/el_link.cpp                |  4 +-
+ src/modules/iphone/el_mem.cpp                 | 43 ++++++++++++++++++-
+ src/modules/iphone/el_misc.cpp                | 10 ++++-
+ src/modules/iphone/el_sys.cpp                 |  2 +
+ 7 files changed, 61 insertions(+), 11 deletions(-)
+
+diff --git a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+index cb811cb6..12a62c92 100644
+--- a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
++++ b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+@@ -30,9 +30,11 @@ build_flags =
+ 	-DUSB_as_HID=1  ; Board can act as a USB HID device (BadUSB/ducky typer, U2F, clicker)
+ 
+ 	-DEMBEDLINK=1  ; EmbedLink: iPhone add-on (src/modules/iphone, iPhone main-menu entry)
+-	; EmbedLink: NimBLE host pools in PSRAM (wrappers in src/modules/iphone/el_mem.cpp; drop both lines with -DEMBEDLINK)
++	; EmbedLink: NimBLE host pools in PSRAM (wrappers in src/modules/iphone/el_mem.cpp; drop these lines with -DEMBEDLINK)
+ 	-Wl,--wrap=nimble_platform_mem_malloc
+ 	-Wl,--wrap=nimble_platform_mem_calloc
++	-Wl,--wrap=ble_buf_alloc
++	-Wl,--wrap=os_msys_init
+ 
+ 	; ==================== Library Flags ====================
+ 
+diff --git a/src/modules/iphone/el_gps.cpp b/src/modules/iphone/el_gps.cpp
+index 9188493c..d72c3708 100644
+--- a/src/modules/iphone/el_gps.cpp
++++ b/src/modules/iphone/el_gps.cpp
+@@ -137,7 +137,11 @@ void nmeaClear() {
+     unlock();
+ }
+ 
++static volatile bool s_wdOn = false;
++static String s_wdMode;
++static volatile int s_wdCount = 0;
+ void wdNet(const String &bssid, const String &ssid, const String &sec, int ch, int rssi, double lat, double lon) {
++    s_wdCount = s_wdCount + 1; // live count for the system monitor (Bruce only reports its total at the end)
+     if (!linkReady()) return;
+     Doc d;
+     d["t"] = "wd.net";
+@@ -150,9 +154,6 @@ void wdNet(const String &bssid, const String &ssid, const String &sec, int ch, i
+     d["lon"] = lon;
+     send(d);
+ }
+-static volatile bool s_wdOn = false;
+-static String s_wdMode;
+-static volatile int s_wdCount = 0;
+ bool wdActive(String *mode, int *count) {
+     if (mode) *mode = s_wdMode;
+     if (count) *count = s_wdCount;
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index c59afb85..51c1c6ae 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -8,6 +8,8 @@ namespace EL {
+ // el_mem.cpp
+ ArduinoJson::Allocator *psramJson();
+ void nimbleMemStats(uint32_t &psram, uint32_t &internal, uint32_t &calls);
++uint8_t blePsramPolicy();
++void loadMemPolicy();
+ // A JsonDocument whose pools live in PSRAM (see el_mem.cpp). Use it for every EmbedLink message.
+ struct Doc : JsonDocument {
+     Doc() : JsonDocument(psramJson()) {}
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 7951393f..fed3ebd1 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -414,9 +414,6 @@ class ServerCb : public NimBLEServerCallbacks {
+         s_peer = ci.getIdAddress().toString().c_str();
+         // 15..30 ms, within Apple's accessory design guidelines
+         srv->updateConnParams(ci.getConnHandle(), 12, 24, 0, 400);
+-        // EmbedLink dev: LE Data Length Extension, so a 244-byte notification is one link-layer packet
+-        // instead of ~10 x 27-byte fragments (iOS accepts it; harmless if the phone declines).
+-        ble_gap_set_data_len(ci.getConnHandle(), 251, 2120);
+         s_stats.connAt = millis();
+         NimBLEDevice::startSecurity(ci.getConnHandle());
+     }
+@@ -588,6 +585,7 @@ void stop() {
+ 
+ void boot() {
+     loadCfg();
++    loadMemPolicy(); // EmbedLink dev: where NimBLE's pools go (el_mem.cpp)
+     ensureTasks();
+     if (s_cfg.autostart) start();
+ }
+diff --git a/src/modules/iphone/el_mem.cpp b/src/modules/iphone/el_mem.cpp
+index 6188698a..2d88b487 100644
+--- a/src/modules/iphone/el_mem.cpp
++++ b/src/modules/iphone/el_mem.cpp
+@@ -15,17 +15,43 @@
+ //    and fragmenting the internal heap that Wi-Fi and the BT controller need.
+ #ifdef EMBEDLINK
+ #include "el_internal.h"
++#include <LittleFS.h>
+ #include <esp_heap_caps.h>
+ 
++// Which NimBLE allocations may go to PSRAM, by where they come from (bitmask):
++//   1 = HCI transport pools (ble_buf_alloc: ACL / event / command buffers shared with the controller)
++//   2 = msys mbuf pools (os_msys_init)
++//   4 = everything else (ATT/GATT tables, GATT client cache, ...)
++// Default below; /embedlink_mem.txt on LittleFS (one number) overrides it at boot, so the policy can be
++// changed over USB (`storage write /embedlink_mem.txt`, then the number and a line `EOF`) without a rebuild.
++// `0` = stock behaviour (everything internal), a safety valve if a Bluetooth feature ever misbehaves.
++#define EL_BLE_PSRAM_DEFAULT 7 // all three: measured +22 KB internal RAM, stress-tested on the T-Embed
++static volatile uint8_t s_policy = EL_BLE_PSRAM_DEFAULT;
++static volatile uint8_t s_scope = 4; // category of the allocation in progress
+ static volatile uint32_t s_nbPs = 0, s_nbInt = 0, s_nbCalls = 0;
+ 
+ extern "C" {
+ void *__real_nimble_platform_mem_malloc(size_t size);
+ void *__real_nimble_platform_mem_calloc(size_t n, size_t size);
++esp_err_t __real_ble_buf_alloc(void);
++void __real_os_msys_init(void);
++
++__attribute__((used)) esp_err_t __wrap_ble_buf_alloc(void) {
++    s_scope = 1;
++    esp_err_t r = __real_ble_buf_alloc();
++    s_scope = 4;
++    return r;
++}
++
++__attribute__((used)) void __wrap_os_msys_init(void) {
++    s_scope = 2;
++    __real_os_msys_init();
++    s_scope = 4;
++}
+ 
+ __attribute__((used)) void *__wrap_nimble_platform_mem_malloc(size_t size) {
+     s_nbCalls++;
+-    void *p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    void *p = (s_policy & s_scope) ? heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
+     if (p) {
+         s_nbPs += size;
+         return p;
+@@ -37,7 +63,7 @@ __attribute__((used)) void *__wrap_nimble_platform_mem_malloc(size_t size) {
+ 
+ __attribute__((used)) void *__wrap_nimble_platform_mem_calloc(size_t n, size_t size) {
+     s_nbCalls++;
+-    void *p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    void *p = (s_policy & s_scope) ? heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
+     if (p) {
+         s_nbPs += n * size;
+         return p;
+@@ -58,6 +84,19 @@ void nimbleMemStats(uint32_t &psram, uint32_t &internal, uint32_t &calls) {
+     calls = s_nbCalls;
+ }
+ 
++uint8_t blePsramPolicy() { return s_policy; }
++
++// Called from boot() before the first NimBLE init.
++void loadMemPolicy() {
++    File f = LittleFS.open("/embedlink_mem.txt", FILE_READ);
++    if (!f) return;
++    String v = f.readString();
++    f.close();
++    v.trim();
++    if (v.length() && isDigit(v[0])) s_policy = (uint8_t)(v.toInt() & 7);
++    Serial.printf("[EmbedLink] NimBLE PSRAM policy %u\n", (unsigned)s_policy);
++}
++
+ class PsramAllocator : public ArduinoJson::Allocator {
+ public:
+     void *allocate(size_t n) override {
+diff --git a/src/modules/iphone/el_misc.cpp b/src/modules/iphone/el_misc.cpp
+index f4236191..b62f9084 100644
+--- a/src/modules/iphone/el_misc.cpp
++++ b/src/modules/iphone/el_misc.cpp
+@@ -147,7 +147,9 @@ bool menuLive() { return s_menuTick && millis() - s_menuTick < 400; }
+ int menuEscape(String &err) {
+     // EmbedLink dev: one Back press per 450 ms as before, but notice the menu within ~30 ms of it
+     // reappearing instead of always sleeping the full 450 ms (faster wd.stop / menurun from a feature).
+-    for (int i = 0; i < 8 && !menuLive(); i++) {
++    // 20 presses (~9 s): Wardriving only reads Back between passes, and a pass with a fresh fix runs a
++    // blocking Wi-Fi scan of several seconds (8 presses / 3.6 s made wd.stop fail with "busy").
++    for (int i = 0; i < 20 && !menuLive(); i++) {
+         EscPress = true;
+         AnyKeyPress = true;
+         SerialCmdPress = true;
+@@ -203,7 +205,11 @@ String memReport() {
+     String r = "internal free " + String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) + ", largest DMA block " +
+                String(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)) + ", min ever " +
+                String(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)) + ", psram free " +
+-               String(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) + "\nstack headroom:";
++               String(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) + "\n";
++    uint32_t ps, in, calls;
++    nimbleMemStats(ps, in, calls);
++    r += "nimble psram " + String(ps) + ", nimble internal " + String(in) + ", policy " + String(blePsramPolicy()) +
++         "\nstack headroom:";
+     const char *names[] = {"loopTask", "embedlink", "embedlinkJob", "embedlinkAncs", "nimble_host", "btController"};
+     for (const char *nm : names) {
+         TaskHandle_t h = xTaskGetHandle(nm);
+diff --git a/src/modules/iphone/el_sys.cpp b/src/modules/iphone/el_sys.cpp
+index 34b2d557..76ace3c0 100644
+--- a/src/modules/iphone/el_sys.cpp
++++ b/src/modules/iphone/el_sys.cpp
+@@ -162,6 +162,8 @@ void sysReport(JsonObject o, bool withTasks) {
+     uint32_t nbPs, nbInt, nbCalls;
+     nimbleMemStats(nbPs, nbInt, nbCalls);
+     ram["blePs"] = nbPs; // NimBLE host bytes placed in PSRAM since boot (dev optimization)
++    ram["bleInt"] = nbInt;
++    ram["blePolicy"] = blePsramPolicy();
+ 
+     JsonObject fs = o["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+-- 
+2.56.0
+

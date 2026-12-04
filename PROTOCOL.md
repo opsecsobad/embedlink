@@ -169,3 +169,24 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
    fallback still covers older firmware.
 2. **Killswitch match** is now key/value based (`"t"` : `"reboot"` and `"force"` : `true`, any JSON spacing or key
    order) instead of loose substrings, so a shell line that merely mentions those words can't reboot the device.
+
+### 2026-12-04 · both · system monitor `sys` + firmware optimizations (dev branch, backward compatible)
+
+1. **`sys`** P→D `{"t":"sys","id":N,"tasks":true}` → `ok` with a live snapshot (the app's System Monitor polls it
+   every second while that screen is open; the app keeps these requests out of its link log):
+   `up` (s), `screen`, `batt`, `cpu:{mhz,load:[core0,core1],temp}` (load in %, `-1` = not known yet),
+   `ram:{int:[free,total],intMin,intBlk,dma,ps:[free,total],blePs}` (bytes; `blePs` = NimBLE host bytes placed in
+   PSRAM), `fs:{littlefs:[used,total],sd:[used,total]|null}`,
+   `link:{state,rssi,mtu,enc,secs,tx,rx,txMsgs,rxMsgs,txFail}`,
+   `tasks:[{n,c,p,s,st,cpu}]` (FreeRTOS task: name, core `-1` = either, priority, state `R|Y|B|S|D`, stack never
+   used in bytes, CPU % of one core since the previous snapshot or `-1`), `svc:[{n,on,d}]` (EmbedLink/Bruce
+   services: phone link, notifications, phone GPS, wardriving, BT finder, visualizer, Find Phone, dim mode, Wi-Fi,
+   WebUI, stock Bluetooth, SD card). `"tasks":false` leaves the task list out.
+   Answered on the link worker (not the job queue), so it stays live while a feature runs.
+   **Older firmware** answers `err unknown_type`; the app then shows a reduced view from the `meminfo` shell command
+   every 3 s.
+2. **`top`** (sh): the same snapshot as text for the Terminal.
+3. Transport-level changes only, nothing on the wire changes: the firmware asks for LE Data Length Extension
+   (251 B) on connect, serializes messages into PSRAM, and coalesces shell output into fewer `sh.out` messages
+   (a line goes out at once unless another one went out < 120 ms earlier; everything is flushed before `sh.end`).
+   Apps must already accept `sh.out` data holding several lines (v0.3.0 does).

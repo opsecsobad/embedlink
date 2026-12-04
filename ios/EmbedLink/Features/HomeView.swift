@@ -2,7 +2,7 @@ import SwiftUI
 import EmbedLinkCore
 
 enum HomeRoute: Hashable {
-    case settings, findPhone, subGhz, nfc, viz, knob, call
+    case settings, findPhone, subGhz, nfc, viz, knob, call, system
     case bruce(String), appStore
 }
 
@@ -37,6 +37,22 @@ struct HomeView: View {
             }
             Footnote("Bruce's own apps run on the T-Embed. Here you get their live menus and a remote knob.")
             Rows {
+                NavigationLink(value: HomeRoute.system) {
+                    HStack(spacing: 12) {
+                        IconSquare(symbol: "gauge.with.dots.needle.67percent", color: Color(hex: "#5ac8fa"))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("System Monitor")
+                            Text(systemSubtitle).font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(Color.elMute).font(.footnote.weight(.bold))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                RowDivider()
                 NavigationLink(value: HomeRoute.settings) {
                     HStack(spacing: 12) {
                         IconSquare(symbol: "gearshape.fill", color: Color(hex: "#636366"))
@@ -82,10 +98,18 @@ struct HomeView: View {
             case .viz: VisualizerView()
             case .knob: KnobView()
             case .call: FakeCallView()
+            case .system: SystemMonitorView()
             case .bruce(let name): BruceAppView(app: BruceApp.catalog.first { $0.name == name })
             case .appStore: BruceAppView(app: nil, appStore: true)
             }
         }
+    }
+
+    private var systemSubtitle: String {
+        guard let s = model.sysSnapshot, model.isConnected else { return "RAM, CPU, storage, tasks · live" }
+        var p = ["RAM \(SysFormat.bytes(s.internalFree)) free"]
+        if let c = s.cpuLoad { p.append("CPU \(SysFormat.percent(c))") }
+        return p.joined(separator: " · ")
     }
 
     private var statusText: String {

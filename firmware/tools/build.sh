@@ -3,6 +3,8 @@
 #   tools/build.sh            build + merge + copy into webflasher/firmware/
 #   tools/build.sh --no-build only merge/copy the last build
 #   tools/build.sh --serve    also serve webflasher/ on http://localhost:8000
+# Env overrides (used by test/build.sh): EL_WEB_DIR (output folder), EL_BIN_NAME (merged image name),
+# EL_MANIFEST_NAME (name shown by the web flasher).
 # Never flashes anything.
 set -euo pipefail
 
@@ -10,9 +12,9 @@ ENV=lilygo-t-embed-cc1101
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 BRUCE="$HERE/bruce"
 PIO="$HERE/.venv/bin/pio"
-WEB="$HERE/webflasher"
+WEB="${EL_WEB_DIR:-$HERE/webflasher}"
 BUILD="$BRUCE/.pio/build/$ENV"
-OUT_NAME="Bruce-EmbedLink-$ENV.bin"
+OUT_NAME="${EL_BIN_NAME:-Bruce-EmbedLink-$ENV.bin}"
 
 if [[ ! -x "$PIO" ]]; then
   python3 -m venv "$HERE/.venv"
@@ -54,7 +56,7 @@ cp "$MERGED" "$WEB/firmware/$OUT_NAME"
 VERSION="$(cd "$BRUCE" && git describe --tags --always 2>/dev/null || echo dev)+embedlink-$(cd "$BRUCE" && git rev-parse --short HEAD)"
 cat > "$WEB/manifest.json" <<JSON
 {
-  "name": "Bruce + EmbedLink (T-Embed CC1101)",
+  "name": "${EL_MANIFEST_NAME:-Bruce + EmbedLink (T-Embed CC1101)}",
   "version": "$VERSION",
   "new_install_prompt_erase": true,
   "builds": [

@@ -1,0 +1,1058 @@
+From 5367997a3bb8208c8bd95ca6cb31a9c80b2afdb8 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 15:26:47 +0100
+Subject: [PATCH 1/2] EmbedLink dev: NimBLE host pools + JSON in PSRAM, ANCS
+ stack in PSRAM, LE DLE, coalesced shell output, faster menuEscape, sys/top
+ system monitor
+
+---
+ .../lilygo-t-embed-cc1101.ini                 |   3 +
+ src/modules/iphone/el_ancs.cpp                |  41 ++-
+ src/modules/iphone/el_apps.cpp                |   8 +-
+ src/modules/iphone/el_finder.cpp              |   6 +-
+ src/modules/iphone/el_gps.cpp                 |  19 +-
+ src/modules/iphone/el_internal.h              |  26 ++
+ src/modules/iphone/el_link.cpp                |  57 +++-
+ src/modules/iphone/el_mem.cpp                 |  80 ++++++
+ src/modules/iphone/el_misc.cpp                |   8 +-
+ src/modules/iphone/el_phonefs.cpp             |   4 +-
+ src/modules/iphone/el_proto.cpp               |  45 +--
+ src/modules/iphone/el_shell.cpp               |  15 +-
+ src/modules/iphone/el_sys.cpp                 | 262 ++++++++++++++++++
+ 13 files changed, 514 insertions(+), 60 deletions(-)
+ create mode 100644 src/modules/iphone/el_mem.cpp
+ create mode 100644 src/modules/iphone/el_sys.cpp
+
+diff --git a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+index 7c4e7035..cb811cb6 100644
+--- a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
++++ b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+@@ -30,6 +30,9 @@ build_flags =
+ 	-DUSB_as_HID=1  ; Board can act as a USB HID device (BadUSB/ducky typer, U2F, clicker)
+ 
+ 	-DEMBEDLINK=1  ; EmbedLink: iPhone add-on (src/modules/iphone, iPhone main-menu entry)
++	; EmbedLink: NimBLE host pools in PSRAM (wrappers in src/modules/iphone/el_mem.cpp; drop both lines with -DEMBEDLINK)
++	-Wl,--wrap=nimble_platform_mem_malloc
++	-Wl,--wrap=nimble_platform_mem_calloc
+ 
+ 	; ==================== Library Flags ====================
+ 
+diff --git a/src/modules/iphone/el_ancs.cpp b/src/modules/iphone/el_ancs.cpp
+index 79f1f036..e747213a 100644
+--- a/src/modules/iphone/el_ancs.cpp
++++ b/src/modules/iphone/el_ancs.cpp
+@@ -20,7 +20,8 @@ static const char *ANCS_DS = "22EAC6E9-24D6-4BB5-BE44-B36ACE7C7BFB";
+ static const char *AMS_SVC = "89D3502B-0F36-433A-8EF4-C502AD55F8DC";
+ static const char *AMS_EU = "2F7CABCE-808D-411F-9A0C-BB92BA96C102";
+ 
+-static TaskHandle_t s_task = nullptr;
++static TaskHandle_t s_task = nullptr;    // persistent worker (EmbedLink dev: stack in PSRAM)
++static volatile bool s_active = false;    // a session runs on the current connection
+ static volatile bool s_stop = false;
+ static QueueHandle_t s_q = nullptr; // uint32 UIDs to fetch; 0xFFFFFFFF.. = control
+ static SemaphoreHandle_t s_mtx = nullptr;
+@@ -167,7 +168,7 @@ static void applyCts(NimBLERemoteService *cts) {
+     updateTimeStr(rtc.getTimeStruct());
+ }
+ 
+-static void ancsTask(void *) {
++static void ancsSession() {
+     vTaskDelay(pdMS_TO_TICKS(600)); // let iOS finish its own discovery first
+     NimBLEServer *srv = NimBLEDevice::getServer();
+     NimBLEClient *cl = srv ? srv->getClient(connHandle()) : nullptr;
+@@ -222,8 +223,16 @@ static void ancsTask(void *) {
+         vTaskDelay(pdMS_TO_TICKS(30));
+     }
+     s_cp = nullptr;
+-    s_task = nullptr;
+-    vTaskDelete(nullptr);
++}
++
++// One task for the whole uptime: no flash access in here, so its stack can live in PSRAM, and it is
++// never deleted (a caps-allocated stack must not be freed by a self-deleting task).
++static void ancsTask(void *) {
++    for (;;) {
++        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
++        ancsSession();
++        s_active = false;
++    }
+ }
+ 
+ static volatile bool s_startReq = false;
+@@ -231,8 +240,8 @@ void ancsStart() { s_startReq = true; } // called from the NimBLE host task: no
+ 
+ // Called from the link worker loop.
+ void ancsPoll() {
+-    if (s_task && !connected()) s_stop = true;
+-    if (!s_startReq || s_task || !connected()) return;
++    if (s_active && !connected()) s_stop = true;
++    if (!s_startReq || s_active || !connected()) return;
+     s_startReq = false;
+     if (!s_q) s_q = xQueueCreate(24, sizeof(CpCmd));
+     xQueueReset(s_q);
+@@ -241,17 +250,31 @@ void ancsPoll() {
+     s_list.clear();
+     s_ds.clear();
+     unlock();
+-    xTaskCreatePinnedToCore(ancsTask, "embedlinkAncs", 4096, nullptr, 1, &s_task, 0); // ~2 KB used
++    if (!s_task &&
++        xTaskCreatePinnedToCoreWithCaps(ancsTask, "embedlinkAncs", 4096, nullptr, 1, &s_task, 0,
++                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
++        xTaskCreatePinnedToCore(ancsTask, "embedlinkAncs", 4096, nullptr, 1, &s_task, 0); // ~2 KB used
++    if (!s_task) return;
++    s_active = true;
++    xTaskNotifyGive(s_task);
+ }
+ 
+ void ancsStop() {
+     s_stop = true;
+     uint32_t t0 = millis();
+-    while (s_task && millis() - t0 < 1500) vTaskDelay(pdMS_TO_TICKS(20));
++    while (s_active && millis() - t0 < 1500) vTaskDelay(pdMS_TO_TICKS(20));
+ }
+ 
+ void ctsSyncNow() { s_ctsPending = true; }
+ 
++bool ancsActive() { return s_active && s_cp != nullptr; }
++int ancsCount() {
++    lock();
++    int n = s_list.size();
++    unlock();
++    return n;
++}
++
+ std::vector<Notif> notifications() {
+     lock();
+     std::vector<Notif> v;
+@@ -262,7 +285,7 @@ std::vector<Notif> notifications() {
+ }
+ 
+ bool dismissNotification(uint32_t uid) {
+-    if (!s_q || !s_task) return false;
++    if (!s_q || !s_active) return false;
+     CpCmd c{uid, 1};
+     lock();
+     for (size_t i = 0; i < s_list.size(); i++)
+diff --git a/src/modules/iphone/el_apps.cpp b/src/modules/iphone/el_apps.cpp
+index b1b6c7d8..03ce3bd3 100644
+--- a/src/modules/iphone/el_apps.cpp
++++ b/src/modules/iphone/el_apps.cpp
+@@ -345,7 +345,7 @@ void appVisualizer() {
+             if (on) {
+                 phone = linkReady();
+                 if (phone) {
+-                    JsonDocument d;
++                    Doc d;
+                     d["t"] = "viz";
+                     d["on"] = true;
+                     send(d);
+@@ -354,7 +354,7 @@ void appVisualizer() {
+                 clearBody();
+             } else {
+                 if (phone) {
+-                    JsonDocument d;
++                    Doc d;
+                     d["t"] = "viz";
+                     d["on"] = false;
+                     send(d);
+@@ -424,7 +424,7 @@ void appVisualizer() {
+         }
+     }
+     if (on && phone) {
+-        JsonDocument d;
++        Doc d;
+         d["t"] = "viz";
+         d["on"] = false;
+         send(d);
+@@ -515,7 +515,7 @@ void appFakeCall() {
+         }
+         if (check(SelPress)) {
+             if (needLink()) {
+-                JsonDocument d;
++                Doc d;
+                 d["t"] = "fakecall";
+                 d["name"] = names[idx];
+                 d["delay"] = 3;
+diff --git a/src/modules/iphone/el_finder.cpp b/src/modules/iphone/el_finder.cpp
+index 5024492c..b1712d22 100644
+--- a/src/modules/iphone/el_finder.cpp
++++ b/src/modules/iphone/el_finder.cpp
+@@ -61,7 +61,7 @@ class ScanCb : public NimBLEScanCallbacks {
+             }
+             if (s_lastAdvSent < 10) {
+                 s_lastAdvSent++;
+-                JsonDocument a;
++                Doc a;
+                 a["t"] = "adv";
+                 a["mac"] = mac;
+                 a["name"] = name;
+@@ -71,7 +71,7 @@ class ScanCb : public NimBLEScanCallbacks {
+         }
+         if (s_phoneTrackId && mac == s_phoneTrack && now - s_lastRssiSent >= 250) {
+             s_lastRssiSent = now;
+-            JsonDocument a;
++            Doc a;
+             a["t"] = "rssi";
+             a["mac"] = mac;
+             a["rssi"] = r;
+@@ -83,7 +83,7 @@ class ScanCb : public NimBLEScanCallbacks {
+         if (s_phoneScanId) {
+             uint32_t id = s_phoneScanId;
+             s_phoneScanId = 0;
+-            JsonDocument d;
++            Doc d;
+             d["count"] = (uint32_t)s_devs.size();
+             replyOk(id, d);
+         }
+diff --git a/src/modules/iphone/el_gps.cpp b/src/modules/iphone/el_gps.cpp
+index 8eb03824..9188493c 100644
+--- a/src/modules/iphone/el_gps.cpp
++++ b/src/modules/iphone/el_gps.cpp
+@@ -100,7 +100,7 @@ Fix lastFix() {
+ void gpsWant(bool on) {
+     s_want = on;
+     if (!on) nmeaClear();
+-    JsonDocument d;
++    Doc d;
+     d["t"] = "gps.want";
+     d["on"] = on;
+     send(d);
+@@ -139,7 +139,7 @@ void nmeaClear() {
+ 
+ void wdNet(const String &bssid, const String &ssid, const String &sec, int ch, int rssi, double lat, double lon) {
+     if (!linkReady()) return;
+-    JsonDocument d;
++    Doc d;
+     d["t"] = "wd.net";
+     d["bssid"] = bssid;
+     d["ssid"] = ssid;
+@@ -150,9 +150,22 @@ void wdNet(const String &bssid, const String &ssid, const String &sec, int ch, i
+     d["lon"] = lon;
+     send(d);
+ }
++static volatile bool s_wdOn = false;
++static String s_wdMode;
++static volatile int s_wdCount = 0;
++bool wdActive(String *mode, int *count) {
++    if (mode) *mode = s_wdMode;
++    if (count) *count = s_wdCount;
++    return s_wdOn;
++}
++bool gpsWanted() { return s_want; }
++
+ void wdState(bool on, const String &mode, int count) {
++    s_wdOn = on; // remembered for the system monitor even without a phone
++    s_wdMode = mode;
++    s_wdCount = count;
+     if (!linkReady()) return;
+-    JsonDocument d;
++    Doc d;
+     d["t"] = "wd.state";
+     d["on"] = on;
+     d["mode"] = mode;
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index 9d87fbdb..c59afb85 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -5,6 +5,31 @@
+ 
+ namespace EL {
+ 
++// el_mem.cpp
++ArduinoJson::Allocator *psramJson();
++void nimbleMemStats(uint32_t &psram, uint32_t &internal, uint32_t &calls);
++// A JsonDocument whose pools live in PSRAM (see el_mem.cpp). Use it for every EmbedLink message.
++struct Doc : JsonDocument {
++    Doc() : JsonDocument(psramJson()) {}
++};
++
++// el_sys.cpp: system monitor (`sys` message, `top` shell command)
++void sysReport(JsonObject o, bool tasks);
++String topText();
++
++// link counters (el_link.cpp)
++struct LinkStats {
++    uint32_t txBytes, rxBytes, txMsgs, rxMsgs, txFail, connAt;
++};
++LinkStats linkStats();
++
++// service state for the monitor
++bool ancsActive();
++int ancsCount();
++bool gpsWanted();
++bool vizActive();
++bool wdActive(String *mode = nullptr, int *count = nullptr);
++
+ // el_link.cpp
+ using StreamFn = std::function<bool(JsonDocument &)>; // returns true when the stream is finished
+ void registerStream(uint32_t id, StreamFn fn);
+@@ -17,6 +42,7 @@ uint16_t connHandle();
+ void startSecurityIfNeeded();
+ void markHello();
+ bool wanted();
++bool sendRaw(const char *json, size_t len); // one JSON line (without '\n') from a buffer
+ 
+ // el_proto.cpp
+ void dispatch(JsonDocument &doc, const String &line); // quick, called from the link worker
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index b0ba9262..7951393f 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -65,6 +65,9 @@ static std::vector<Pending> s_pending;
+ static std::map<uint32_t, StreamFn> s_streams;
+ 
+ static String s_screen = "Main Menu";
++static LinkStats s_stats = {};
++
++LinkStats linkStats() { return s_stats; }
+ 
+ Config &cfg() { return s_cfg; }
+ 
+@@ -133,7 +136,7 @@ void loadCfg() {
+     if (!LittleFS.exists(EL_CFG_PATH)) return;
+     File f = LittleFS.open(EL_CFG_PATH, FILE_READ);
+     if (!f) return;
+-    JsonDocument d;
++    Doc d;
+     if (deserializeJson(d, f) == DeserializationError::Ok) {
+         s_cfg.autostart = d["autostart"] | s_cfg.autostart;
+         s_cfg.storageDefault = d["storage"] | s_cfg.storageDefault.c_str();
+@@ -147,7 +150,7 @@ void loadCfg() {
+     f.close();
+ }
+ void saveCfg() {
+-    JsonDocument d;
++    Doc d;
+     d["autostart"] = s_cfg.autostart;
+     d["storage"] = s_cfg.storageDefault;
+     d["gpsPhone"] = s_cfg.gpsPhone;
+@@ -173,20 +176,38 @@ static bool notifyChunked(const uint8_t *data, size_t len) {
+         size_t n = min(chunk, len - off);
+         ok = bleNotifyRetry(s_tx, data + off, n, 40);
+     }
++    if (ok) {
++        s_stats.txBytes += len;
++        s_stats.txMsgs++;
++    } else s_stats.txFail++;
+     xSemaphoreGive(s_txMtx);
+     return ok;
+ }
+ 
+-bool sendLine(const String &line) {
+-    String l = line;
+-    l += '\n';
+-    return notifyChunked(reinterpret_cast<const uint8_t *>(l.c_str()), l.length());
++// EmbedLink dev: lines are assembled in one PSRAM buffer (JSON + '\n') instead of growing Strings on
++// the internal heap for every message.
++bool sendRaw(const char *json, size_t len) {
++    char *b = (char *)psAlloc(len + 1);
++    if (!b) return false;
++    memcpy(b, json, len);
++    b[len] = '\n';
++    bool ok = notifyChunked(reinterpret_cast<const uint8_t *>(b), len + 1);
++    free(b);
++    return ok;
+ }
+ 
++bool sendLine(const String &line) { return sendRaw(line.c_str(), line.length()); }
++
+ bool send(JsonDocument &doc) {
+-    String s;
+-    serializeJson(doc, s);
+-    return sendLine(s);
++    if (!s_running || !s_subscribed) return false; // don't serialize for nobody
++    size_t n = measureJson(doc);
++    char *b = (char *)psAlloc(n + 2);
++    if (!b) return false;
++    serializeJson(doc, b, n + 1);
++    b[n] = '\n';
++    bool ok = notifyChunked(reinterpret_cast<const uint8_t *>(b), n + 1);
++    free(b);
++    return ok;
+ }
+ 
+ uint32_t nextId() {
+@@ -197,7 +218,7 @@ uint32_t nextId() {
+ }
+ 
+ bool replyOk(uint32_t id) {
+-    JsonDocument d;
++    Doc d;
+     return replyOk(id, d);
+ }
+ bool replyOk(uint32_t id, JsonDocument &extra) {
+@@ -206,7 +227,7 @@ bool replyOk(uint32_t id, JsonDocument &extra) {
+     return send(extra);
+ }
+ bool replyErr(uint32_t id, const char *code, const String &msg) {
+-    JsonDocument d;
++    Doc d;
+     d["t"] = "err";
+     d["id"] = id;
+     d["code"] = code;
+@@ -289,14 +310,15 @@ static bool routeStream(JsonDocument &doc) {
+ 
+ // ------------------------------------------------------------------ RX / worker
+ static void handleLine(const String &line) {
+-    JsonDocument doc;
++    s_stats.rxMsgs++;
++    Doc doc;
+     DeserializationError e = deserializeJson(doc, line);
+     if (e || !doc.is<JsonObject>()) {
+         // Not JSON: keep the stock BLE API behaviour and treat it as a CLI line.
+         String l = line;
+         l.trim();
+         if (l.length()) {
+-            JsonDocument j;
++            Doc j;
+             j["t"] = "sh";
+             j["id"] = 0;
+             j["line"] = l;
+@@ -366,7 +388,7 @@ static void jobTask(void *) {
+     JobMsg m;
+     for (;;) {
+         if (xQueueReceive(s_jobQ, &m, portMAX_DELAY) != pdTRUE) continue;
+-        JsonDocument doc;
++        Doc doc;
+         if (deserializeJson(doc, m.line) == DeserializationError::Ok) runJob(doc);
+         free(m.line);
+     }
+@@ -375,7 +397,7 @@ void queueJob(const String &line) {
+     if (!s_jobQ) return;
+     JobMsg m{strdup(line.c_str())};
+     if (xQueueSend(s_jobQ, &m, 0) != pdTRUE) {
+-        JsonDocument d;
++        Doc d;
+         deserializeJson(d, m.line);
+         uint32_t id = d["id"] | 0u;
+         free(m.line);
+@@ -392,6 +414,10 @@ class ServerCb : public NimBLEServerCallbacks {
+         s_peer = ci.getIdAddress().toString().c_str();
+         // 15..30 ms, within Apple's accessory design guidelines
+         srv->updateConnParams(ci.getConnHandle(), 12, 24, 0, 400);
++        // EmbedLink dev: LE Data Length Extension, so a 244-byte notification is one link-layer packet
++        // instead of ~10 x 27-byte fragments (iOS accepts it; harmless if the phone declines).
++        ble_gap_set_data_len(ci.getConnHandle(), 251, 2120);
++        s_stats.connAt = millis();
+         NimBLEDevice::startSecurity(ci.getConnHandle());
+     }
+     void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int) override {
+@@ -434,6 +460,7 @@ class NusCb : public NimBLECharacteristicCallbacks {
+             Serial.println("[EmbedLink] killswitch: rebooting");
+             esp_restart();
+         }
++        s_stats.rxBytes += v.size();
+         xSemaphoreTake(s_rxMtx, portMAX_DELAY);
+         s_rxBuf.append(v);
+         xSemaphoreGive(s_rxMtx);
+diff --git a/src/modules/iphone/el_mem.cpp b/src/modules/iphone/el_mem.cpp
+new file mode 100644
+index 00000000..6188698a
+--- /dev/null
++++ b/src/modules/iphone/el_mem.cpp
+@@ -0,0 +1,80 @@
++// EmbedLink: memory placement (dev / optimization branch).
++//
++// 1. NimBLE host pools -> PSRAM.
++//    The NimBLE-Arduino host allocates all of its pools (HCI ACL/event buffers, msys mbufs, ATT/GATT
++//    tables) through nimble_platform_mem_malloc/calloc. The framework's precompiled sdkconfig.h defines
++//    CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL, which that allocator checks first, so a
++//    -DCONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL build flag can never take effect (session 4 tried it).
++//    The board ini links with -Wl,--wrap for both functions instead; these wrappers try PSRAM first and
++//    fall back to the stock internal allocation. The controller (libbtdm) is untouched. ESP-IDF supports
++//    PSRAM for the NimBLE host on the S3 (BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL): host<->controller traffic
++//    is copied over VHCI, nothing here is DMA'd.
++//    This applies to every NimBLE user (stock BLE features included): same behaviour, more internal RAM.
++//
++// 2. EmbedLink's own JSON documents -> PSRAM (Doc in el_internal.h), so message traffic stops churning
++//    and fragmenting the internal heap that Wi-Fi and the BT controller need.
++#ifdef EMBEDLINK
++#include "el_internal.h"
++#include <esp_heap_caps.h>
++
++static volatile uint32_t s_nbPs = 0, s_nbInt = 0, s_nbCalls = 0;
++
++extern "C" {
++void *__real_nimble_platform_mem_malloc(size_t size);
++void *__real_nimble_platform_mem_calloc(size_t n, size_t size);
++
++__attribute__((used)) void *__wrap_nimble_platform_mem_malloc(size_t size) {
++    s_nbCalls++;
++    void *p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    if (p) {
++        s_nbPs += size;
++        return p;
++    }
++    p = __real_nimble_platform_mem_malloc(size);
++    if (p) s_nbInt += size;
++    return p;
++}
++
++__attribute__((used)) void *__wrap_nimble_platform_mem_calloc(size_t n, size_t size) {
++    s_nbCalls++;
++    void *p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    if (p) {
++        s_nbPs += n * size;
++        return p;
++    }
++    p = __real_nimble_platform_mem_calloc(n, size);
++    if (p) s_nbInt += n * size;
++    return p;
++}
++}
++
++namespace EL {
++
++// Cumulative bytes NimBLE asked for since boot (pools are re-allocated on every link start), split by
++// where they landed. psram > 0 proves the --wrap is active.
++void nimbleMemStats(uint32_t &psram, uint32_t &internal, uint32_t &calls) {
++    psram = s_nbPs;
++    internal = s_nbInt;
++    calls = s_nbCalls;
++}
++
++class PsramAllocator : public ArduinoJson::Allocator {
++public:
++    void *allocate(size_t n) override {
++        void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++        return p ? p : malloc(n);
++    }
++    void deallocate(void *p) override { heap_caps_free(p); }
++    void *reallocate(void *p, size_t n) override {
++        void *q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++        return q ? q : realloc(p, n);
++    }
++};
++
++ArduinoJson::Allocator *psramJson() {
++    static PsramAllocator a;
++    return &a;
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_misc.cpp b/src/modules/iphone/el_misc.cpp
+index 131e7dd3..f4236191 100644
+--- a/src/modules/iphone/el_misc.cpp
++++ b/src/modules/iphone/el_misc.cpp
+@@ -32,6 +32,8 @@ void vizFeed(JsonDocument &d) {
+     s_vizAt = millis();
+ }
+ 
++bool vizActive() { return s_vizAt && millis() - s_vizAt < 1000; }
++
+ bool vizFrame(uint8_t levels[8], bool &beat, uint32_t maxAgeMs) {
+     if (!s_vizAt || millis() - s_vizAt > maxAgeMs) return false;
+     memcpy(levels, s_viz, 8);
+@@ -143,11 +145,13 @@ bool menuLive() { return s_menuTick && millis() - s_menuTick < 400; }
+ 
+ // A feature is on screen: press Back until a menu shows again (0 = a menu is on screen).
+ int menuEscape(String &err) {
++    // EmbedLink dev: one Back press per 450 ms as before, but notice the menu within ~30 ms of it
++    // reappearing instead of always sleeping the full 450 ms (faster wd.stop / menurun from a feature).
+     for (int i = 0; i < 8 && !menuLive(); i++) {
+         EscPress = true;
+         AnyKeyPress = true;
+         SerialCmdPress = true;
+-        vTaskDelay(pdMS_TO_TICKS(450));
++        for (int w = 0; w < 15 && !menuLive(); w++) vTaskDelay(pdMS_TO_TICKS(30));
+     }
+     if (menuLive()) return 0;
+     err = "the feature on screen didn't close";
+@@ -257,7 +261,7 @@ bool alarmActive() { return s_alarm; }
+ void setAlarm(bool on, bool fromPhone) {
+     s_alarm = on;
+     if (!fromPhone) {
+-        JsonDocument d;
++        Doc d;
+         d["t"] = "alarm";
+         d["on"] = on;
+         if (on) d["sound"] = cfg().alarmSound;
+diff --git a/src/modules/iphone/el_phonefs.cpp b/src/modules/iphone/el_phonefs.cpp
+index 57c050b8..21b8fc41 100644
+--- a/src/modules/iphone/el_phonefs.cpp
++++ b/src/modules/iphone/el_phonefs.cpp
+@@ -176,7 +176,7 @@ static bool download(const String &path, uint8_t *&data, size_t &len) {
+         }
+         return false; // "ok" ack before the stream: keep waiting
+     });
+-    JsonDocument req;
++    Doc req;
+     req["t"] = "fs.get";
+     req["id"] = id;
+     req["path"] = phoneUri(path);
+@@ -212,7 +212,7 @@ static bool upload(const String &path, const uint8_t *data, size_t len) {
+     uint32_t seq = 0;
+     for (size_t off = 0; off < len; off += 180) {
+         size_t n = min((size_t)180, len - off);
+-        JsonDocument c;
++        Doc c;
+         c["t"] = "fs.chunk";
+         c["id"] = id;
+         c["seq"] = seq++;
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index 335a9a61..66d0f292 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -113,7 +113,7 @@ static void uploadEnd(JsonDocument &d) {
+         replyErr(id, "crc", "got " + crcHex(s_up.crc));
+         return;
+     }
+-    JsonDocument r;
++    Doc r;
+     r["size"] = s_up.got;
+     replyOk(id, r);
+ }
+@@ -190,7 +190,7 @@ static void cfgSet(JsonDocument &d) {
+ static void hello(JsonDocument &d) {
+     uint32_t id = d["id"] | 0u;
+     markHello();
+-    JsonDocument r;
++    Doc r;
+     r["fw"] = String("Bruce ") + BRUCE_VERSION + "+embedlink " + EMBEDLINK_VERSION;
+     r["board"] = "T-Embed CC1101";
+     r["proto"] = EMBEDLINK_PROTO;
+@@ -222,12 +222,18 @@ void dispatch(JsonDocument &d, const String &line) {
+     if (t == "time.sync") return timeSync(d);
+     if (t == "cfg.set") return cfgSet(d);
+     if (t == "cfg.get") {
+-        JsonDocument r;
++        Doc r;
+         cfgToJson(r["cfg"].to<JsonObject>());
+         replyOk(id, r);
+         return;
+     }
+     if (t == "gps") return gpsFeed(d);
++    if (t == "sys") { // EmbedLink dev: system monitor snapshot (PROTOCOL proposals, "sys")
++        Doc r;
++        sysReport(r.to<JsonObject>(), d["tasks"] | true);
++        replyOk(id, r);
++        return;
++    }
+     if (t == "viz.f" || t == "viz") return vizFeed(d);
+     if (t == "alarm") {
+         setAlarm(d["on"] | false, true);
+@@ -325,7 +331,7 @@ static void jobIrRx(JsonDocument &d, uint32_t id) {
+     int a = txt.indexOf("address: "), c = txt.indexOf("command: ");
+     if (a >= 0) meta += " a=0x" + txt.substring(a + 9, a + 11);
+     if (c >= 0) meta += " c=0x" + txt.substring(c + 9, c + 11);
+-    JsonDocument cap;
++    Doc cap;
+     cap["t"] = "cap";
+     cap["id"] = id;
+     cap["kind"] = "ir";
+@@ -342,7 +348,7 @@ static void jobSubRx(JsonDocument &d, uint32_t id) {
+     int timeout = d["timeout"] | 10;
+     String txt = rfReceiveSignal(f, timeout, raw, true);
+     if (!txt.length()) return (void)replyErr(id, "timeout");
+-    JsonDocument cap;
++    Doc cap;
+     cap["t"] = "cap";
+     cap["id"] = id;
+     cap["kind"] = "sub";
+@@ -397,7 +403,7 @@ static void jobNfcRead(JsonDocument &d, uint32_t id) {
+                   "\nATQA: " + atqa + "\nPages total: " + pages + "\n";
+     int ds = out.indexOf("--- data ---\n"), de = out.indexOf("------------");
+     if (ds >= 0 && de > ds) file += out.substring(ds + 13, de);
+-    JsonDocument cap;
++    Doc cap;
+     cap["t"] = "cap";
+     cap["id"] = id;
+     cap["kind"] = "nfc";
+@@ -433,7 +439,7 @@ static void jobFsLs(JsonDocument &d, uint32_t id) {
+     if (!fs) return (void)replyErr(id, "no_hw");
+     File dir = fs->open(rel);
+     if (!dir || !dir.isDirectory()) return (void)replyErr(id, "no_file", path);
+-    JsonDocument r;
++    Doc r;
+     JsonArray a = r["files"].to<JsonArray>();
+     int n = 0;
+     for (File f = dir.openNextFile(); f && n < 64; f = dir.openNextFile(), n++) {
+@@ -461,7 +467,7 @@ static void jobFsGet(JsonDocument &d, uint32_t id) {
+         if (!n) break;
+         crc = crc32Update(crc, buf, n);
+         total += n;
+-        JsonDocument c;
++        Doc c;
+         c["t"] = "fs.chunk";
+         c["id"] = id;
+         c["seq"] = seq++;
+@@ -472,7 +478,7 @@ static void jobFsGet(JsonDocument &d, uint32_t id) {
+         }
+     }
+     f.close();
+-    JsonDocument e;
++    Doc e;
+     e["t"] = "fs.end";
+     e["id"] = id;
+     e["size"] = total;
+@@ -490,13 +496,13 @@ void runJob(JsonDocument &d) {
+             return;
+         }
+         int code = shellRun(line, [id](const String &s) {
+-            JsonDocument o;
++            Doc o;
+             o["t"] = "sh.out";
+             o["id"] = id;
+             o["data"] = s;
+             send(o);
+         });
+-        JsonDocument e;
++        Doc e;
+         e["t"] = "sh.end";
+         e["id"] = id;
+         e["code"] = code;
+@@ -554,28 +560,27 @@ void tick() {
+     uint32_t now = millis();
+     if (now - s_lastStatus >= 1000) {
+         s_lastStatus = now;
+-        JsonDocument s;
+-        s["t"] = "status";
+         int b = getBattery();
+-        s["batt"] = b;
+-        s["heap"] = (uint32_t)ESP.getFreeHeap();
+-        s["screen"] = screenName();
+-        String line;
+-        serializeJson(s, line);
+         // heap changes constantly; only resend when battery/screen changed or every 30 s
++        // (EmbedLink dev: the JSON is only built when it is actually sent)
+         String key = String(b) + "|" + screenName();
+         static uint32_t lastForced = 0;
+         if (key != s_lastStatusLine || now - lastForced > 30000) {
+             s_lastStatusLine = key;
+             lastForced = now;
+-            sendLine(line);
++            Doc s;
++            s["t"] = "status";
++            s["batt"] = b;
++            s["heap"] = (uint32_t)ESP.getFreeHeap();
++            s["screen"] = screenName();
++            send(s);
+         }
+     }
+     if (cfg().leashOn && now - s_lastLeash >= 3000) {
+         int r = rssi();
+         if (r != 0 && r < leashThreshold(cfg().leashM)) {
+             s_lastLeash = now;
+-            JsonDocument l;
++            Doc l;
+             l["t"] = "leash";
+             l["rssi"] = r;
+             send(l);
+diff --git a/src/modules/iphone/el_shell.cpp b/src/modules/iphone/el_shell.cpp
+index ccfcb617..e47ee41c 100644
+--- a/src/modules/iphone/el_shell.cpp
++++ b/src/modules/iphone/el_shell.cpp
+@@ -47,13 +47,20 @@ public:
+     String readStringUntil(char) override { return ""; }
+ 
+ private:
++    // EmbedLink dev: coalesce output. A full line is sent at once only if nothing went out in the last
++    // 120 ms; otherwise lines pile up to ~200 bytes (one sh.out instead of one per line). The rest is
++    // flushed when the command ends, so nothing is lost.
+     size_t add(const String &s) {
+         buf += s;
+-        if (buf.length() >= 160 || buf.endsWith("\n")) flush();
++        if (buf.length() >= 200 || (buf.endsWith("\n") && millis() - last >= 120)) {
++            flush();
++            last = millis();
++        }
+         return s.length();
+     }
+     std::function<void(const String &)> out;
+     String buf;
++    uint32_t last = 0;
+ };
+ 
+ static SemaphoreHandle_t s_cliMtx = nullptr;
+@@ -212,6 +219,10 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+         out(memReport());
+         return 0;
+     }
++    if (cmd == "top") { // EmbedLink dev: task manager snapshot as text
++        out(topText());
++        return 0;
++    }
+     if (cmd == "menunav") {
+         // Phone remote: one knob/button press. Same flags as Bruce's `nav`, without its trailing
+         // optionsList(), which reads the UI thread's `options` from this task.
+@@ -240,7 +251,7 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+         return 1;
+     }
+     if (cmd == "help" && arg == "") {
+-        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu menusel menunav menurun meminfo\n"
++        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu menusel menunav menurun meminfo top\n"
+             "Paths: /littlefs/... /sd/...   Bruce commands follow:\n");
+     }
+ 
+diff --git a/src/modules/iphone/el_sys.cpp b/src/modules/iphone/el_sys.cpp
+new file mode 100644
+index 00000000..34b2d557
+--- /dev/null
++++ b/src/modules/iphone/el_sys.cpp
+@@ -0,0 +1,262 @@
++// EmbedLink: system monitor for the phone's task manager.
++//   P->D {"t":"sys","id":N[,"tasks":false]} -> ok with up/cpu/ram/fs/batt/link/tasks/svc (PROTOCOL proposals)
++//   shell `top`: the same snapshot as text (Terminal tab, or USB serial through the phone)
++// CPU figures come from FreeRTOS run-time stats (esp_timer based, compiled into the framework):
++// a task's CPU % is its run time since the previous snapshot, as % of one core; a core's load is
++// 100 % minus its idle task's share.
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os")
++#include "el_internal.h"
++#include "core/sd_functions.h"
++#include "core/utils.h" // getBattery
++#include <LittleFS.h>
++#include <NimBLEDevice.h>
++#include <SD.h>
++#include <WiFi.h>
++#include <esp_heap_caps.h>
++#include <esp_timer.h>
++#include <globals.h>
++
++namespace EL {
++
++struct TaskRow {
++    char name[configMAX_TASK_NAME_LEN + 1];
++    int8_t core; // -1 = either core
++    uint8_t prio;
++    char state;
++    uint32_t stackFree; // bytes never used (high-water mark)
++    float cpu;          // % of one core since the previous snapshot, -1 = not known yet
++};
++
++struct Prev {
++    TaskHandle_t h;
++    uint32_t rt;
++    float cpu;
++};
++
++static SemaphoreHandle_t s_mx = nullptr;
++static Prev s_prev[48];
++static int s_prevN = 0;
++static uint32_t s_prevT = 0;
++static float s_load[2] = {-1, -1};
++
++static char stateChar(eTaskState s) {
++    switch (s) {
++        case eRunning: return 'R';
++        case eReady: return 'Y';
++        case eBlocked: return 'B';
++        case eSuspended: return 'S';
++        default: return 'D';
++    }
++}
++
++// Fills `rows` (PSRAM, caller frees) and returns how many. Thread-safe.
++static int snapshot(TaskRow *&rows) {
++    if (!s_mx) s_mx = xSemaphoreCreateMutex();
++    xSemaphoreTake(s_mx, portMAX_DELAY);
++    UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
++    TaskStatus_t *ts = (TaskStatus_t *)psAlloc(cap * sizeof(TaskStatus_t));
++    rows = (TaskRow *)psAlloc(cap * sizeof(TaskRow));
++    if (!ts || !rows) {
++        free(ts);
++        free(rows);
++        rows = nullptr;
++        xSemaphoreGive(s_mx);
++        return 0;
++    }
++    uint32_t total = 0;
++    int n = uxTaskGetSystemState(ts, cap, &total);
++    uint32_t elapsed = total - s_prevT;
++    // Two snapshots closer than 200 ms (e.g. `top` right after a poll) reuse the last percentages.
++    bool fresh = s_prevT != 0 && elapsed >= 200000;
++    bool reuse = s_prevT != 0 && !fresh;
++    TaskHandle_t idle[2] = {xTaskGetIdleTaskHandleForCore(0), xTaskGetIdleTaskHandleForCore(1)};
++    Prev next[48];
++    int nextN = 0;
++    for (int i = 0; i < n; i++) {
++        TaskRow &r = rows[i];
++        strlcpy(r.name, ts[i].pcTaskName ? ts[i].pcTaskName : "?", sizeof(r.name));
++        r.core = ts[i].xCoreID == tskNO_AFFINITY ? -1 : (int8_t)ts[i].xCoreID;
++        r.prio = (uint8_t)ts[i].uxCurrentPriority;
++        r.state = stateChar(ts[i].eCurrentState);
++        r.stackFree = ts[i].usStackHighWaterMark; // bytes on ESP-IDF
++        r.cpu = -1;
++        const Prev *p = nullptr;
++        for (int k = 0; k < s_prevN; k++)
++            if (s_prev[k].h == ts[i].xHandle) p = &s_prev[k];
++        if (fresh && p) r.cpu = (ts[i].ulRunTimeCounter - p->rt) * 100.0f / elapsed;
++        else if (reuse && p) r.cpu = p->cpu;
++        if (r.cpu > 100) r.cpu = 100;
++        for (int c = 0; c < 2; c++)
++            if (ts[i].xHandle == idle[c] && r.cpu >= 0 && (fresh || reuse)) s_load[c] = 100 - r.cpu;
++        if (nextN < 48) next[nextN++] = {ts[i].xHandle, reuse && p ? p->rt : ts[i].ulRunTimeCounter, r.cpu};
++    }
++    if (!reuse) {
++        memcpy(s_prev, next, nextN * sizeof(Prev));
++        s_prevN = nextN;
++        s_prevT = total;
++    }
++    free(ts);
++    xSemaphoreGive(s_mx);
++    // busiest first, then by name
++    for (int i = 1; i < n; i++)
++        for (int j = i; j > 0 && (rows[j].cpu > rows[j - 1].cpu ||
++                                  (rows[j].cpu == rows[j - 1].cpu && strcmp(rows[j].name, rows[j - 1].name) < 0));
++             j--) {
++            TaskRow t = rows[j];
++            rows[j] = rows[j - 1];
++            rows[j - 1] = t;
++        }
++    return n;
++}
++
++static float round1(float v) { return roundf(v * 10) / 10; }
++
++static String linkState() {
++    if (linkReady()) return encrypted() ? "encrypted" : "connected";
++    if (paused()) return "paused";
++    if (running()) return connected() ? "connecting" : "advertising";
++    return "off";
++}
++
++static String wifiState() {
++    wifi_mode_t m = WiFi.getMode();
++    if (m == WIFI_MODE_NULL) return "";
++    if (WiFi.isConnected()) return "joined " + WiFi.localIP().toString();
++    if (m == WIFI_MODE_AP || m == WIFI_MODE_APSTA) return "access point";
++    return "on";
++}
++
++static void addSvc(JsonArray a, const char *name, bool on, const String &detail = "") {
++    JsonObject s = a.add<JsonObject>();
++    s["n"] = name;
++    s["on"] = on;
++    if (detail.length()) s["d"] = detail;
++}
++
++void sysReport(JsonObject o, bool withTasks) {
++    o["up"] = (uint32_t)(esp_timer_get_time() / 1000000ULL);
++    o["screen"] = screenName();
++    o["batt"] = getBattery();
++
++    TaskRow *rows = nullptr;
++    int n = snapshot(rows); // also refreshes the per-core load
++
++    JsonObject cpu = o["cpu"].to<JsonObject>();
++    cpu["mhz"] = getCpuFrequencyMhz();
++    JsonArray load = cpu["load"].to<JsonArray>();
++    for (int c = 0; c < 2; c++) load.add(s_load[c] < 0 ? -1.0f : round1(s_load[c]));
++    float t = temperatureRead();
++    if (!isnan(t)) cpu["temp"] = round1(t);
++
++    JsonObject ram = o["ram"].to<JsonObject>();
++    JsonArray in = ram["int"].to<JsonArray>();
++    in.add((uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
++    in.add((uint32_t)heap_caps_get_total_size(MALLOC_CAP_INTERNAL));
++    ram["intMin"] = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
++    ram["intBlk"] = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
++    ram["dma"] = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
++    JsonArray ps = ram["ps"].to<JsonArray>();
++    ps.add((uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
++    ps.add((uint32_t)heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
++    uint32_t nbPs, nbInt, nbCalls;
++    nimbleMemStats(nbPs, nbInt, nbCalls);
++    ram["blePs"] = nbPs; // NimBLE host bytes placed in PSRAM since boot (dev optimization)
++
++    JsonObject fs = o["fs"].to<JsonObject>();
++    JsonArray lf = fs["littlefs"].to<JsonArray>();
++    lf.add((uint32_t)LittleFS.usedBytes());
++    lf.add((uint32_t)LittleFS.totalBytes());
++    if (sdcardMounted) {
++        JsonArray sd = fs["sd"].to<JsonArray>();
++        sd.add((uint64_t)SD.usedBytes());
++        sd.add((uint64_t)SD.totalBytes());
++    } else fs["sd"] = nullptr;
++
++    JsonObject l = o["link"].to<JsonObject>();
++    LinkStats st = linkStats();
++    l["state"] = linkState();
++    l["rssi"] = rssi();
++    l["mtu"] = mtu();
++    l["enc"] = encrypted();
++    if (connected()) l["secs"] = (millis() - st.connAt) / 1000;
++    l["tx"] = st.txBytes;
++    l["rx"] = st.rxBytes;
++    l["txMsgs"] = st.txMsgs;
++    l["rxMsgs"] = st.rxMsgs;
++    l["txFail"] = st.txFail;
++
++    if (withTasks && rows) {
++        JsonArray ta = o["tasks"].to<JsonArray>();
++        for (int i = 0; i < n && i < 40; i++) {
++            JsonObject r = ta.add<JsonObject>();
++            r["n"] = rows[i].name;
++            r["c"] = rows[i].core;
++            r["p"] = rows[i].prio;
++            r["s"] = String(rows[i].state);
++            r["st"] = rows[i].stackFree;
++            r["cpu"] = rows[i].cpu < 0 ? -1.0f : round1(rows[i].cpu);
++        }
++    }
++    free(rows);
++
++    JsonArray sv = o["svc"].to<JsonArray>();
++    addSvc(sv, "Phone link", linkReady(), linkState());
++    addSvc(sv, "Notifications", ancsActive(), ancsActive() ? String(ancsCount()) + " on device" : "");
++    Fix f = lastFix();
++    addSvc(sv, "Phone GPS", gpsWanted(), f.valid ? String((millis() - f.rxMillis) / 1000) + " s since fix" : "");
++    String wdMode;
++    int wdCount = 0;
++    bool wd = wdActive(&wdMode, &wdCount);
++    addSvc(sv, "Wardriving", wd, wd ? wdMode + ", " + String(wdCount) + " found" : "");
++    addSvc(sv, "BT finder", finderScanning());
++    addSvc(sv, "Visualizer", vizActive());
++    addSvc(sv, "Find Phone", alarmActive());
++    addSvc(sv, "Dim mode", screenLocked());
++    String w = wifiState();
++    addSvc(sv, "Wi-Fi", w.length() > 0, w);
++    addSvc(sv, "WebUI", isWebUIActive);
++    addSvc(sv, "Bluetooth (Bruce)", NimBLEDevice::isInitialized() && !running());
++    addSvc(sv, "SD card", sdcardMounted);
++}
++
++static String kb(uint32_t b) {
++    if (b >= 1048576) return String(b / 1048576.0f, 1) + "M";
++    return String(b / 1024.0f, 1) + "K";
++}
++
++static String pad(String s, int w, bool right = false) {
++    while ((int)s.length() < w) s = right ? " " + s : s + " ";
++    return s;
++}
++
++String topText() {
++    Doc d;
++    JsonObject o = d.to<JsonObject>();
++    sysReport(o, true);
++    uint32_t up = o["up"];
++    String r = "up " + String(up / 3600) + "h" + pad(String((up / 60) % 60), 2, true) + "m  cpu " +
++               String((int)o["cpu"]["mhz"]) + " MHz  load";
++    for (JsonVariant v : o["cpu"]["load"].as<JsonArray>())
++        r += v.as<float>() < 0 ? String(" --") : " " + String(v.as<float>(), 0) + "%";
++    if (!o["cpu"]["temp"].isNull()) r += "  " + String(o["cpu"]["temp"].as<float>(), 1) + " C";
++    r += "\nram internal " + kb(o["ram"]["int"][0]) + " free of " + kb(o["ram"]["int"][1]) + " (min " +
++         kb(o["ram"]["intMin"]) + ", block " + kb(o["ram"]["intBlk"]) + ")  psram " + kb(o["ram"]["ps"][0]) +
++         " free\nlittlefs " + kb(o["fs"]["littlefs"][0]) + " of " + kb(o["fs"]["littlefs"][1]) + "  link " +
++         String((const char *)o["link"]["state"]) + "\n";
++    r += "TASK             CORE PRI S  STACK  CPU%\n";
++    for (JsonObject t : o["tasks"].as<JsonArray>()) {
++        int c = t["c"];
++        float cpu = t["cpu"];
++        r += pad(String((const char *)t["n"]), 17) + pad(c < 0 ? String("*") : String(c), 4, true) +
++             pad(String((int)t["p"]), 4, true) + " " + String((const char *)t["s"]) + pad(String((uint32_t)t["st"]), 7, true) +
++             pad(cpu < 0 ? String("--") : String(cpu, 1), 6, true) + "\n";
++    }
++    r += "services:";
++    for (JsonObject s : o["svc"].as<JsonArray>())
++        if (s["on"]) r += String(" ") + (const char *)s["n"];
++    return r + "\n";
++}
++
++} // namespace EL
++#endif
+-- 
+2.56.0
+

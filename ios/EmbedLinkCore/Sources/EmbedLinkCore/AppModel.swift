@@ -151,6 +151,17 @@ public final class AppModel {
     /// Feature last started on the T-Embed with `runBruce` (label path), until stopped.
     public internal(set) var bruceRun: [String]?
 
+    // MARK: system monitor (task manager)
+    public internal(set) var sysSnapshot: SystemSnapshot?
+    /// Last ~2 minutes for the charts.
+    public internal(set) var sysHistory: [SystemSample] = []
+    public internal(set) var sysError: String?
+    /// The firmware has no `sys` message: reduced view from `meminfo`.
+    public internal(set) var sysLegacy = false
+    public var sysTaskSort: SystemSnapshot.TaskSort = .cpu
+    /// Heap from the last `status` message.
+    public internal(set) var deviceHeap: Int?
+
     enum K {
         static let storage = "el.storage", keep = "el.keepAlive", sound = "el.alarmSound", customSound = "el.customSound", leash = "el.leash", leashM = "el.leashM"
         static let gps = "el.gpsPhone", wigle = "el.wigleToken", callName = "el.callName", nfcURL = "el.nfcURL", vizMode = "el.vizMode"
@@ -376,6 +387,9 @@ public final class AppModel {
         bruceMenu = nil
         bruceBusy = false
         screenOff = false  // the device turns its screen back on when the link drops
+        sysLegacy = false  // the next device may have a different firmware
+        sysSnapshot = nil
+        sysHistory = []
         if vizOn { stopViz(notify: false) }
         if wardrive.running { finishWardrive() }
         services.stopLocation()
@@ -478,7 +492,8 @@ public final class AppModel {
 
     func handle(_ e: DeviceEvent) {
         switch e {
-        case .status(let batt, _, let screen):
+        case .status(let batt, let heap, let screen):
+            if let heap { deviceHeap = heap }
             if let batt { battery = batt }
             if let screen { deviceScreen = screen }
         case .capture(let c):

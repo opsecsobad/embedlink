@@ -57,6 +57,8 @@ public final class DeviceLink {
     private var framer = LineFramer()
     private var nextID = 1
     private var pending: [Int: Pending] = [:]
+    /// Requests whose traffic stays out of the link log (1 Hz system-monitor polling).
+    private var quietIDs: Set<Int> = []
     private var deviceUploads: [Int: DeviceUpload] = [:]
     private var watchdog: Task<Void, Never>?
 
@@ -117,7 +119,7 @@ public final class DeviceLink {
             onLog?(.note, "dropped (not connected): \(m.type)")
             return
         }
-        onLog?(.toDevice, m.json)
+        if !(m.id.map(quietIDs.contains) ?? false) { onLog?(.toDevice, m.json) }
         transport.write(m.line)
     }
 
@@ -147,6 +149,15 @@ public final class DeviceLink {
     public func hello() async throws -> DeviceInfo {
         let r = try await request(Outgoing.hello(id: makeID()), timeout: 6)
         return DeviceInfo(helloReply: r)
+    }
+
+    /// System monitor snapshot (`sys`, PROTOCOL proposals). Older firmware throws `.remote(code: "unknown_type")`.
+    public func systemInfo(tasks: Bool = true) async throws -> SystemSnapshot {
+        let id = makeID()
+        quietIDs.insert(id)
+        defer { quietIDs.remove(id) }
+        let r = try await request(Message("sys", id: id, ["tasks": .bool(tasks)]), timeout: 4)
+        return SystemSnapshot(sysReply: r)
     }
 
     /// Runs a shell line; streams `sh.out` data; returns the exit code from `sh.end`.
@@ -235,7 +246,7 @@ public final class DeviceLink {
             onLog?(.note, "bad line: \(error)")
             return
         }
-        if m.type != "viz.f" && m.type != "rssi" { onLog?(.fromDevice, m.json) }
+        if m.type != "viz.f" && m.type != "rssi" && !(m.id.map(quietIDs.contains) ?? false) { onLog?(.fromDevice, m.json) }
         let id = m.id
 
         switch m.type {

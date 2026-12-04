@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EmbedLink Flasher</title>
+<meta name="description" content="Flash Bruce + the EmbedLink iPhone add-on onto a LilyGO T-Embed CC1101 Plus from the browser.">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.1.1/dist/web/install-button.js?module"></script>
+<style>
+  :root {
+    --bg: #0b0d12; --card: #14171f; --line: #262b38; --text: #e8ebf2; --mute: #8a93a6;
+    --acc: #ff7a1a; --blue: #5ac8fa; --red: #ff453a; --green: #30d158;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 16px 64px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 28px; }
+  .logo {
+    width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--acc), #ff4d00); color: #111; font-weight: 900; font-size: 20px;
+  }
+  h1 { font-size: 24px; margin: 0; letter-spacing: .2px; }
+  h1 small { display: block; color: var(--mute); font-size: 13px; font-weight: 500; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin: 16px 0; }
+  .card h2 { font-size: 15px; margin: 0 0 10px; color: var(--acc); text-transform: uppercase; letter-spacing: 1px; }
+  ol, ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 4px 0; }
+  code { background: #0f1218; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
+  .ip { color: var(--blue); }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .meta { color: var(--mute); font-size: 13px; }
+  .warn { border-color: #5a3a12; background: #1d150c; }
+  .warn h2 { color: #ffb066; }
+  #unsupported { display: none; color: var(--red); font-weight: 600; }
+  esp-web-install-button button[slot="activate"] {
+    background: var(--acc); color: #111; border: 0; border-radius: 12px; padding: 14px 26px;
+    font-size: 16px; font-weight: 700; cursor: pointer;
+  }
+  esp-web-install-button button[slot="activate"]:hover { filter: brightness(1.08); }
+  a { color: var(--acc); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo">B</div>
+    <h1>Bruce + <span class="ip">EmbedLink</span><small>Web flasher for the LilyGO T-Embed CC1101 Plus</small></h1>
+  </header>
+
+  <div class="card">
+    <h2>Install</h2>
+    <div class="row">
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate">Connect &amp; install</button>
+        <span slot="unsupported">Your browser can't flash over USB. Use desktop Chrome or Edge.</span>
+        <span slot="not-allowed">Open this page over https:// or http://localhost.</span>
+      </esp-web-install-button>
+      <span class="meta" id="build">Loading build info…</span>
+    </div>
+    <p id="unsupported">Web Serial is not available here. Use desktop Chrome or Edge (not Safari / Firefox / iOS).</p>
+  </div>
+
+  <div class="card">
+    <h2>Steps</h2>
+    <ol>
+      <li>Plug the T-Embed into this computer with a USB-C <b>data</b> cable.</li>
+      <li>Click <b>Connect &amp; install</b> and pick the port (usually <code>USB JTAG/serial debug unit</code> or <code>ttyACM0</code>).</li>
+      <li>If no port shows up: hold the knob button (BOOT) while plugging in or pressing RST, then try again.</li>
+      <li><b>Coming from stock Bruce (or anything else): tick “erase”.</b> EmbedLink uses a bigger app partition, so LittleFS moves and its old contents (captures, settings) are lost anyway. Back up what you need first. Updating an existing EmbedLink install: leave erase unchecked to keep LittleFS.</li>
+      <li>When it finishes, press RST. Bruce boots with a new <span class="ip">iPhone</span> entry just before Config.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>Then on the iPhone</h2>
+    <ul>
+      <li>Open the EmbedLink app and connect to <b>Bruce</b>. Accept the pairing prompt (needed for notifications, volume knob and clock sync).</li>
+      <li>On the device: <span class="ip">iPhone › Phone Link</span> shows the link state, RSSI and pairing.</li>
+    </ul>
+  </div>
+
+  <div class="card warn">
+    <h2>Good to know</h2>
+    <ul>
+      <li>This flashes a single merged image at offset <code>0x0</code> (bootloader + partitions + app, 16 MB layout). Partitions: app 5 MB at <code>0x10000</code>, LittleFS 10.9 MB at <code>0x510000</code> (stock Bruce: 4.44 MB app, LittleFS at <code>0x480000</code>).</li>
+      <li>Everything stock Bruce does stays the same. iPhone additions are drawn in <span class="ip">blue</span>.</li>
+      <li>Stock BLE apps (BLE menu, Toggle BLE API) take the radio while they run; the phone link pauses and comes back afterwards.</li>
+    </ul>
+  </div>
+</main>
+<script>
+  if (!("serial" in navigator)) document.getElementById("unsupported").style.display = "block";
+  fetch("manifest.json").then(r => r.json()).then(m => {
+    const p = m.builds[0].parts[0];
+    document.getElementById("build").textContent = `${m.name} · ${m.version} · ${p.path.split("/").pop()}`;
+  }).catch(() => { document.getElementById("build").textContent = "manifest.json missing: run tools/build.sh"; });
+</script>
+</body>
+</html>

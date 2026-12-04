@@ -117,7 +117,7 @@ struct RemoteDetailView: View {
     }
 
     @ViewBuilder
-    private func key(_ layout: RemoteLayout, _ role: ButtonRole, _ label: String, power: Bool = false) -> some View {
+    private func key(_ layout: RemoteLayout, _ role: EmbedLinkCore.ButtonRole, _ label: String, power: Bool = false) -> some View {
         if let s = layout.signal(role) {
             RemoteKey(label: label, power: power) { send(s) }
         } else {
@@ -203,7 +203,7 @@ struct RemoteDetailView: View {
     private func grid(_ signals: [IRSignal]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
             ForEach(signals) { s in
-                RemoteKey(label: s.name, power: ButtonRole.of(s.name) == .power) { send(s) }
+                RemoteKey(label: s.name, power: EmbedLinkCore.ButtonRole.of(s.name) == .power) { send(s) }
             }
         }
     }

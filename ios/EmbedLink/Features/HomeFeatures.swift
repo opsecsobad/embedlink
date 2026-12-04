@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import EmbedLinkCore
 
 /// Find my Phone (emulator `pgFindPhone`).
@@ -6,19 +7,31 @@ struct FindPhoneView: View {
     @Environment(AppModel.self) private var model
     @State private var meters: Double = 8
 
+    @State private var pickingSound = false
+
     var body: some View {
         Page(title: "Find my Phone") {
             Card {
                 Text("How it works").font(.body.weight(.semibold))
-                Text("On the T-Embed open **iPhone › Find Phone** and click the knob. It turns your volume to max over Bluetooth, then this app plays the alarm, even on silent.")
+                Text("On the T-Embed open **iPhone › Find Phone** and click the knob. Your iPhone's volume goes to 100% and the alarm plays, even on silent. Your volume is put back when you stop it.")
                     .font(.footnote).foregroundStyle(Color.elMute).padding(.top, 4)
             }
             SectionHeader("Alarm sound")
             FlowLayout {
                 ForEach(AlarmSound.allCases, id: \.self) { s in
-                    Chip(title: s.label, on: model.alarmSound == s) { model.setAlarmSound(s) }
+                    Chip(title: s.label, on: model.customSound == nil && model.alarmSound == s) { model.setAlarmSound(s) }
+                }
+                ForEach(model.customSounds, id: \.self) { name in
+                    Chip(title: "🎵 " + (name as NSString).deletingPathExtension, on: model.customSound == name) {
+                        model.setCustomSound(name)
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) { model.deleteSound(name) } label: { Label("Delete", systemImage: "trash") }
+                    }
                 }
             }
+            BigButton(title: "Add your own sound…", secondary: true, systemImage: "music.note") { pickingSound = true }
+            Footnote("mp3, m4a, wav, caf or aiff from the Files app. Long-press a sound to delete it. The leash alarm always uses the voice.")
             SectionHeader("Leash")
             Rows {
                 RowView(title: "Leash alarm", subtitle: "Phone screams if it gets more than \(model.leashMeters)m from the T-Embed") {
@@ -40,6 +53,12 @@ struct FindPhoneView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { meters = Double(model.leashMeters) }
+        .fileImporter(isPresented: $pickingSound, allowedContentTypes: [.audio], allowsMultipleSelection: false) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let d = try? Data(contentsOf: url) { model.importSound(name: url.lastPathComponent, data: d) }
+        }
     }
 
     private var distanceText: String {

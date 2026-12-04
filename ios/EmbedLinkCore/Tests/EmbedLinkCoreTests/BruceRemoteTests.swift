@@ -150,3 +150,82 @@ final class ImportTests: XCTestCase {
         m.disconnect()
     }
 }
+
+final class BruceRunTests: XCTestCase {
+    @MainActor
+    func make() async -> (AppModel, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("el-run-\(UUID().uuidString)")
+        let defaults = UserDefaults(suiteName: "el-run-\(UUID())")!
+        defaults.set(true, forKey: "el.simulator")
+        let m = AppModel(services: NullServices(), storeRoot: dir, defaults: defaults, seedSamples: false)
+        m.timeScale = 0.01
+        m.connect()
+        await waitUntil(5) { m.isConnected }
+        return (m, dir)
+    }
+
+    func testTreeIsPreloaded() {
+        let wifi = BruceTreeNode.node(at: ["WiFi"])
+        XCTAssertNotNil(wifi?.child(named: "Wifi Atks"))
+        XCTAssertFalse(wifi!.items.contains { $0.name == "Main Menu" })
+        XCTAssertEqual(BruceNative.match(["IR", "IR Read"]), .learnIR)
+        XCTAssertNil(BruceNative.match(["IR", "Custom IR"]))
+    }
+
+    @MainActor
+    func testRunSendsOneCommand() async {
+        let (m, dir) = await make()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = await m.runBruce(["RF", "Spectrum"])  // from the main menu
+        XCTAssertEqual(m.mock?.bruceRunning, "Spectrum")
+        XCTAssertEqual(m.bruceRun, ["RF", "Spectrum"])
+        let before = m.linkLog.filter { $0.text.contains("menurun") }.count
+        _ = await m.runBruce(["WiFi", "Wifi Atks"])     // while a feature runs: device backs out itself
+        XCTAssertEqual(m.mock?.bruceRunning, nil)
+        XCTAssertEqual(m.linkLog.filter { $0.text.contains("menurun") }.count, before + 1)
+        let bad = await m.runBruce(["RF", "Nope"])
+        XCTAssertFalse(bad)
+        XCTAssertEqual(m.toast?.text, "⚠️ 'Nope' isn't in RF")
+        m.stopBruce()
+        XCTAssertNil(m.bruceRun)
+        m.disconnect()
+    }
+
+    @MainActor
+    func testKillswitch() async {
+        let (m, dir) = await make()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = await m.runBruce(["RF", "Spectrum"])
+        m.rebootDevice()
+        await waitUntil { m.mock?.reboots == 1 }
+        XCTAssertNil(m.mock?.bruceRunning)
+        m.disconnect()
+    }
+}
+
+final class CustomSoundTests: XCTestCase {
+    @MainActor
+    func testImportSelectPlayDelete() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("el-snd-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults(suiteName: "el-snd-\(UUID())")!
+        let svc = NullServices()
+        let m = AppModel(services: svc, storeRoot: dir, defaults: defaults, seedSamples: false)
+        XCTAssertFalse(m.importSound(name: "notes.txt", data: Data("x".utf8)))
+        XCTAssertTrue(m.importSound(name: "Scream.mp3", data: Data(count: 100)))
+        XCTAssertTrue(m.importSound(name: "Scream.mp3", data: Data(count: 100)))
+        XCTAssertEqual(m.customSounds, ["Scream 2.mp3", "Scream.mp3"])
+        XCTAssertEqual(m.customSound, "Scream 2.mp3")
+        m.testAlarm()
+        XCTAssertEqual(svc.alarmCustom?.lastPathComponent, "Scream 2.mp3")
+        m.stopAlarm()
+        // Survives a restart; deleting the selected one falls back to the built-in sound.
+        let m2 = AppModel(services: svc, storeRoot: dir, defaults: defaults, seedSamples: false)
+        XCTAssertEqual(m2.customSound, "Scream 2.mp3")
+        m2.deleteSound("Scream 2.mp3")
+        XCTAssertNil(m2.customSound)
+        m2.setCustomSound("Scream.mp3")
+        m2.setAlarmSound(.horn)
+        XCTAssertNil(m2.customSound)
+    }
+}

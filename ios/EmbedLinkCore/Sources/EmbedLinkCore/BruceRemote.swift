@@ -149,15 +149,27 @@ public struct BruceApp: Identifiable, Equatable, Sendable {
     }()
 }
 
-/// Static Bruce menu tree (from the emulator), used by the simulator.
-struct BruceTreeNode: Sendable {
-    var name: String
-    var kids: [BruceTreeNode]
-    var isLeaf: Bool { kids.isEmpty }
+/// Static Bruce menu tree (mirrors the firmware's menus): the app shows it instantly and only sends
+/// `menurun` when a feature is picked. The simulator uses it as its device.
+public struct BruceTreeNode: Sendable, Identifiable {
+    public var name: String
+    public var kids: [BruceTreeNode]
+    public var isLeaf: Bool { kids.isEmpty }
+    public var id: String { name }
 
-    func child(named n: String) -> BruceTreeNode? { kids.first { $0.name == n } }
+    public func child(named n: String) -> BruceTreeNode? { kids.first { $0.name == n } }
 
-    static let root: BruceTreeNode? = {
+    /// Node at a label path from the main menu.
+    public static func node(at path: [String]) -> BruceTreeNode? {
+        var n = root
+        for p in path { n = n?.child(named: p) }
+        return n
+    }
+
+    /// Items to show (navigation entries like "Main Menu"/"Back" are the app's own back button).
+    public var items: [BruceTreeNode] { kids.filter { !BruceMenu.isNavigation($0.name) } }
+
+    public static let root: BruceTreeNode? = {
         guard let v = try? JSONValue.parse(BruceMenuTree.json) else { return nil }
         func build(_ v: JSONValue) -> BruceTreeNode {
             BruceTreeNode(name: v["n"]?.stringValue ?? "?", kids: v["kids"]?.arrayValue?.map(build) ?? [])

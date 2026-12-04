@@ -1,4 +1,6 @@
 import AVFoundation
+import MediaPlayer
+import UIKit
 import Observation
 import EmbedLinkCore
 
@@ -13,6 +15,7 @@ final class AudioService {
     private let session = AVAudioSession.sharedInstance()
     private var silentPlayer: AVAudioPlayer?
     private var alarmPlayer: AVAudioPlayer?
+    private let volume = VolumeBooster()
     private let speech = AVSpeechSynthesizer()
     private var speechTimer: Timer?
     private var engine: AVAudioEngine?
@@ -40,16 +43,20 @@ final class AudioService {
 
     // MARK: alarm
 
-    func startAlarm(_ sound: AlarmSound) {
+    func startAlarm(_ sound: AlarmSound, custom: URL?) {
         alarmOn = true
         applySession()
-        let data = sound == .horn ? ToneSynth.horn() : ToneSynth.siren()
-        alarmPlayer = try? AVAudioPlayer(data: data)
+        volume.boost()
+        if let custom, let p = try? AVAudioPlayer(contentsOf: custom) {
+            alarmPlayer = p
+        } else {
+            alarmPlayer = try? AVAudioPlayer(data: sound == .horn ? ToneSynth.horn() : ToneSynth.siren())
+        }
         alarmPlayer?.numberOfLoops = -1
-        alarmPlayer?.volume = sound == .voice ? 0.45 : 1
+        alarmPlayer?.volume = custom == nil && sound == .voice ? 0.45 : 1
         alarmPlayer?.play()
         speechTimer?.invalidate()
-        if sound == .voice {
+        if custom == nil && sound == .voice {
             say("Put me down!")
             speechTimer = Timer.scheduledTimer(withTimeInterval: 1.9, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -66,6 +73,7 @@ final class AudioService {
         speech.stopSpeaking(at: .immediate)
         alarmPlayer?.stop()
         alarmPlayer = nil
+        volume.restore()
         applySession()
         if keepAliveOn { silentPlayer?.play() }
     }
@@ -161,5 +169,44 @@ final class SystemVolume {
     func stop() {
         observation?.invalidate()
         observation = nil
+    }
+}
+
+/// Sets the system volume (there is no public API): a hidden `MPVolumeView`'s slider.
+/// It sits off-screen in the key window, which also hides the volume HUD.
+@MainActor
+final class VolumeBooster {
+    private let view = MPVolumeView(frame: CGRect(x: -3000, y: -3000, width: 40, height: 40))
+    private var saved: Float?
+
+    func boost() {
+        attach()
+        if saved == nil { saved = AVAudioSession.sharedInstance().outputVolume }
+        set(1)
+    }
+
+    func restore() {
+        guard let s = saved else { return }
+        saved = nil
+        set(s)
+    }
+
+    private func attach() {
+        guard view.superview == nil else { return }
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.windows.first(where: \.isKeyWindow) ?? ($0 as? UIWindowScene)?.windows.first }
+            .first
+        window?.addSubview(view)
+    }
+
+    private func set(_ v: Float) {
+        // The slider exists only after the view has been laid out.
+        for delay in [0.05, 0.4] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [view] in
+                guard let slider = view.subviews.compactMap({ $0 as? UISlider }).first else { return }
+                slider.value = v
+                slider.sendActions(for: .valueChanged)
+            }
+        }
     }
 }

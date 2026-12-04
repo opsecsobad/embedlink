@@ -1,66 +1,65 @@
 import SwiftUI
 import EmbedLinkCore
 
-/// A Bruce app on the T-Embed, shown in the app's own style: the live menu as rows,
-/// or "running on T-Embed" with a remote knob when a feature is on screen.
+/// A Bruce app on the T-Embed. Its menus come from the app's own copy of Bruce's menu tree, so browsing is
+/// instant; picking a feature sends one `menurun` command and the device opens it directly.
+/// Read features (IR Read, RF Scan/copy, RFID Read tag, BLE Scan) run natively so the result comes back here.
 struct BruceAppView: View {
     @Environment(AppModel.self) private var model
     let app: BruceApp?
     var appStore = false
-    @State private var opened = false
+    @State private var path: [String] = []
 
     private var title: String { appStore ? "App Store" : app?.title ?? "T-Embed" }
     private var symbol: String { appStore ? "bag.fill" : app?.symbol ?? "square.grid.2x2.fill" }
     private var color: Color { appStore ? .elBlue : Color(hex: app?.colorHex ?? "#636366") }
+    private var root: [String] { appStore ? ["JS Interpreter", "Tools", "App Store"] : [app?.name ?? ""] }
+    private var node: BruceTreeNode? { BruceTreeNode.node(at: root + path) }
+    /// The feature this screen started is still running on the device.
+    private var running: [String]? {
+        guard let r = model.bruceRun, r.starts(with: root) else { return nil }
+        return r
+    }
 
     var body: some View {
         Page(title: title) {
             header
-            if !model.isConnected, opened, app?.pausesLink == true {
-                Card {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "pause.circle.fill").font(.title2).foregroundStyle(Color.elBlue)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Link paused").font(.body.weight(.semibold))
-                            Text("Bruce's Bluetooth apps need the T-Embed's radio, so the phone link pauses while the BLE menu is open. Use the knob on the device; EmbedLink reconnects by itself when you leave the menu.")
-                                .font(.footnote).foregroundStyle(Color.elMute)
-                        }
-                    }
-                }
-            } else if !model.isConnected {
-                Card {
-                    Text("Connect to the T-Embed on Home to use \(title). Everything runs on the device itself; this app shows its menus and works as the knob.")
-                        .font(.footnote).foregroundStyle(Color.elMute)
-                }
-            } else if let m = model.bruceMenu, opened {
-                if m.live {
+            if let r = running {
+                if !model.isConnected, r.first == "BLE" { pausedCard } else { runningCard(r) }
+                if model.isConnected, let m = model.bruceMenu, m.live, m.title != (r.dropLast().last ?? "") {
+                    SectionHeader("On the T-Embed: \(m.title)")
                     menuRows(m)
-                } else {
-                    runningCard(m)
                 }
-            } else {
-                ProgressView().frame(maxWidth: .infinity).padding(30)
+                if model.isConnected { remotePad }
             }
-            if model.isConnected { remotePad }
+            if appStore {
+                if running == nil {
+                    BigButton(title: "Open App Store on T-Embed", systemImage: "bag.fill") {
+                        Task { await model.runBruce(root) }
+                    }
+                    .disabled(!model.isConnected || model.bruceBusy)
+                }
+                BigButton(title: "Install App Store", secondary: true, systemImage: "arrow.down.circle") {
+                    Task { await model.runBruce(["Config", "Install App Store"]) }
+                }
+                .disabled(!model.isConnected || model.bruceBusy)
+                Footnote("Not installed yet? Install App Store downloads it on the T-Embed (it needs Wi-Fi: WiFi › Connect to Wifi first).")
+            } else {
+                treeRows
+            }
+            if !model.isConnected && running == nil {
+                Footnote("Connect on Home to run these. Browsing works offline.")
+            }
             if let kinds = app?.acceptedKinds { filesSection(kinds) }
         }
         .navigationBarTitleDisplayMode(.inline)
         .addFilesButton(ifAny: app?.acceptedKinds)
         .task(id: model.isConnected) {
-            guard model.isConnected else { return }
-            if !opened {
-                if appStore {
-                    model.openAppStore()
-                    try? await Task.sleep(nanoseconds: 600_000_000)
-                } else if let app {
-                    _ = await model.openBruceApp(app.name)
-                }
-                opened = true
-            }
-            // Keep the rows in sync with the knob on the device.
-            while !Task.isCancelled {
+            if appStore, model.isConnected, running == nil { await model.runBruce(root) }
+            // Poll only while a feature runs, to show menus it opens (e.g. picking a network).
+            while !Task.isCancelled, model.isConnected {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
-                if !model.bruceBusy { await model.refreshBruceMenu() }
+                if running != nil, !model.bruceBusy { await model.refreshBruceMenu() }
             }
         }
     }
@@ -69,8 +68,7 @@ struct BruceAppView: View {
         HStack(spacing: 12) {
             IconSquare(symbol: symbol, color: color, size: 44)
             VStack(alignment: .leading, spacing: 3) {
-                Text(model.bruceMenu?.live == true ? (model.bruceMenu?.title ?? title) : title)
-                    .font(.headline).lineLimit(1)
+                Text(path.last ?? title).font(.headline).lineLimit(1)
                 HStack(spacing: 6) {
                     Circle().fill(statusColor).frame(width: 7, height: 7)
                     Text(statusText).font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
@@ -78,20 +76,91 @@ struct BruceAppView: View {
             }
             Spacer()
             if model.bruceBusy { ProgressView() }
+            if !path.isEmpty {
+                PillButton(title: "‹ Back") { path.removeLast() }
+            }
         }
         .padding(14)
         .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var statusText: String {
-        guard model.isConnected else { return "Not connected" }
-        guard let m = model.bruceMenu, opened else { return "Opening on T-Embed…" }
-        return m.live ? "Live menu on T-Embed" : "Running on T-Embed"
+        if let r = running { return "Running: \(r.last ?? "")" }
+        return model.isConnected ? "Ready — tap a feature to run it" : "Not connected"
     }
 
     private var statusColor: Color {
-        guard model.isConnected, let m = model.bruceMenu, opened else { return .elYellow }
-        return m.live ? .elGreen : .elAccent
+        if running != nil { return .elAccent }
+        return model.isConnected ? .elGreen : .elRed
+    }
+
+    @ViewBuilder
+    private var treeRows: some View {
+        let items = node?.items ?? []
+        if node?.isLeaf == true {
+            BigButton(title: "Open \(path.last ?? title) on T-Embed", systemImage: "play.fill") {
+                Task { await model.runBruce(root + path) }
+            }
+            .disabled(!model.isConnected || model.bruceBusy)
+        } else {
+        Rows {
+            if items.isEmpty { RowView(title: "Nothing here").foregroundStyle(Color.elMute) }
+            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                if i > 0 { RowDivider() }
+                Button {
+                    if item.isLeaf {
+                        Task { await model.runBruce(root + path + [item.name]) }
+                    } else {
+                        path.append(item.name)
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(item.name).lineLimit(2)
+                        Spacer(minLength: 8)
+                        if BruceNative.match(root + path + [item.name]) != nil {
+                            Text("→ iPhone").font(.caption2.weight(.semibold)).foregroundStyle(Color.elBlue)
+                        }
+                        Image(systemName: item.isLeaf ? "play.fill" : "chevron.right")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(item.isLeaf ? Color.elAccent : Color.elMute)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(item.isLeaf && (!model.isConnected || model.bruceBusy))
+            }
+        }
+        }
+    }
+
+    private var pausedCard: some View {
+        Card {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "pause.circle.fill").font(.title2).foregroundStyle(Color.elBlue)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Link paused").font(.body.weight(.semibold))
+                    Text("Bruce's Bluetooth apps need the T-Embed's radio, so the phone link pauses while BLE is open. Use the knob on the device; EmbedLink reconnects by itself when you leave BLE.")
+                        .font(.footnote).foregroundStyle(Color.elMute)
+                }
+            }
+        }
+    }
+
+    private func runningCard(_ r: [String]) -> some View {
+        Card {
+            HStack(spacing: 10) {
+                Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Color.elAccent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.last ?? "Feature").font(.body.weight(.semibold))
+                    Text("Running on the T-Embed. Use the remote below or the knob.")
+                        .font(.footnote).foregroundStyle(Color.elMute)
+                }
+                Spacer()
+                PillButton(title: "Stop") { model.stopBruce() }
+            }
+        }
     }
 
     @ViewBuilder
@@ -127,20 +196,6 @@ struct BruceAppView: View {
                     }
                 }
                 Spacer()
-            }
-        }
-        Footnote("This is the T-Embed's own menu, live. Tap a row to open it on the device; the dot is where the knob is.")
-    }
-
-    private func runningCard(_ m: BruceMenu) -> some View {
-        Card {
-            HStack(spacing: 10) {
-                Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Color.elAccent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(m.screen.isEmpty || m.screen == m.title ? "Feature running" : m.screen).font(.body.weight(.semibold))
-                    Text("Running on the T-Embed screen. Use the remote below or the knob; Back stops it.")
-                        .font(.footnote).foregroundStyle(Color.elMute)
-                }
             }
         }
     }

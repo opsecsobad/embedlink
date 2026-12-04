@@ -22,6 +22,8 @@ public struct AlarmOverlay: Equatable, Sendable {
     public var title: String
     public var subtitle: String
     public var sound: AlarmSound
+    /// Imported sound to play instead (Find Phone / test; the leash always talks).
+    public var custom: String? = nil
     /// Started by the device (Find Phone) → stopping it notifies the device.
     public var fromDevice: Bool
 }
@@ -105,6 +107,9 @@ public final class AppModel {
     public internal(set) var storageDefault: StorageLocation
     public internal(set) var keepAlive: Bool
     public internal(set) var alarmSound: AlarmSound
+    /// Imported alarm sound (file name in sounds/), used instead of `alarmSound` when set.
+    public internal(set) var customSound: String?
+    public internal(set) var customSounds: [String] = []
     public internal(set) var leashOn: Bool
     public internal(set) var leashMeters: Int
     public internal(set) var gpsFromPhone: Bool
@@ -143,9 +148,11 @@ public final class AppModel {
     public internal(set) var bruceMenu: BruceMenu?
     public internal(set) var bruceBusy = false
     public internal(set) var screenOff = false
+    /// Feature last started on the T-Embed with `runBruce` (label path), until stopped.
+    public internal(set) var bruceRun: [String]?
 
     enum K {
-        static let storage = "el.storage", keep = "el.keepAlive", sound = "el.alarmSound", leash = "el.leash", leashM = "el.leashM"
+        static let storage = "el.storage", keep = "el.keepAlive", sound = "el.alarmSound", customSound = "el.customSound", leash = "el.leash", leashM = "el.leashM"
         static let gps = "el.gpsPhone", wigle = "el.wigleToken", callName = "el.callName", nfcURL = "el.nfcURL", vizMode = "el.vizMode"
         static let vizIR = "el.vizIR", sim = "el.simulator", seeded = "el.seeded", xp = "el.wdXP", ach = "el.wdAch"
         static let auto = "el.auto"
@@ -158,6 +165,7 @@ public final class AppModel {
         storageDefault = StorageLocation(rawValue: defaults.string(forKey: K.storage) ?? "") ?? .both
         keepAlive = defaults.object(forKey: K.keep) as? Bool ?? true
         alarmSound = AlarmSound(rawValue: defaults.string(forKey: K.sound) ?? "") ?? .siren
+        customSound = defaults.string(forKey: K.customSound)
         leashOn = defaults.bool(forKey: K.leash)
         leashMeters = defaults.object(forKey: K.leashM) as? Int ?? 8
         gpsFromPhone = defaults.object(forKey: K.gps) as? Bool ?? true
@@ -177,6 +185,7 @@ public final class AppModel {
             defaults.set(true, forKey: K.seeded)
         }
         store.rescan()
+        reloadSounds()
         files = store.entries
         termLines = [
             TermLine(text: "EmbedLink terminal · talks to bruce@t-embed over BLE", style: .dim),
@@ -486,7 +495,7 @@ public final class AppModel {
         case .alarm(let on, _):
             if on {
                 logActivity("Find-my-phone alarm")
-                startAlarm(AlarmOverlay(title: "FIND MY PHONE", subtitle: "Triggered from T-Embed", sound: alarmSound, fromDevice: true))
+                startAlarm(AlarmOverlay(title: "FIND MY PHONE", subtitle: "Triggered from T-Embed", sound: alarmSound, custom: customSound, fromDevice: true))
             } else if alarm?.fromDevice == true {
                 stopAlarm(notifyDevice: false)
             }
@@ -532,7 +541,7 @@ public final class AppModel {
 
     func startAlarm(_ a: AlarmOverlay) {
         alarm = a
-        services.startAlarm(a.sound)
+        services.startAlarm(a.sound, custom: a.custom.map { soundsDir.appendingPathComponent($0) })
     }
 
     /// "I found it — stop".
@@ -544,7 +553,7 @@ public final class AppModel {
     }
 
     public func testAlarm() {
-        startAlarm(AlarmOverlay(title: "TEST", subtitle: "Alarm preview", sound: alarmSound, fromDevice: false))
+        startAlarm(AlarmOverlay(title: "TEST", subtitle: "Alarm preview", sound: alarmSound, custom: customSound, fromDevice: false))
     }
 
     // MARK: - settings setters
@@ -564,6 +573,60 @@ public final class AppModel {
     public func setAlarmSound(_ s: AlarmSound) {
         alarmSound = s
         defaults.set(s.rawValue, forKey: K.sound)
+        setCustomSound(nil)
+    }
+
+    // MARK: - custom alarm sounds (Documents/sounds)
+
+    public static let soundExtensions: Set<String> = ["mp3", "m4a", "wav", "caf", "aif", "aiff", "aac"]
+    var soundsDir: URL { store.root.appendingPathComponent("sounds", isDirectory: true) }
+
+    public func reloadSounds() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: soundsDir.path)) ?? []
+        customSounds = names.filter { Self.soundExtensions.contains(($0 as NSString).pathExtension.lowercased()) }.sorted()
+        if let c = customSound, !customSounds.contains(c) { setCustomSound(nil) }
+    }
+
+    /// Imports an audio file and selects it as the alarm. Returns false for non-audio or oversized files.
+    @discardableResult
+    public func importSound(name: String, data: Data) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        guard Self.soundExtensions.contains(ext) else {
+            showToast("⚠️ \(name) isn't a sound (mp3, m4a, wav, caf, aiff)")
+            return false
+        }
+        guard data.count <= 20_000_000 else {
+            showToast("⚠️ \(name) is too big (max 20 MB)")
+            return false
+        }
+        try? FileManager.default.createDirectory(at: soundsDir, withIntermediateDirectories: true)
+        var unique = FileStore.sanitize(name)
+        let base = (unique as NSString).deletingPathExtension
+        var n = 2
+        while FileManager.default.fileExists(atPath: soundsDir.appendingPathComponent(unique).path) {
+            unique = "\(base) \(n).\(ext)"
+            n += 1
+        }
+        do {
+            try data.write(to: soundsDir.appendingPathComponent(unique), options: .atomic)
+        } catch {
+            report(error, "Import failed")
+            return false
+        }
+        reloadSounds()
+        setCustomSound(unique)
+        showToast("🎵 Alarm sound: \(unique)")
+        return true
+    }
+
+    public func setCustomSound(_ name: String?) {
+        customSound = name
+        defaults.set(name, forKey: K.customSound)
+    }
+
+    public func deleteSound(_ name: String) {
+        try? FileManager.default.removeItem(at: soundsDir.appendingPathComponent(name))
+        reloadSounds()
     }
 
     public func setLeash(_ on: Bool, meters: Int? = nil) {

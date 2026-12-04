@@ -23,7 +23,7 @@ final class AppServices: NSObject, PlatformServices {
     func makeBLETransport() -> LinkTransport? { ble }
 
     func setKeepAlive(_ on: Bool) { audio.setKeepAlive(on) }
-    func startAlarm(_ sound: AlarmSound) { audio.startAlarm(sound) }
+    func startAlarm(_ sound: AlarmSound, custom: URL?) { audio.startAlarm(sound, custom: custom) }
     func stopAlarm() { audio.stopAlarm() }
 
     func startMicrophone(_ onSamples: @escaping @MainActor ([Float], Double) -> Void) -> Bool {

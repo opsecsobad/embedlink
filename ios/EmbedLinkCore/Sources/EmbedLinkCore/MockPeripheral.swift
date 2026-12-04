@@ -39,6 +39,7 @@ public final class MockPeripheral: LinkTransport {
     private var brucePath: [Int] = []
     private var bruceCursor = 0
     public private(set) var bruceRunning: String?
+    public private(set) var reboots = 0
     private var wdRunning = false
     private var wdCount = 0
     private var gpsWanted = false
@@ -262,6 +263,13 @@ public final class MockPeripheral: LinkTransport {
             ])
 
         case "time.sync": break
+
+        case "reboot":
+            // Like the device: restart at once (menus back to the main menu, screen on). No reply.
+            reboots += 1
+            brucePath = []
+            bruceRunning = nil
+            cfg["screen.off"] = .bool(false)
 
         case "cfg.set":
             guard let key = m.string("key"), let val = m["val"] else { return err(id, "bad_args", "key/val") }
@@ -680,6 +688,19 @@ public final class MockPeripheral: LinkTransport {
         switch cmd {
         case "menu":
             out(bruceMenuJSON() + "\n")
+            return
+        case "menurun":
+            let path = a.joined(separator: " ").split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+            bruceRunning = nil
+            brucePath = []
+            for label in path {
+                let kids = bruceNode.kids
+                guard let i = kids.firstIndex(where: { $0.name.lowercased() == label.lowercased() })
+                    ?? kids.firstIndex(where: { $0.name.lowercased().hasPrefix(label.lowercased()) }), bruceRunning == nil
+                else { return out("menurun: '\(label)' isn't in \(bruceNode.name)\n", code: 1) }
+                bruceSelect(i)
+            }
+            out("ok\n")
             return
         case "menusel":
             guard bruceRunning == nil else { return out("menusel: no menu on screen\n", code: 1) }

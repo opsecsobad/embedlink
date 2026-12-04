@@ -10,8 +10,9 @@ public protocol PlatformServices: AnyObject {
 
     /// Silent audio loop keeping the app alive in the background while connected.
     func setKeepAlive(_ on: Bool)
-    /// Loud alarm that ignores the silent switch.
-    func startAlarm(_ sound: AlarmSound)
+    /// Loud alarm that ignores the silent switch, at full system volume (restored by `stopAlarm`).
+    /// `custom` is an imported sound file to loop instead of the built-in sound.
+    func startAlarm(_ sound: AlarmSound, custom: URL?)
     func stopAlarm()
 
     /// Microphone samples (mono Float) for the visualizer; delivered on the main actor.
@@ -48,7 +49,11 @@ public final class NullServices: PlatformServices {
     public init() {}
     public func makeBLETransport() -> LinkTransport? { nil }
     public func setKeepAlive(_ on: Bool) { keepAlive = on }
-    public func startAlarm(_ sound: AlarmSound) { alarmPlaying = sound }
+    public func startAlarm(_ sound: AlarmSound, custom: URL?) {
+        alarmPlaying = sound
+        alarmCustom = custom
+    }
+    public private(set) var alarmCustom: URL?
     public func stopAlarm() { alarmPlaying = nil }
     public func startMicrophone(_ onSamples: @escaping @MainActor ([Float], Double) -> Void) -> Bool {
         micOn = true

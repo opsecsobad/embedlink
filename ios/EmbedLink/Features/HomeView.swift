@@ -9,6 +9,7 @@ enum HomeRoute: Hashable {
 /// Home tab (emulator `pgHome`).
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @State private var confirmReboot = false
 
     var body: some View {
         Page(title: "EmbedLink") {
@@ -66,6 +67,11 @@ struct HomeView: View {
                     }
                 }
             }
+        }
+        .confirmationDialog("Reboot the T-Embed?", isPresented: $confirmReboot, titleVisibility: .visible) {
+            Button("Reboot now", role: .destructive) { model.rebootDevice() }
+        } message: {
+            Text("Whatever it's doing stops. It reconnects by itself in a few seconds.")
         }
         .navigationDestination(for: HomeRoute.self) { r in
             switch r {
@@ -143,6 +149,18 @@ struct HomeView: View {
                 }
                 Spacer()
                 Toggle("", isOn: Binding(get: { model.screenOff }, set: { model.setScreenOff($0) })).labelsHidden()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            Rectangle().fill(Color.elCard2).frame(height: 0.5).padding(.leading, 14)
+            HStack(spacing: 12) {
+                Image(systemName: "power").foregroundStyle(Color.elRed).frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Killswitch")
+                    Text("Frozen? Reboot the T-Embed from here").font(.footnote).foregroundStyle(Color.elMute)
+                }
+                Spacer()
+                PillButton(title: "Reboot") { confirmReboot = true }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

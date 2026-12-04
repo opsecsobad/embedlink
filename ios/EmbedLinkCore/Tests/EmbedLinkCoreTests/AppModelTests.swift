@@ -231,7 +231,8 @@ final class AppModelTests: XCTestCase {
         m.runTerminal("ls /iphone")
         await waitUntil { m.termLines.contains { $0.text.contains("Samsung_TV.ir") } }
         m.runTerminal("nonsense")
-        await waitUntil { m.termLines.last?.text.contains("command not found") == true }
+        // Output arrives first; the non-zero exit code then restyles it as an error.
+        await waitUntil { m.termLines.last?.text.contains("command not found") == true && m.termLines.last?.style == .err }
         XCTAssertEqual(m.termLines.last?.style, .err)
         XCTAssertEqual(m.termHistory(step: -1), "nonsense")
         XCTAssertEqual(m.termHistory(step: -1), "ls /iphone")

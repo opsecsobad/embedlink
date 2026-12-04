@@ -83,9 +83,9 @@ final class BruceRemoteTests: XCTestCase {
     func testPathAndAppStore() async {
         let (m, dir) = await makeModel()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let n = await m.runBrucePath(["WiFi", "Wifi Atks"])
+        let n = await m.runBrucePath(["Config", "Display & UI"])
         XCTAssertEqual(n, 2)
-        XCTAssertEqual(m.bruceMenu?.title, "Wifi Atks")
+        XCTAssertEqual(m.bruceMenu?.title, "Display & UI")
         m.openAppStore()
         await waitUntil { m.mock?.bruceRunning == "App Store" && !m.bruceBusy }
         let missing = await m.openBruceApp("Not A Menu")
@@ -180,7 +180,7 @@ final class BruceRunTests: XCTestCase {
         XCTAssertEqual(m.mock?.bruceRunning, "Spectrum")
         XCTAssertEqual(m.bruceRun, ["RF", "Spectrum"])
         let before = m.linkLog.filter { $0.text.contains("menurun") }.count
-        _ = await m.runBruce(["WiFi", "Wifi Atks"])     // while a feature runs: device backs out itself
+        _ = await m.runBruce(["IR", "TV-B-Gone"])     // while a feature runs: device backs out itself
         XCTAssertEqual(m.mock?.bruceRunning, nil)
         XCTAssertEqual(m.linkLog.filter { $0.text.contains("menurun") }.count, before + 1)
         let bad = await m.runBruce(["RF", "Nope"])
@@ -188,6 +188,18 @@ final class BruceRunTests: XCTestCase {
         XCTAssertEqual(m.toast?.text, "⚠️ 'Nope' isn't in RF")
         m.stopBruce()
         XCTAssertNil(m.bruceRun)
+        m.disconnect()
+    }
+
+    @MainActor
+    func testWiFiPausesLinkWithoutWaiting() async {
+        let (m, dir) = await make()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ok = await m.runBruce(["WiFi", "Connect to Wifi"])
+        XCTAssertTrue(ok)
+        XCTAssertEqual(m.bruceRun, ["WiFi", "Connect to Wifi"])
+        XCTAssertEqual(m.toast?.text, "🔵 Connect to Wifi is running on the T-Embed — the link reconnects when you leave WiFi")
+        await waitUntil { m.mock?.bruceRunning == "Connect to Wifi" }
         m.disconnect()
     }
 

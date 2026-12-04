@@ -1,0 +1,4399 @@
+From 4213574cad2beebf541efcd4cd3b917007488c88 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 00:11:55 +0100
+Subject: [PATCH 1/6] EmbedLink: iPhone add-on (WIP, not yet compiled)
+
+BLE link (NUS JSON Lines + HID consumer + ANCS/AMS/CTS client), shell bridge,
+phone-backed fs::FS for save/load hooks, phone-fed GPS serial shim, finder,
+iPhone main-menu entry and its screens. Upstream hooks are one-liners guarded
+by EMBEDLINK (enabled in the lilygo-t-embed-cc1101 env).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../lilygo-t-embed-cc1101.ini                 |   2 +
+ src/core/main_menu.cpp                        |  10 +-
+ src/core/main_menu.h                          |   6 +
+ src/core/menu_items/FileMenu.cpp              |   9 +
+ src/core/menu_items/GpsMenu.cpp               |   8 +
+ src/core/menu_items/IPhoneMenu.cpp            |  58 ++
+ src/core/menu_items/IPhoneMenu.h              |  21 +
+ src/core/settings.cpp                         |   3 +
+ src/main.cpp                                  |   2 +
+ src/modules/badusb_ble/ducky_typer.cpp        |   3 +
+ src/modules/bjs_interpreter/interpreter.cpp   |   9 +
+ src/modules/gps/gps_tracker.h                 |   5 +
+ src/modules/gps/wardriving.cpp                |   4 +
+ src/modules/gps/wardriving.h                  |   5 +
+ src/modules/iphone/el_ancs.cpp                | 285 ++++++++
+ src/modules/iphone/el_apps.cpp                | 601 +++++++++++++++++
+ src/modules/iphone/el_apps.h                  |  14 +
+ src/modules/iphone/el_finder.cpp              | 192 ++++++
+ src/modules/iphone/el_gps.cpp                 | 190 ++++++
+ src/modules/iphone/el_gps.h                   |  22 +
+ src/modules/iphone/el_hooks.cpp               |  29 +
+ src/modules/iphone/el_internal.h              |  58 ++
+ src/modules/iphone/el_link.cpp                | 613 ++++++++++++++++++
+ src/modules/iphone/el_misc.cpp                |  51 ++
+ src/modules/iphone/el_phonefs.cpp             | 567 ++++++++++++++++
+ src/modules/iphone/el_proto.cpp               | 554 ++++++++++++++++
+ src/modules/iphone/el_shell.cpp               | 199 ++++++
+ src/modules/iphone/embedlink.h                | 158 +++++
+ src/modules/iphone/embedlink_hooks.h          |  45 ++
+ src/modules/ir/custom_ir.cpp                  |   8 +
+ src/modules/ir/ir_read.cpp                    |   4 +-
+ src/modules/rf/rf_scan.cpp                    |   3 +
+ src/modules/rf/rf_send.cpp                    |   2 +
+ src/modules/rf/save.cpp                       | 152 ++---
+ src/modules/rfid/PN532.cpp                    |   3 +
+ 35 files changed, 3818 insertions(+), 77 deletions(-)
+ create mode 100644 src/core/menu_items/IPhoneMenu.cpp
+ create mode 100644 src/core/menu_items/IPhoneMenu.h
+ create mode 100644 src/modules/iphone/el_ancs.cpp
+ create mode 100644 src/modules/iphone/el_apps.cpp
+ create mode 100644 src/modules/iphone/el_apps.h
+ create mode 100644 src/modules/iphone/el_finder.cpp
+ create mode 100644 src/modules/iphone/el_gps.cpp
+ create mode 100644 src/modules/iphone/el_gps.h
+ create mode 100644 src/modules/iphone/el_hooks.cpp
+ create mode 100644 src/modules/iphone/el_internal.h
+ create mode 100644 src/modules/iphone/el_link.cpp
+ create mode 100644 src/modules/iphone/el_misc.cpp
+ create mode 100644 src/modules/iphone/el_phonefs.cpp
+ create mode 100644 src/modules/iphone/el_proto.cpp
+ create mode 100644 src/modules/iphone/el_shell.cpp
+ create mode 100644 src/modules/iphone/embedlink.h
+ create mode 100644 src/modules/iphone/embedlink_hooks.h
+
+diff --git a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+index 62bd4006..bb6c5c7e 100644
+--- a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
++++ b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+@@ -28,6 +28,8 @@ build_flags =
+ 
+ 	-DUSB_as_HID=1  ; Board can act as a USB HID device (BadUSB/ducky typer, U2F, clicker)
+ 
++	-DEMBEDLINK=1  ; EmbedLink: iPhone add-on (src/modules/iphone, iPhone main-menu entry)
++
+ 	; ==================== Library Flags ====================
+ 
+ 	; PMIC
+diff --git a/src/core/main_menu.cpp b/src/core/main_menu.cpp
+index 7420b9e8..f1bd4465 100644
+--- a/src/core/main_menu.cpp
++++ b/src/core/main_menu.cpp
+@@ -2,6 +2,7 @@
+ #include "display.h"
+ #include "utils.h"
+ #include <globals.h>
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ 
+ MainMenu::MainMenu() {
+     _menuItems = {
+@@ -29,6 +30,9 @@ MainMenu::MainMenu() {
+         &othersMenu,
+ #if !defined(LITE_VERSION)
+         &wireToolsMenu,
++#endif
++#ifdef EMBEDLINK
++        &iphoneMenu, // EmbedLink: just before Config
+ #endif
+         &configMenu,
+     };
+@@ -81,7 +85,11 @@ void MainMenu::begin(void) {
+             options.push_back(
+                 {// selected lambda
+                  itemName,
+-                 [this, i]() { _menuItems[i]->optionsMenu(); },
++                 [this, i]() {
++                     EMBEDLINK_MENU_ENTER(_menuItems[i]->getName()); // EmbedLink: pause link for BLE apps
++                     _menuItems[i]->optionsMenu();
++                     EMBEDLINK_MENU_EXIT(_menuItems[i]->getName()); // EmbedLink: resume link
++                 },
+                  false, // selected = false
+                  renderItem,
+                  _menuItems[i]
+diff --git a/src/core/main_menu.h b/src/core/main_menu.h
+index e8ba9314..ceb23440 100644
+--- a/src/core/main_menu.h
++++ b/src/core/main_menu.h
+@@ -20,6 +20,9 @@
+ #include "menu_items/ScriptsMenu.h"
+ #include "menu_items/WifiMenu.h"
+ #include "menu_items/WireToolsMenu.h"
++#ifdef EMBEDLINK
++#include "menu_items/IPhoneMenu.h" // EmbedLink: iPhone main-menu entry
++#endif
+ class MainMenu {
+ public:
+     FileMenu fileMenu;
+@@ -41,6 +44,9 @@ public:
+     EthernetMenu ethernetMenu;
+     WireToolsMenu wireToolsMenu;
+ #endif
++#ifdef EMBEDLINK
++    IPhoneMenu iphoneMenu; // EmbedLink
++#endif
+ 
+     MainMenu();
+     ~MainMenu();
+diff --git a/src/core/menu_items/FileMenu.cpp b/src/core/menu_items/FileMenu.cpp
+index 443e395c..1efe439e 100644
+--- a/src/core/menu_items/FileMenu.cpp
++++ b/src/core/menu_items/FileMenu.cpp
+@@ -6,11 +6,20 @@
+ #include "core/wifi/webInterface.h"
+ #include "core/connect/file_sharing.h"
+ #include "core/connect/serial_commands.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ 
+ void FileMenu::optionsMenu() {
+     options.clear();
+     if (setupSdCard()) options.push_back({"SD Card", [=]() { loopSD(SD); }});
+     options.push_back({"LittleFS", [=]() { loopSD(LittleFS); }});
++#ifdef EMBEDLINK
++    { // EmbedLink: browse the iPhone's storage
++        Option ip("iPhone", [=]() { if (EL::ensureLink()) loopSD(*EL::phoneFS()); else displayError("iPhone not connected", true); });
++        ip.hasColor = true;
++        ip.color = EL_COLOR;
++        options.push_back(ip);
++    }
++#endif
+     options.push_back({"WebUI", loopOptionsWebUi});
+ 
+ #if !defined(LITE_VERSION)
+diff --git a/src/core/menu_items/GpsMenu.cpp b/src/core/menu_items/GpsMenu.cpp
+index dabed5d2..83aea5a5 100644
+--- a/src/core/menu_items/GpsMenu.cpp
++++ b/src/core/menu_items/GpsMenu.cpp
+@@ -5,6 +5,7 @@
+ #include "modules/gps/gps_tracker.h"
+ #include "modules/gps/wardriving.h"
+ #include <math.h>
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ 
+ void GpsMenu::optionsMenu() {
+     options = {
+@@ -34,6 +35,13 @@ void GpsMenu::configMenu() {
+     options = {
+         {"Baudrate", setGpsBaudrateMenu                                 },
+         {"GPS Pins", [=]() { setUARTPinsMenu(bruceConfigPins.gps_bus); }},
++#ifdef EMBEDLINK // EmbedLink: GPS Source iPhone / Module
++        Option(String("GPS Source: ") + (EL::cfg().gpsPhone ? "iPhone" : "Module"), [this]() {
++            EL::cfg().gpsPhone = !EL::cfg().gpsPhone;
++            EL::saveCfg();
++            configMenu();
++        }, false, nullptr, nullptr, false, true, true, EL_COLOR),
++#endif
+         {"Back",     [this]() { optionsMenu(); }                        },
+     };
+ 
+diff --git a/src/core/menu_items/IPhoneMenu.cpp b/src/core/menu_items/IPhoneMenu.cpp
+new file mode 100644
+index 00000000..ae344603
+--- /dev/null
++++ b/src/core/menu_items/IPhoneMenu.cpp
+@@ -0,0 +1,58 @@
++// EmbedLink: "iPhone" main-menu entry. Items mirror emulator.html (TREE, ip:1).
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "IPhoneMenu.h"
++#include "core/display.h"
++#include "core/utils.h"
++#include "modules/iphone/el_apps.h"
++#include "modules/iphone/embedlink.h"
++
++static Option ipOption(const char *label, std::function<void()> fn) {
++    Option o(label, fn);
++    o.hasColor = true;
++    o.color = EL_COLOR;
++    return o;
++}
++
++void IPhoneMenu::optionsMenu() {
++    options = {
++        ipOption("Find Phone", []() { EL::appFindPhone(); }),
++        ipOption("Find Devices", []() { EL::appFindDevices(); }),
++        ipOption("Volume Knob", []() { EL::appVolumeKnob(); }),
++        ipOption("Camera Shutter", []() { EL::appCameraShutter(); }),
++        ipOption("Visualizer", []() { EL::appVisualizer(); }),
++        ipOption("Notifications", []() { EL::appNotifications(); }),
++        ipOption("Fake Call", []() { EL::appFakeCall(); }),
++        ipOption("Phone Link", []() { EL::appPhoneLink(); }),
++    };
++    addOptionToMainMenu();
++
++    loopOptions(options, MENU_TYPE_SUBMENU, "iPhone");
++}
++
++void IPhoneMenu::drawIcon(float scale) {
++    clearIconArea();
++    uint16_t c = EL_COLOR;
++    int w = scale * 34;
++    int h = scale * 62;
++    if (w < 10) w = 10;
++    if (h < 18) h = 18;
++    int x = iconCenterX - w / 2;
++    int y = iconCenterY - h / 2;
++    int r = max(2, (int)(scale * 7));
++    int lw = max(1, (int)(scale * 3));
++
++    // body
++    for (int i = 0; i < lw; i++) tft.drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, r, c);
++    // screen
++    int sx = x + lw + max(1, (int)(scale * 2));
++    int sy = y + max(3, (int)(scale * 9));
++    int sw = w - 2 * (sx - x);
++    int sh = h - (sy - y) - max(3, (int)(scale * 12));
++    tft.fillRect(sx, sy, sw, sh, c);
++    // speaker slot
++    tft.fillRoundRect(iconCenterX - w / 6, y + max(1, (int)(scale * 4)), w / 3, max(1, (int)(scale * 2)), 1, c);
++    // home button
++    tft.fillCircle(iconCenterX, y + h - max(2, (int)(scale * 6)), max(1, (int)(scale * 3)), c);
++}
++#endif
+diff --git a/src/core/menu_items/IPhoneMenu.h b/src/core/menu_items/IPhoneMenu.h
+new file mode 100644
+index 00000000..17b011c5
+--- /dev/null
++++ b/src/core/menu_items/IPhoneMenu.h
+@@ -0,0 +1,21 @@
++// EmbedLink: "iPhone" main-menu entry (iPhone add-on, not part of stock Bruce).
++#ifndef __IPHONE_MENU_H__
++#define __IPHONE_MENU_H__
++#ifdef EMBEDLINK
++#include <MenuItemInterface.h>
++
++class IPhoneMenu : public MenuItemInterface {
++public:
++    IPhoneMenu() : MenuItemInterface("iPhone") {}
++
++    void optionsMenu(void);
++    void drawIcon(float scale);
++    bool hasTheme() { return false; }
++    const String &themePath() override {
++        static String none = "";
++        return none;
++    }
++};
++
++#endif
++#endif
+diff --git a/src/core/settings.cpp b/src/core/settings.cpp
+index df8bbcb6..e07cbc41 100644
+--- a/src/core/settings.cpp
++++ b/src/core/settings.cpp
+@@ -7,6 +7,7 @@
+ #include "modules/bjs_interpreter/interpreter.h"
+ #endif
+ #include "modules/ble_api/ble_api.hpp"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "modules/others/qrcode_menu.h"
+ #include "modules/rf/rf_utils.h" // for initRfModule
+ #include "mykeyboard.h"
+@@ -1873,10 +1874,12 @@ void enableBLEAPI() {
+         // displayWarning("BLE API require huge amount of RAM.");
+         // displayWarning("Some features may stop working.");
+         Serial.println(ESP.getFreeHeap());
++        EMBEDLINK_BLE_API_ON(); // EmbedLink: BLE API takes the radio
+         bleApi.setup();
+         Serial.println(ESP.getFreeHeap());
+     } else {
+         bleApi.end();
++        EMBEDLINK_BLE_API_OFF(); // EmbedLink: give the radio back to the phone link
+     }
+ 
+     ble_api_enabled = !ble_api_enabled;
+diff --git a/src/main.cpp b/src/main.cpp
+index eebc4a91..fb9ee7dd 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -173,6 +173,7 @@ volatile int tftHeight = TFT_WIDTH;
+ #include "modules/bjs_interpreter/interpreter.h" // for JavaScript interpreter
+ #include "modules/others/audio.h"                // for playAudioFile
+ #include "modules/rf/rf_utils.h"                 // for initCC1101once
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include <Wire.h>
+ 
+ /*********************************************************************
+@@ -565,6 +566,7 @@ void setup() {
+ #endif
+     //  start a task to handle serial commands while the webui is running
+     startSerialCommandsHandlerTask(true);
++    EMBEDLINK_BOOT(); // EmbedLink: start the iPhone link
+ 
+     wakeUpScreen();
+     if (bruceConfig.startupApp != "" && !startupApp.startApp(bruceConfig.startupApp)) {
+diff --git a/src/modules/badusb_ble/ducky_typer.cpp b/src/modules/badusb_ble/ducky_typer.cpp
+index c6fd084b..7e0fd973 100644
+--- a/src/modules/badusb_ble/ducky_typer.cpp
++++ b/src/modules/badusb_ble/ducky_typer.cpp
+@@ -1,5 +1,6 @@
+ #if !defined(LITE_VERSION)
+ #include "ducky_typer.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "core/display.h"
+ #include "core/mykeyboard.h"
+ #include "core/radio_mem.h"
+@@ -773,6 +774,7 @@ void ducky_setup(HIDInterface *&hid, bool ble) {
+         options.push_back({"SD Card", [&]() { fs = &SD; }});
+     }
+     options.push_back({"LittleFS", [&]() { fs = &LittleFS; }});
++    EMBEDLINK_ADD_PHONE_SOURCE(options, fs); // EmbedLink: iPhone source
+     options.push_back({"Main Menu", [&]() { fs = nullptr; }});
+ 
+     loopOptions(options);
+@@ -784,6 +786,7 @@ void ducky_setup(HIDInterface *&hid, bool ble) {
+             returnToMenu = true;
+             goto EXIT;
+         }
++        EMBEDLINK_MATERIALIZE(fs, bad_script); // EmbedLink: copy an iPhone file to LittleFS before BLE/USB starts
+     StartRunningScript:
+         printHeaderBadUSBBLE(bad_script);
+         printStatusBadUSBBLE("Preparing");
+diff --git a/src/modules/bjs_interpreter/interpreter.cpp b/src/modules/bjs_interpreter/interpreter.cpp
+index 6ff1abdd..025fcab0 100644
+--- a/src/modules/bjs_interpreter/interpreter.cpp
++++ b/src/modules/bjs_interpreter/interpreter.cpp
+@@ -1,5 +1,6 @@
+ #if !defined(LITE_VERSION) && !defined(DISABLE_INTERPRETER)
+ #include "interpreter.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "core/display.h"
+ #include "core/utils.h"
+ 
+@@ -179,8 +180,16 @@ void run_bjs_script() {
+             {"SD Card",  [&]() { fs = &SD; }      },
+             {"LittleFS", [&]() { fs = &LittleFS; }},
+         };
++        EMBEDLINK_ADD_PHONE_SOURCE(options, fs); // EmbedLink: iPhone source
+         loopOptions(options);
+     }
++#ifdef EMBEDLINK
++    else if (EL::linkReady()) { // EmbedLink: without SD, still offer LittleFS / iPhone
++        options = {{"LittleFS", [&]() { fs = &LittleFS; }}};
++        EMBEDLINK_ADD_PHONE_SOURCE(options, fs);
++        loopOptions(options);
++    }
++#endif
+     filename = loopSD(*fs, true, "BJS|JS|BIN");
+     vTaskDelay(pdMS_TO_TICKS(200));
+     if (filename == "") { return; }
+diff --git a/src/modules/gps/gps_tracker.h b/src/modules/gps/gps_tracker.h
+index 8ac55531..4450533f 100644
+--- a/src/modules/gps/gps_tracker.h
++++ b/src/modules/gps/gps_tracker.h
+@@ -10,6 +10,7 @@
+ #define __GPS_TRACKER_H__
+ 
+ #include <TinyGPS++.h>
++#include "modules/iphone/el_gps.h" // EmbedLink
+ #include <globals.h>
+ 
+ class GPSTracker {
+@@ -34,7 +35,11 @@ private:
+     double distance = 0;
+     String filename = "";
+     TinyGPSPlus gps;
++#ifdef EMBEDLINK
++    EmbedLinkGpsSerial GPSserial = EmbedLinkGpsSerial(2); // EmbedLink: UART2 or iPhone GPS
++#else
+     HardwareSerial GPSserial = HardwareSerial(2);
++#endif
+     int gpsCoordCount = 0;
+     bool rxPinReleased = false;
+ 
+diff --git a/src/modules/gps/wardriving.cpp b/src/modules/gps/wardriving.cpp
+index c857e51c..4b2d0442 100644
+--- a/src/modules/gps/wardriving.cpp
++++ b/src/modules/gps/wardriving.cpp
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "wardriving.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "core/display.h"
+ #include "core/mykeyboard.h"
+ #include "core/sd_functions.h"
+@@ -100,6 +101,7 @@ bool Wardriving::begin_gps() {
+ void Wardriving::end() {
+     if (scanWiFi) wifiDisconnect();
+     if (scanBLE) {
++        if (!EMBEDLINK_KEEPS_BLE()) // EmbedLink: keep the phone link (and its GPS feed)
+         BLEDevice::deinit(true);
+         pBLEScan = nullptr;
+         bleInitialized = false;
+@@ -297,6 +299,8 @@ void Wardriving::scanWiFiBLE() {
+                     gps.hdop.hdop() * 1.0
+                 );
+                 file.print(buffer);
++                EMBEDLINK_WD_NET(macAddress, WiFi.SSID(i), auth_mode_to_string(WiFi.encryptionType(i)), channel,
++                                 WiFi.RSSI(i), gps.location.lat(), gps.location.lng()); // EmbedLink
+ 
+                 // Check for alert
+                 checkForAlert(macAddress, "WiFi", WiFi.SSID(i));
+diff --git a/src/modules/gps/wardriving.h b/src/modules/gps/wardriving.h
+index 0bf6e2c6..c4ab5a60 100644
+--- a/src/modules/gps/wardriving.h
++++ b/src/modules/gps/wardriving.h
+@@ -11,6 +11,7 @@
+ 
+ #include "modules/ble/ble_common.h"
+ #include <TinyGPS++.h>
++#include "modules/iphone/el_gps.h" // EmbedLink
+ #include <cstdint>
+ #include <esp_wifi_types.h>
+ #include <globals.h>
+@@ -39,7 +40,11 @@ private:
+     uint32_t sessionStartMs = 0;
+     String filename = "";
+     TinyGPSPlus gps;
++#ifdef EMBEDLINK
++    EmbedLinkGpsSerial GPSserial = EmbedLinkGpsSerial(2); // EmbedLink: UART2 or iPhone GPS
++#else
+     HardwareSerial GPSserial = HardwareSerial(2); // Uses UART2 for GPS
++#endif
+     std::set<uint64_t> registeredMACs;            // Store and track registered MAC (packed 48-bit)
+     std::set<String> alertMACs;                   // Store alert MAC addresses from file
+     bool scanWiFi = false;                        // Flag to scan WiFi networks
+diff --git a/src/modules/iphone/el_ancs.cpp b/src/modules/iphone/el_ancs.cpp
+new file mode 100644
+index 00000000..3f284df4
+--- /dev/null
++++ b/src/modules/iphone/el_ancs.cpp
+@@ -0,0 +1,285 @@
++// EmbedLink: GATT client on the phone's side of the same (bonded, encrypted) link:
++//  - ANCS: notification list + dismiss (negative action)
++//  - AMS:  now playing (artist / title)
++//  - CTS:  clock sync
++// iOS only exposes these to bonded peers, so discovery starts after encryption.
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_internal.h"
++#include "core/utils.h"
++#include <NimBLEDevice.h>
++#include <globals.h>
++#include <sys/time.h>
++
++namespace EL {
++
++static const char *ANCS_SVC = "7905F431-B5CE-4E99-A40F-4B1E122D00D0";
++static const char *ANCS_NS = "9FBF120D-6301-42D9-8C58-25E699A21DBD";
++static const char *ANCS_CP = "69D1D8F3-45E1-49A8-9821-9BBDFDAAD9D9";
++static const char *ANCS_DS = "22EAC6E9-24D6-4BB5-BE44-B36ACE7C7BFB";
++static const char *AMS_SVC = "89D3502B-0F36-433A-8EF4-C502AD55F8DC";
++static const char *AMS_EU = "2F7CABCE-808D-411F-9A0C-BB92BA96C102";
++
++static TaskHandle_t s_task = nullptr;
++static volatile bool s_stop = false;
++static QueueHandle_t s_q = nullptr; // uint32 UIDs to fetch; 0xFFFFFFFF.. = control
++static SemaphoreHandle_t s_mtx = nullptr;
++static std::vector<Notif> s_list; // newest first
++static std::vector<uint8_t> s_ds;  // data source reassembly
++static String s_artist, s_title;
++static NimBLERemoteCharacteristic *s_cp = nullptr;
++static volatile bool s_ctsPending = false;
++
++struct CpCmd {
++    uint32_t uid;
++    uint8_t action; // 0 = fetch attributes, 1 = negative action
++};
++
++static void lock() {
++    if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
++    xSemaphoreTake(s_mtx, portMAX_DELAY);
++}
++static void unlock() { xSemaphoreGive(s_mtx); }
++
++static String appName(const String &bundle) {
++    static const struct {
++        const char *id, *name;
++    } known[] = {
++        {"com.apple.MobileSMS",           "Messages" },
++        {"com.apple.mobilephone",         "Phone"    },
++        {"com.apple.mobilemail",          "Mail"     },
++        {"com.apple.mobilecal",           "Calendar" },
++        {"com.apple.reminders",           "Reminders"},
++        {"net.whatsapp.WhatsApp",         "WhatsApp" },
++        {"ph.telegra.Telegraph",          "Telegram" },
++        {"com.burbn.instagram",           "Instagram"},
++        {"com.hammerandchisel.discord",   "Discord"  },
++        {"org.whispersystems.signal",     "Signal"   },
++        {"com.facebook.Messenger",        "Messenger"},
++        {"com.google.Gmail",              "Gmail"    },
++    };
++    for (auto &k : known)
++        if (bundle == k.id) return k.name;
++    String n = bundle.substring(bundle.lastIndexOf('.') + 1);
++    return n.length() ? n : bundle;
++}
++
++// Data Source: [cmd 0][uid 4][(attrId 1)(len 2)(data len)]*
++static void parseDs() {
++    if (s_ds.size() < 5 || s_ds[0] != 0) {
++        s_ds.clear();
++        return;
++    }
++    uint32_t uid = s_ds[1] | (s_ds[2] << 8) | (s_ds[3] << 16) | ((uint32_t)s_ds[4] << 24);
++    size_t p = 5;
++    String app, title, msg;
++    int found = 0;
++    while (p + 3 <= s_ds.size()) {
++        uint8_t id = s_ds[p];
++        uint16_t len = s_ds[p + 1] | (s_ds[p + 2] << 8);
++        if (p + 3 + len > s_ds.size()) return; // wait for more fragments
++        String v;
++        for (size_t i = 0; i < len; i++) v += (char)s_ds[p + 3 + i];
++        if (id == 0) app = v;
++        else if (id == 1) title = v;
++        else if (id == 3) msg = v;
++        found++;
++        p += 3 + len;
++    }
++    if (found < 3) return;
++    s_ds.clear();
++    lock();
++    for (auto &n : s_list)
++        if (n.uid == uid) {
++            n.app = appName(app);
++            n.title = title;
++            n.msg = msg.length() ? msg : title;
++            unlock();
++            return;
++        }
++    s_list.insert(s_list.begin(), {uid, appName(app), title, msg.length() ? msg : title});
++    if (s_list.size() > 20) s_list.pop_back();
++    unlock();
++}
++
++static void onNs(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
++    if (n < 8) return;
++    uint8_t ev = d[0];
++    uint32_t uid = d[4] | (d[5] << 8) | (d[6] << 16) | ((uint32_t)d[7] << 24);
++    if (ev == 2) { // removed
++        lock();
++        for (size_t i = 0; i < s_list.size(); i++)
++            if (s_list[i].uid == uid) {
++                s_list.erase(s_list.begin() + i);
++                break;
++            }
++        unlock();
++        return;
++    }
++    CpCmd c{uid, 0};
++    if (s_q) xQueueSend(s_q, &c, 0); // drops when full (lots of pre-existing notifications)
++}
++
++static void onDs(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
++    s_ds.insert(s_ds.end(), d, d + n);
++    if (s_ds.size() > 2048) s_ds.clear();
++    parseDs();
++}
++
++static void onAms(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
++    if (n < 3 || d[0] != 2) return; // EntityIDTrack
++    String v;
++    for (size_t i = 3; i < n; i++) v += (char)d[i];
++    lock();
++    if (d[1] == 0) s_artist = v;
++    else if (d[1] == 2) s_title = v;
++    unlock();
++}
++
++static void applyCts(NimBLERemoteService *cts) {
++    if (!cts) return;
++    NimBLERemoteCharacteristic *ct = cts->getCharacteristic(NimBLEUUID((uint16_t)0x2A2B));
++    if (!ct) return;
++    NimBLEAttValue v = ct->readValue();
++    if (v.size() < 7) return;
++    const uint8_t *b = v.data();
++    struct tm t = {};
++    t.tm_year = (b[0] | (b[1] << 8)) - 1900;
++    t.tm_mon = b[2] - 1;
++    t.tm_mday = b[3];
++    t.tm_hour = b[4];
++    t.tm_min = b[5];
++    t.tm_sec = b[6];
++    if (t.tm_year < 120) return;
++    // CTS carries local wall-clock time, which is what Bruce keeps in its RTC.
++    int y = t.tm_year + 1900, m = t.tm_mon + 1;
++    y -= m <= 2;
++    long era = (y >= 0 ? y : y - 399) / 400;
++    long yoe = y - era * 400;
++    long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + t.tm_mday - 1;
++    long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
++    long days = era * 146097 + doe - 719468;
++    time_t local = (time_t)days * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec;
++    rtc.setTime(local);
++    clock_set = true;
++    struct timeval tv = {.tv_sec = local};
++    settimeofday(&tv, nullptr);
++    updateTimeStr(rtc.getTimeStruct());
++}
++
++static void ancsTask(void *) {
++    vTaskDelay(pdMS_TO_TICKS(600)); // let iOS finish its own discovery first
++    NimBLEServer *srv = NimBLEDevice::getServer();
++    NimBLEClient *cl = srv ? srv->getClient(connHandle()) : nullptr;
++    if (cl && !s_stop) {
++        applyCts(cl->getService(NimBLEUUID((uint16_t)0x1805)));
++
++        NimBLERemoteService *ams = s_stop ? nullptr : cl->getService(AMS_SVC);
++        if (ams) {
++            NimBLERemoteCharacteristic *eu = ams->getCharacteristic(AMS_EU);
++            if (eu && eu->subscribe(true, onAms)) {
++                uint8_t sub[] = {2, 0, 2}; // Track: Artist, Title
++                eu->writeValue(sub, sizeof(sub), true);
++            }
++        }
++
++        NimBLERemoteService *ancs = s_stop ? nullptr : cl->getService(ANCS_SVC);
++        if (ancs) {
++            s_cp = ancs->getCharacteristic(ANCS_CP);
++            NimBLERemoteCharacteristic *ds = ancs->getCharacteristic(ANCS_DS);
++            NimBLERemoteCharacteristic *ns = ancs->getCharacteristic(ANCS_NS);
++            if (s_cp && ds && ns) {
++                ds->subscribe(true, onDs);
++                ns->subscribe(true, onNs);
++            }
++        }
++    }
++    CpCmd c;
++    while (!s_stop) {
++        if (s_ctsPending && cl) {
++            s_ctsPending = false;
++            applyCts(cl->getService(NimBLEUUID((uint16_t)0x1805)));
++        }
++        if (xQueueReceive(s_q, &c, pdMS_TO_TICKS(200)) != pdTRUE) continue;
++        if (!s_cp || s_stop) continue;
++        uint8_t b[12];
++        b[0] = c.action ? 2 : 0;
++        b[1] = c.uid & 0xFF;
++        b[2] = (c.uid >> 8) & 0xFF;
++        b[3] = (c.uid >> 16) & 0xFF;
++        b[4] = (c.uid >> 24) & 0xFF;
++        size_t n;
++        if (c.action) {
++            b[5] = 1; // ActionIDNegative
++            n = 6;
++        } else {
++            b[5] = 0;                  // AppIdentifier
++            b[6] = 1, b[7] = 48, b[8] = 0;  // Title, max 48
++            b[9] = 3, b[10] = 96, b[11] = 0; // Message, max 96
++            n = 12;
++        }
++        s_cp->writeValue(b, n, true);
++        vTaskDelay(pdMS_TO_TICKS(30));
++    }
++    s_cp = nullptr;
++    s_task = nullptr;
++    vTaskDelete(nullptr);
++}
++
++static volatile bool s_startReq = false;
++void ancsStart() { s_startReq = true; } // called from the NimBLE host task: no blocking here
++
++// Called from the link worker loop.
++void ancsPoll() {
++    if (s_task && !connected()) s_stop = true;
++    if (!s_startReq || s_task || !connected()) return;
++    s_startReq = false;
++    if (!s_q) s_q = xQueueCreate(24, sizeof(CpCmd));
++    xQueueReset(s_q);
++    s_stop = false;
++    lock();
++    s_list.clear();
++    s_ds.clear();
++    unlock();
++    xTaskCreatePinnedToCore(ancsTask, "embedlinkAncs", 6144, nullptr, 1, &s_task, 0);
++}
++
++void ancsStop() {
++    s_stop = true;
++    uint32_t t0 = millis();
++    while (s_task && millis() - t0 < 1500) vTaskDelay(pdMS_TO_TICKS(20));
++}
++
++void ctsSyncNow() { s_ctsPending = true; }
++
++std::vector<Notif> notifications() {
++    lock();
++    std::vector<Notif> v;
++    for (auto &n : s_list)
++        if (n.app.length()) v.push_back(n);
++    unlock();
++    return v;
++}
++
++bool dismissNotification(uint32_t uid) {
++    if (!s_q || !s_task) return false;
++    CpCmd c{uid, 1};
++    lock();
++    for (size_t i = 0; i < s_list.size(); i++)
++        if (s_list[i].uid == uid) {
++            s_list.erase(s_list.begin() + i);
++            break;
++        }
++    unlock();
++    return xQueueSend(s_q, &c, pdMS_TO_TICKS(100)) == pdTRUE;
++}
++
++String nowPlaying() {
++    lock();
++    String s = s_artist.length() && s_title.length() ? s_artist + " - " + s_title : s_title;
++    unlock();
++    return s;
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_apps.cpp b/src/modules/iphone/el_apps.cpp
+new file mode 100644
+index 00000000..4b0b803c
+--- /dev/null
++++ b/src/modules/iphone/el_apps.cpp
+@@ -0,0 +1,601 @@
++// EmbedLink: screens for the iPhone main-menu entry (mirrors emulator.html APP{}).
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_apps.h"
++#include "el_internal.h"
++#include "core/display.h"
++#include "core/led_control.h"
++#include "core/mykeyboard.h"
++#include "modules/others/audio.h"
++#if defined(HAS_MICROPHONE)
++#include "modules/others/mic.h"
++#endif
++#include <NimBLEDevice.h>
++#include <globals.h>
++#include <math.h>
++
++#ifdef HAS_RGB_LED
++extern CRGB leds[LED_COUNT];
++#endif
++
++namespace EL {
++
++// ------------------------------------------------------------------ drawing helpers
++static const int BODY_Y = 50;
++
++static void frame(const String &title) {
++    drawMainBorderWithTitle(title);
++    setScreenName(title);
++}
++static void clearBody() {
++    tft.fillRect(8, BODY_Y - 2, tftWidth - 16, tftHeight - BODY_Y - 6, bruceConfig.bgColor);
++}
++static void text(const String &s, int y, int size, uint16_t color) {
++    tft.setTextSize(size);
++    tft.setTextColor(color, bruceConfig.bgColor);
++    tft.drawCentreString(s, tftWidth / 2, y, 1);
++}
++static uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
++// q 0..1 -> blue (cold) .. red (hot), like the emulator's heatCol()
++static void heatRGB(float q, uint8_t &r, uint8_t &g, uint8_t &b) {
++    if (q < 0) q = 0;
++    if (q > 1) q = 1;
++    float h = 220.0f * (1 - q) / 60.0f;
++    int i = (int)h;
++    float f = h - i;
++    uint8_t v = 255, p = 30, qv = (uint8_t)(255 * (1 - f) + 30 * f), t = (uint8_t)(30 * (1 - f) + 255 * f);
++    switch (i) {
++        case 0: r = v, g = t, b = p; break;
++        case 1: r = qv, g = v, b = p; break;
++        case 2: r = p, g = v, b = t; break;
++        default: r = p, g = qv, b = v; break;
++    }
++}
++static uint16_t heatColor(float q) {
++    uint8_t r, g, b;
++    heatRGB(q, r, g, b);
++    return rgb(r, g, b);
++}
++static void bar(int y, float q, uint16_t color) {
++    if (q < 0) q = 0;
++    if (q > 1) q = 1;
++    int x = 30, w = tftWidth - 60, h = 10;
++    int fw = (int)((w - 2) * q);
++    tft.drawRect(x, y, w, h, color);
++    tft.fillRect(x + 1, y + 1, fw, h - 2, color);
++    tft.fillRect(x + 1 + fw, y + 1, w - 2 - fw, h - 2, bruceConfig.bgColor);
++}
++static float heatOf(int rssi) {
++    float q = (rssi + 92) / 50.0f;
++    return q < 0 ? 0 : q > 1 ? 1 : q;
++}
++static const char *heatLabel(float q) {
++    return q > .86 ? "ON TOP OF IT" : q > .7 ? "HOT" : q > .55 ? "WARM" : q > .4 ? "LUKEWARM" : q > .25 ? "COLD" : "FREEZING";
++}
++
++// ------------------------------------------------------------------ LED ring
++static bool s_ledTaken = false;
++static void ledTake() {
++#ifdef HAS_RGB_LED
++    if (s_ledTaken) return;
++    s_ledTaken = true;
++    ledEffects(false);
++    FastLED.setBrightness(160);
++#endif
++}
++static void ledAll(uint8_t r, uint8_t g, uint8_t b) {
++#ifdef HAS_RGB_LED
++    for (int i = 0; i < LED_COUNT; i++) leds[i] = CRGB(r, g, b);
++    FastLED.show();
++#endif
++}
++static void ledRelease() {
++#ifdef HAS_RGB_LED
++    if (!s_ledTaken) return;
++    s_ledTaken = false;
++    setLedBrightness(bruceConfig.ledBright);
++    ledSetup();
++#endif
++}
++
++static void beepTick(int freq, int ms) {
++#if defined(HAS_SPEAKER)
++    if (bruceConfig.soundEnabled) _tone(freq, ms);
++#endif
++}
++
++static bool needLink() {
++    if (linkReady()) return true;
++    displayError(running() ? "iPhone not connected" : "Phone Link is off", true);
++    return false;
++}
++
++static void waitRelease() {
++    delay(150);
++    check(SelPress);
++    check(EscPress);
++}
++
++// ------------------------------------------------------------------ Find Phone
++void appFindPhone() {
++    frame("Find Phone");
++    ledTake();
++    uint32_t last = 0;
++    waitRelease();
++    while (true) {
++        if (check(EscPress) || returnToMenu) break;
++        if (check(SelPress)) {
++            if (!linkReady()) {
++                displayError("No phone link", false);
++                delay(900);
++                frame("Find Phone");
++            } else if (alarmActive()) {
++                setAlarm(false, false);
++            } else {
++                text("Volume up...", BODY_Y + 70, 1, EL_COLOR);
++                for (int i = 0; i < 16; i++) hidConsumer(HID_VOL_UP, 25);
++                setAlarm(true, false);
++            }
++            last = 0;
++        }
++        if (millis() - last > 350) {
++            last = millis();
++            clearBody();
++            int r = rssi();
++            float q = heatOf(r);
++            bool up = linkReady();
++            text("iPhone signal", BODY_Y, 1, TFT_LIGHTGREY);
++            text(up ? String(r) + " dBm" : String("NO LINK"), BODY_Y + 14, 3, up ? heatColor(q) : TFT_DARKGREY);
++            bar(BODY_Y + 42, up ? q : 0, up ? heatColor(q) : TFT_DARKGREY);
++            text(alarmActive() ? "RINGING - [OK] stop" : "[OK] RING PHONE", BODY_Y + 60, 1,
++                 alarmActive() ? TFT_RED : bruceConfig.priColor);
++            text(cfg().leashOn ? "leash ON " + String(cfg().leashM) + "m" : String("leash off (set on iPhone)"),
++                 BODY_Y + 76, 1, TFT_DARKGREY);
++            if (up) {
++                uint8_t cr, cg, cb;
++                heatRGB(q, cr, cg, cb);
++                bool blink = alarmActive() && (millis() / 300) % 2;
++                if (blink) ledAll(255, 0, 0);
++                else ledAll(cr / 3, cg / 3, cb / 3);
++            } else ledAll(0, 0, 0);
++        }
++        delay(20);
++    }
++    ledRelease();
++}
++
++// ------------------------------------------------------------------ Find Devices
++static void trackDevice(const AdvDev &d) {
++    frame(d.name.length() ? d.name : d.mac);
++    finderTrack(d.mac);
++    ledTake();
++    uint32_t lastDraw = 0, lastTick = 0;
++    waitRelease();
++    while (true) {
++        if (check(EscPress) || check(SelPress) || returnToMenu) break;
++        uint32_t age;
++        int r = finderTrackedRssi(&age);
++        bool fresh = age < 3000;
++        float q = fresh ? heatOf(r) : 0;
++        if (millis() - lastDraw > 250) {
++            lastDraw = millis();
++            clearBody();
++            text(d.mac, BODY_Y, 1, TFT_LIGHTGREY);
++            text(fresh ? heatLabel(q) : "LOST", BODY_Y + 16, 3, fresh ? heatColor(q) : TFT_DARKGREY);
++            bar(BODY_Y + 46, q, heatColor(q));
++            if (fresh) {
++                float m = powf(10.0f, (-45.0f - r) / 22.0f);
++                text(String(r) + " dBm  ~" + String(m, 1) + "m  [OK] stop", BODY_Y + 64, 1, TFT_LIGHTGREY);
++            } else text("waiting for adverts...", BODY_Y + 64, 1, TFT_DARKGREY);
++            uint8_t cr, cg, cb;
++            heatRGB(q, cr, cg, cb);
++            int lit = fresh ? 1 + (int)(q * 7.99f) : 0;
++#ifdef HAS_RGB_LED
++            for (int i = 0; i < LED_COUNT; i++) leds[i] = i < lit ? CRGB(cr, cg, cb) : CRGB(0, 0, 0);
++            FastLED.show();
++#endif
++        }
++        // Geiger-style ticking: faster when hotter
++        if (fresh && millis() - lastTick > (uint32_t)(1100 - 950 * q)) {
++            lastTick = millis();
++            beepTick(1800 + (int)(1200 * q), 12);
++        }
++        delay(15);
++    }
++    finderTrack("");
++    ledRelease();
++}
++
++void appFindDevices() {
++    while (true) {
++        frame("Find Devices");
++        if (!finderStartScan(4000)) {
++            displayError("BLE busy", true);
++            return;
++        }
++        const char *sp = "|/-\\";
++        int k = 0;
++        while (finderScanning()) {
++            clearBody();
++            text(String("Scanning BLE ") + sp[k++ % 4], BODY_Y + 30, 2, bruceConfig.priColor);
++            text(String(finderResults().size()) + " found", BODY_Y + 56, 1, TFT_LIGHTGREY);
++            if (check(EscPress)) {
++                finderStop();
++                return;
++            }
++            delay(150);
++        }
++        std::vector<AdvDev> res = finderResults();
++        std::vector<Option> o;
++        int chosen = -1;
++        bool rescan = false;
++        o.push_back(Option("Rescan", [&]() { rescan = true; }));
++        for (size_t i = 0; i < res.size() && i < 40; i++) {
++            String n = res[i].name.length() ? res[i].name : res[i].mac;
++            if (n.length() > 17) n = n.substring(0, 17);
++            o.push_back(Option(n + " " + String(res[i].rssi), [&chosen, i]() { chosen = i; }));
++        }
++        loopOptions(o, MENU_TYPE_SUBMENU, "Find Devices");
++        if (rescan) continue;
++        if (chosen < 0) return;
++        trackDevice(res[chosen]);
++    }
++}
++
++// ------------------------------------------------------------------ Volume Knob / Camera Shutter
++static void knob(bool camera) {
++    frame(camera ? "Camera Shutter" : "Volume Knob");
++    int vol = 8; // local estimate in 1/16 steps (iOS does not report it)
++    bool playing = true;
++    uint32_t last = 0;
++    waitRelease();
++    while (true) {
++        if (check(EscPress) || returnToMenu) break;
++        bool redraw = false;
++        if (!camera && check(NextPress)) {
++            if (hidConsumer(HID_VOL_UP)) vol = min(16, vol + 1);
++            else if (!linkReady()) needLink();
++            redraw = true;
++        }
++        if (!camera && check(PrevPress)) {
++            if (hidConsumer(HID_VOL_DOWN)) vol = max(0, vol - 1);
++            redraw = true;
++        }
++        if (check(SelPress)) {
++            if (!linkReady()) {
++                needLink();
++                frame(camera ? "Camera Shutter" : "Volume Knob");
++            } else if (camera) {
++                hidConsumer(HID_VOL_UP);
++                beepTick(3000, 30);
++                ledTake();
++                ledAll(255, 255, 255);
++                delay(120);
++                ledAll(0, 0, 0);
++                ledRelease();
++            } else {
++                hidConsumer(HID_PLAY_PAUSE);
++                playing = !playing;
++            }
++            redraw = true;
++        }
++        if (redraw || millis() - last > 1000) {
++            last = millis();
++            clearBody();
++            text(camera ? "iPhone CAMERA SHUTTER" : "iPhone MEDIA VOLUME", BODY_Y, 1, TFT_LIGHTGREY);
++            if (camera) {
++                text(linkReady() ? "READY" : "NO LINK", BODY_Y + 16, 3, linkReady() ? EL_COLOR : TFT_DARKGREY);
++                text("open Camera app - [OK] = photo", BODY_Y + 62, 1, TFT_LIGHTGREY);
++            } else {
++                text("VOL " + String(vol * 100 / 16) + "%", BODY_Y + 16, 3, EL_COLOR);
++                bar(BODY_Y + 46, vol / 16.0f, EL_COLOR);
++                String np = nowPlaying();
++                if (np.length() > 40) np = np.substring(0, 40);
++                text(np.length() ? np : String(playing ? "playing" : "paused"), BODY_Y + 62, 1, TFT_LIGHTGREY);
++                text("turn = volume  [OK] = play/pause", BODY_Y + 76, 1, TFT_DARKGREY);
++            }
++        }
++        delay(10);
++    }
++}
++void appVolumeKnob() { knob(false); }
++void appCameraShutter() { knob(true); }
++
++// ------------------------------------------------------------------ Visualizer
++static void renderLeds(const uint8_t lv[8], bool beat, const String &mode) {
++#ifdef HAS_RGB_LED
++    static uint16_t hue = 0;
++    hue = (hue + (beat ? 25 : 2)) % 360;
++    uint32_t avg = 0;
++    for (int i = 0; i < 8; i++) avg += lv[i];
++    avg /= 8;
++    for (int i = 0; i < LED_COUNT; i++) {
++        uint8_t l = lv[i % 8];
++        if (mode == "spectrum") leds[i] = hsvToRgb((i * 45) % 360, 255, l);
++        else if (mode == "rainbow") leds[i] = hsvToRgb((hue + i * 45) % 360, 255, avg);
++        else leds[i] = beat ? CRGB(255, 255, 255) : hsvToRgb(hue, 255, avg); // pulse
++    }
++    FastLED.show();
++#endif
++}
++
++void appVisualizer() {
++    frame("Visualizer");
++    bool on = false, phone = false;
++    uint8_t lv[8] = {0};
++    const char *modes[] = {"pulse", "rainbow", "spectrum"};
++    int mi = cfg().vizMode == "rainbow" ? 1 : cfg().vizMode == "spectrum" ? 2 : 0;
++    uint32_t lastDraw = 0;
++    waitRelease();
++    auto drawOff = [&]() {
++        clearBody();
++        text("Visualizer off", BODY_Y + 16, 2, bruceConfig.priColor);
++        text(String("[OK] start (") + (linkReady() ? "iPhone mic" : "T-Embed mic") + ")", BODY_Y + 44, 1,
++             TFT_LIGHTGREY);
++        text(String("mode: ") + modes[mi] + "  (turn to change)", BODY_Y + 60, 1, TFT_DARKGREY);
++    };
++    drawOff();
++    while (true) {
++        if (check(EscPress) || returnToMenu) break;
++        if (check(SelPress)) {
++            on = !on;
++            if (on) {
++                phone = linkReady();
++                if (phone) {
++                    JsonDocument d;
++                    d["t"] = "viz";
++                    d["on"] = true;
++                    send(d);
++                }
++                ledTake();
++                clearBody();
++            } else {
++                if (phone) {
++                    JsonDocument d;
++                    d["t"] = "viz";
++                    d["on"] = false;
++                    send(d);
++                }
++                ledRelease();
++                drawOff();
++            }
++        }
++        if (check(NextPress) || check(PrevPress)) {
++            mi = (mi + 1) % 3;
++            cfg().vizMode = modes[mi];
++            if (!on) drawOff();
++        }
++        if (!on) {
++            delay(20);
++            continue;
++        }
++        bool beat = false;
++        bool got = false;
++        if (phone) {
++            got = vizFrame(lv, beat);
++            if (!got) {
++                for (int i = 0; i < 8; i++) lv[i] = lv[i] * 7 / 8;
++                got = true;
++            }
++            delay(20);
++        } else {
++#if defined(HAS_MICROPHONE)
++            int16_t *s = nullptr;
++            uint32_t rate;
++            if (mic_capture_samples(256, 16000, 2.0f, &s, &rate) && s) {
++                // crude 8-band split: energy of successive first differences at growing strides
++                static float avgE = 1000;
++                float e = 0;
++                for (int i = 0; i < 256; i++) e += fabsf((float)s[i]);
++                e /= 256;
++                avgE = avgE * 0.95f + e * 0.05f;
++                beat = e > avgE * 1.6f && e > 300;
++                for (int b = 0; b < 8; b++) {
++                    int stride = 1 << b;
++                    float d = 0;
++                    for (int i = stride; i < 256; i += stride) d += fabsf((float)(s[i] - s[i - stride]));
++                    d /= (256 / stride);
++                    int v = (int)(d / 40.0f);
++                    lv[7 - b] = (uint8_t)max((int)lv[7 - b] * 3 / 4, min(255, v));
++                }
++                free(s);
++                got = true;
++            }
++#endif
++            if (!got) delay(30);
++        }
++        renderLeds(lv, beat, modes[mi]);
++        if (millis() - lastDraw > 60) {
++            lastDraw = millis();
++            int bw = (tftWidth - 40) / 8;
++            int maxH = tftHeight - BODY_Y - 22;
++            for (int i = 0; i < 8; i++) {
++                int h = lv[i] * maxH / 255;
++                int x = 20 + i * bw;
++                tft.fillRect(x, BODY_Y, bw - 4, maxH - h, bruceConfig.bgColor);
++                tft.fillRect(x, BODY_Y + maxH - h, bw - 4, h, phone ? EL_COLOR : bruceConfig.priColor);
++            }
++            tft.setTextSize(1);
++            tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
++            tft.drawString(String(phone ? "iPhone mic " : "T-Embed mic ") + modes[mi] + "   ", 20, tftHeight - 18, 1);
++        }
++    }
++    if (on && phone) {
++        JsonDocument d;
++        d["t"] = "viz";
++        d["on"] = false;
++        send(d);
++    }
++    saveCfg();
++    ledRelease();
++}
++
++// ------------------------------------------------------------------ Notifications
++void appNotifications() {
++    while (true) {
++        std::vector<Notif> list = notifications();
++        if (list.empty()) {
++            frame("Notifications");
++            text("No notifications", BODY_Y + 16, 2, bruceConfig.priColor);
++            text(linkReady() ? (encrypted() ? "iPhone notifications appear here (ANCS)"
++                                            : "pair the iPhone to see notifications")
++                             : "iPhone not connected",
++                 BODY_Y + 44, 1, TFT_LIGHTGREY);
++            text("[esc] back", BODY_Y + 60, 1, TFT_DARKGREY);
++            uint32_t t0 = millis();
++            waitRelease();
++            while (notifications().empty()) {
++                if (check(EscPress) || check(SelPress) || returnToMenu) return;
++                delay(50);
++                if (millis() - t0 > 60000) return;
++            }
++            continue;
++        }
++        std::vector<Option> o;
++        int chosen = -1;
++        for (size_t i = 0; i < list.size(); i++) {
++            String l = list[i].app + ": " + list[i].msg;
++            l.replace("\n", " ");
++            if (l.length() > 40) l = l.substring(0, 40);
++            o.push_back(Option(l, [&chosen, i]() { chosen = i; }));
++        }
++        setScreenName("Notifications");
++        loopOptions(o, MENU_TYPE_SUBMENU, "Notifications");
++        if (chosen < 0) return;
++        // show the full text, [OK] dismisses on the iPhone
++        Notif n = list[chosen];
++        frame(n.app);
++        tft.setTextSize(1);
++        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
++        tft.setCursor(14, BODY_Y);
++        tft.println(n.title);
++        tft.setTextColor(TFT_WHITE, bruceConfig.bgColor);
++        String m = n.msg;
++        int y = BODY_Y + 14;
++        while (m.length() && y < tftHeight - 30) {
++            tft.setCursor(14, y);
++            tft.print(m.substring(0, 48));
++            m = m.substring(min((int)m.length(), 48));
++            y += 10;
++        }
++        text("[OK] dismiss on iPhone  [esc] back", tftHeight - 20, 1, EL_COLOR);
++        waitRelease();
++        while (true) {
++            if (check(SelPress)) {
++                dismissNotification(n.uid);
++                break;
++            }
++            if (check(EscPress) || returnToMenu) break;
++            delay(20);
++        }
++    }
++}
++
++// ------------------------------------------------------------------ Fake Call
++void appFakeCall() {
++    std::vector<String> names = {cfg().callName, "Mom", "Dad", "Boss", "Unknown"};
++    for (size_t i = 1; i < names.size(); i++)
++        if (names[i] == names[0]) names.erase(names.begin() + i--);
++    int idx = 0;
++    frame("Fake Call");
++    bool redraw = true;
++    waitRelease();
++    while (true) {
++        if (check(EscPress) || returnToMenu) break;
++        if (check(NextPress)) {
++            idx = (idx + 1) % names.size();
++            redraw = true;
++        }
++        if (check(PrevPress)) {
++            idx = (idx + names.size() - 1) % names.size();
++            redraw = true;
++        }
++        if (check(SelPress)) {
++            if (needLink()) {
++                JsonDocument d;
++                d["t"] = "fakecall";
++                d["name"] = names[idx];
++                d["delay"] = 3;
++                send(d);
++                cfg().callName = names[idx];
++                saveCfg();
++                displaySuccess("iPhone rings in 3s");
++                delay(900);
++            }
++            frame("Fake Call");
++            redraw = true;
++        }
++        if (redraw) {
++            redraw = false;
++            clearBody();
++            text("FAKE CALL", BODY_Y, 1, TFT_LIGHTGREY);
++            text(names[idx], BODY_Y + 16, 3, EL_COLOR);
++            text("turn = caller   [OK] ring iPhone in 3s", BODY_Y + 56, 1, TFT_LIGHTGREY);
++        }
++        delay(15);
++    }
++}
++
++// ------------------------------------------------------------------ Phone Link
++void appPhoneLink() {
++    while (true) {
++        frame("Phone Link");
++        uint32_t last = 0;
++        waitRelease();
++        bool menu = false;
++        while (true) {
++            if (check(EscPress) || returnToMenu) return;
++            if (check(SelPress)) {
++                menu = true;
++                break;
++            }
++            if (millis() - last > 700) {
++                last = millis();
++                clearBody();
++                String st = linkReady()   ? "CONNECTED"
++                            : connected() ? "CONNECTING"
++                            : running()   ? "ADVERTISING"
++                            : paused()    ? "PAUSED (BLE app)"
++                                          : "OFF";
++                uint16_t c = linkReady() ? EL_COLOR : running() ? TFT_YELLOW : TFT_RED;
++                text(st, BODY_Y, 2, c);
++                String name = bruceConfigPins.bleName.length() ? bruceConfigPins.bleName : String("Bruce");
++                if (connected())
++                    text("iPhone " + String(rssi()) + " dBm  MTU " + String(mtu()) +
++                             (encrypted() ? "  paired" : "  not paired"),
++                         BODY_Y + 24, 1, TFT_WHITE);
++                else text(running() ? "advertising as '" + name + "'" : String("radio free"), BODY_Y + 24, 1, TFT_WHITE);
++                text("bonds: " + String(NimBLEDevice::isInitialized() ? NimBLEDevice::getNumBonds() : 0) +
++                         "  auto-start " + (cfg().autostart ? "ON" : "OFF"),
++                     BODY_Y + 38, 1, TFT_LIGHTGREY);
++                String np = nowPlaying();
++                if (np.length() > 44) np = np.substring(0, 44);
++                if (np.length()) text(np, BODY_Y + 52, 1, TFT_DARKGREY);
++                text("[OK] options  [esc] back", BODY_Y + 72, 1, TFT_DARKGREY);
++            }
++            delay(20);
++        }
++        if (!menu) return;
++        std::vector<Option> o;
++        if (running()) o.push_back(Option("Stop link", []() { stop(); }));
++        else o.push_back(Option("Start link", []() {
++            if (paused()) resume();
++            else if (!start()) displayError("BLE in use by another app", true);
++        }));
++        o.push_back(Option(String("Auto-start: ") + (cfg().autostart ? "ON" : "OFF"), []() {
++            cfg().autostart = !cfg().autostart;
++            saveCfg();
++        }));
++        o.push_back(Option("Forget pairing", []() {
++            if (NimBLEDevice::isInitialized()) {
++                NimBLEDevice::deleteAllBonds();
++                displaySuccess("Bonds deleted", true);
++            } else displayError("Start the link first", true);
++        }));
++        o.push_back(Option("Back", []() {}));
++        loopOptions(o, MENU_TYPE_SUBMENU, "Phone Link");
++    }
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_apps.h b/src/modules/iphone/el_apps.h
+new file mode 100644
+index 00000000..85b290b1
+--- /dev/null
++++ b/src/modules/iphone/el_apps.h
+@@ -0,0 +1,14 @@
++// EmbedLink: device-side screens of the iPhone main-menu entry.
++#pragma once
++#ifdef EMBEDLINK
++namespace EL {
++void appFindPhone();
++void appFindDevices();
++void appVolumeKnob();
++void appCameraShutter();
++void appVisualizer();
++void appNotifications();
++void appFakeCall();
++void appPhoneLink();
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_finder.cpp b/src/modules/iphone/el_finder.cpp
+new file mode 100644
+index 00000000..5024492c
+--- /dev/null
++++ b/src/modules/iphone/el_finder.cpp
+@@ -0,0 +1,192 @@
++// EmbedLink: Bluetooth finder (PROTOCOL.md §9) shared by the device's
++// "Find Devices" screen and the phone's Finder tab. Scans run on the link's
++// NimBLE instance while the phone stays connected.
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_internal.h"
++#include <NimBLEDevice.h>
++#include <algorithm>
++#include <globals.h>
++
++namespace EL {
++
++static SemaphoreHandle_t s_mtx = nullptr;
++static std::vector<AdvDev> s_devs;
++static String s_track;
++static int s_trackRssi = 0;
++static uint32_t s_trackSeen = 0;
++static volatile bool s_scanning = false;
++static volatile bool s_continuous = false;
++static uint32_t s_phoneScanId = 0;
++static uint32_t s_phoneTrackId = 0;
++static String s_phoneTrack;
++static uint32_t s_lastAdvSent = 0, s_advSentWindow = 0;
++static uint32_t s_lastRssiSent = 0;
++
++static void lock() {
++    if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
++    xSemaphoreTake(s_mtx, portMAX_DELAY);
++}
++static void unlock() { xSemaphoreGive(s_mtx); }
++
++class ScanCb : public NimBLEScanCallbacks {
++    void onResult(const NimBLEAdvertisedDevice *d) override {
++        String mac = d->getAddress().toString().c_str();
++        mac.toUpperCase();
++        String name = d->haveName() ? String(d->getName().c_str()) : String("");
++        int r = d->getRSSI();
++        uint32_t now = millis();
++        bool isNew = true;
++        lock();
++        for (auto &x : s_devs) {
++            if (x.mac == mac) {
++                x.rssi = (x.rssi * 2 + r) / 3; // light smoothing
++                x.seen = now;
++                if (name.length()) x.name = name;
++                isNew = false;
++                break;
++            }
++        }
++        if (isNew && s_devs.size() < 60) s_devs.push_back({mac, name, r, now});
++        if (s_track.length() && mac == s_track) {
++            s_trackRssi = s_trackSeen && now - s_trackSeen < 2000 ? (s_trackRssi * 2 + r) / 3 : r;
++            s_trackSeen = now;
++        }
++        unlock();
++        // phone-facing stream
++        if (s_phoneScanId && isNew) {
++            if (now - s_advSentWindow > 1000) {
++                s_advSentWindow = now;
++                s_lastAdvSent = 0;
++            }
++            if (s_lastAdvSent < 10) {
++                s_lastAdvSent++;
++                JsonDocument a;
++                a["t"] = "adv";
++                a["mac"] = mac;
++                a["name"] = name;
++                a["rssi"] = r;
++                send(a);
++            }
++        }
++        if (s_phoneTrackId && mac == s_phoneTrack && now - s_lastRssiSent >= 250) {
++            s_lastRssiSent = now;
++            JsonDocument a;
++            a["t"] = "rssi";
++            a["mac"] = mac;
++            a["rssi"] = r;
++            send(a);
++        }
++    }
++    void onScanEnd(const NimBLEScanResults &, int) override {
++        s_scanning = false;
++        if (s_phoneScanId) {
++            uint32_t id = s_phoneScanId;
++            s_phoneScanId = 0;
++            JsonDocument d;
++            d["count"] = (uint32_t)s_devs.size();
++            replyOk(id, d);
++        }
++        if (s_continuous && NimBLEDevice::isInitialized()) {
++            // keep tracking: restart immediately
++            NimBLEScan *sc = NimBLEDevice::getScan();
++            s_scanning = sc->start(0, true, false);
++        }
++    }
++};
++static ScanCb s_cb;
++
++static NimBLEScan *scanner() {
++    if (!NimBLEDevice::isInitialized() && !start()) return nullptr;
++    NimBLEScan *sc = NimBLEDevice::getScan();
++    sc->setScanCallbacks(&s_cb, true);
++    sc->setActiveScan(true);
++    sc->setInterval(100);
++    sc->setWindow(90);
++    sc->setMaxResults(0); // results are kept by us, not by NimBLE
++    return sc;
++}
++
++bool finderStartScan(uint32_t durMs) {
++    NimBLEScan *sc = scanner();
++    if (!sc) return false;
++    lock();
++    s_devs.clear();
++    unlock();
++    if (sc->isScanning()) sc->stop();
++    s_scanning = sc->start(durMs, false, true);
++    return s_scanning;
++}
++bool finderScanning() { return s_scanning; }
++
++std::vector<AdvDev> finderResults() {
++    lock();
++    std::vector<AdvDev> v = s_devs;
++    unlock();
++    std::sort(v.begin(), v.end(), [](const AdvDev &a, const AdvDev &b) { return a.rssi > b.rssi; });
++    return v;
++}
++
++void finderTrack(const String &mac) {
++    lock();
++    s_track = mac;
++    s_trackSeen = 0;
++    s_trackRssi = 0;
++    unlock();
++    if (!mac.length()) {
++        if (!s_phoneTrackId) finderStop();
++        return;
++    }
++    NimBLEScan *sc = scanner();
++    if (!sc) return;
++    s_continuous = true;
++    if (!sc->isScanning()) s_scanning = sc->start(0, true, false);
++}
++
++int finderTrackedRssi(uint32_t *ageMs) {
++    lock();
++    int r = s_trackRssi;
++    uint32_t age = s_trackSeen ? millis() - s_trackSeen : 0xFFFFFFFF;
++    unlock();
++    if (ageMs) *ageMs = age;
++    return r;
++}
++
++void finderStop() {
++    s_continuous = false;
++    if (NimBLEDevice::isInitialized()) {
++        NimBLEScan *sc = NimBLEDevice::getScan();
++        if (sc->isScanning()) sc->stop();
++    }
++    s_scanning = false;
++}
++
++void finderOnPhoneScan(uint32_t id, uint32_t durMs) {
++    if (durMs < 1000) durMs = 1000;
++    if (durMs > 30000) durMs = 30000;
++    s_phoneScanId = id;
++    if (!finderStartScan(durMs)) {
++        s_phoneScanId = 0;
++        replyErr(id, "busy");
++    }
++}
++void finderOnPhoneTrack(uint32_t id, const String &mac) {
++    String m = mac;
++    m.toUpperCase();
++    s_phoneTrack = m;
++    s_phoneTrackId = id ? id : 1;
++    finderTrack(m);
++    if (id) replyOk(id);
++}
++void finderOnPhoneTrackStop() {
++    s_phoneTrackId = 0;
++    s_phoneTrack = "";
++    finderTrack("");
++}
++void finderLinkDown() {
++    s_phoneScanId = 0;
++    if (s_phoneTrackId) finderOnPhoneTrackStop();
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_gps.cpp b/src/modules/iphone/el_gps.cpp
+new file mode 100644
+index 00000000..8eb03824
+--- /dev/null
++++ b/src/modules/iphone/el_gps.cpp
+@@ -0,0 +1,190 @@
++// EmbedLink: phone-fed GPS (PROTOCOL.md §10).
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_gps.h"
++#include "el_internal.h"
++#include <globals.h>
++#include <math.h>
++#include <time.h>
++
++namespace EL {
++
++static Fix s_fix;
++static SemaphoreHandle_t s_mtx = nullptr;
++static char s_nmea[512];
++static volatile int s_head = 0, s_tail = 0; // ring buffer
++static volatile bool s_want = false;
++static uint32_t s_lastWantSent = 0;
++
++static void lock() {
++    if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
++    xSemaphoreTake(s_mtx, portMAX_DELAY);
++}
++static void unlock() { xSemaphoreGive(s_mtx); }
++
++static void pushStr(const char *s) {
++    for (; *s; s++) {
++        int n = (s_head + 1) % sizeof(s_nmea);
++        if (n == s_tail) s_tail = (s_tail + 1) % sizeof(s_nmea); // drop oldest
++        s_nmea[s_head] = *s;
++        s_head = n;
++    }
++}
++
++static void sentence(const char *body) {
++    uint8_t cs = 0;
++    for (const char *p = body; *p; p++) cs ^= (uint8_t)*p;
++    char line[128];
++    snprintf(line, sizeof(line), "$%s*%02X\r\n", body, cs);
++    pushStr(line);
++}
++
++static void latlon(double v, bool lat, char *out, size_t n, char &hemi) {
++    hemi = lat ? (v >= 0 ? 'N' : 'S') : (v >= 0 ? 'E' : 'W');
++    v = fabs(v);
++    int deg = (int)v;
++    double min = (v - deg) * 60.0;
++    if (lat) snprintf(out, n, "%02d%07.4f", deg, min);
++    else snprintf(out, n, "%03d%07.4f", deg, min);
++}
++
++static void generate(const Fix &f) {
++    time_t ts = f.ts ? (time_t)f.ts : (time_t)0;
++    struct tm t;
++    gmtime_r(&ts, &t);
++    char la[16], lo[16], hl, ho;
++    latlon(f.lat, true, la, sizeof(la), hl);
++    latlon(f.lon, false, lo, sizeof(lo), ho);
++    double hdop = f.acc > 0 ? f.acc / 5.0 : 1.0;
++    if (hdop < 0.5) hdop = 0.5;
++    char b[110];
++    snprintf(
++        b, sizeof(b), "GPGGA,%02d%02d%02d.00,%s,%c,%s,%c,1,12,%.1f,%.1f,M,0.0,M,,", t.tm_hour, t.tm_min,
++        t.tm_sec, la, hl, lo, ho, hdop, f.alt
++    );
++    lock();
++    sentence(b);
++    double knots = f.spd > 0 ? f.spd * 1.943844 : 0;
++    snprintf(
++        b, sizeof(b), "GPRMC,%02d%02d%02d.00,A,%s,%c,%s,%c,%.2f,0.0,%02d%02d%02d,,,A", t.tm_hour, t.tm_min,
++        t.tm_sec, la, hl, lo, ho, knots, t.tm_mday, t.tm_mon + 1, t.tm_year % 100
++    );
++    sentence(b);
++    unlock();
++}
++
++void gpsFeed(JsonDocument &d) {
++    Fix f;
++    f.lat = d["lat"] | 0.0;
++    f.lon = d["lon"] | 0.0;
++    f.alt = d["alt"] | 0.0;
++    f.acc = d["acc"] | 0.0;
++    f.spd = d["spd"] | 0.0;
++    f.ts = d["ts"] | 0u;
++    f.valid = !(f.lat == 0 && f.lon == 0);
++    f.rxMillis = millis();
++    if (!f.valid) return;
++    lock();
++    s_fix = f;
++    unlock();
++    if (s_want) generate(f);
++}
++
++Fix lastFix() {
++    lock();
++    Fix f = s_fix;
++    unlock();
++    return f;
++}
++
++void gpsWant(bool on) {
++    s_want = on;
++    if (!on) nmeaClear();
++    JsonDocument d;
++    d["t"] = "gps.want";
++    d["on"] = on;
++    send(d);
++    s_lastWantSent = millis();
++}
++
++void gpsLinkDown() {
++    // keep s_want: when the phone comes back it is asked again by available()
++}
++
++int nmeaAvailable() {
++    // re-ask after a reconnect / if the phone went quiet
++    if (s_want && linkReady() && millis() - s_fix.rxMillis > 5000 && millis() - s_lastWantSent > 5000) {
++        gpsWant(true);
++    }
++    lock();
++    int n = (s_head - s_tail + sizeof(s_nmea)) % sizeof(s_nmea);
++    unlock();
++    return n;
++}
++int nmeaRead() {
++    lock();
++    int c = -1;
++    if (s_head != s_tail) {
++        c = (uint8_t)s_nmea[s_tail];
++        s_tail = (s_tail + 1) % sizeof(s_nmea);
++    }
++    unlock();
++    return c;
++}
++void nmeaClear() {
++    lock();
++    s_head = s_tail = 0;
++    unlock();
++}
++
++void wdNet(const String &bssid, const String &ssid, const String &sec, int ch, int rssi, double lat, double lon) {
++    if (!linkReady()) return;
++    JsonDocument d;
++    d["t"] = "wd.net";
++    d["bssid"] = bssid;
++    d["ssid"] = ssid;
++    d["sec"] = sec;
++    d["ch"] = ch;
++    d["rssi"] = rssi;
++    d["lat"] = lat;
++    d["lon"] = lon;
++    send(d);
++}
++void wdState(bool on, const String &mode, int count) {
++    if (!linkReady()) return;
++    JsonDocument d;
++    d["t"] = "wd.state";
++    d["on"] = on;
++    d["mode"] = mode;
++    d["count"] = count;
++    send(d);
++}
++
++} // namespace EL
++
++// ------------------------------------------------------------------ serial shim
++void EmbedLinkGpsSerial::begin(unsigned long baud, uint32_t config, int8_t rx, int8_t tx) {
++    _phone = EL::cfg().gpsPhone;
++    if (_phone) {
++        EL::nmeaClear();
++        EL::ensureLink(3000);
++        EL::gpsWant(true);
++        EL::setScreenName("GPS (iPhone)");
++    } else {
++        _hw.begin(baud, config, rx, tx);
++        _hwStarted = true;
++    }
++}
++void EmbedLinkGpsSerial::end() {
++    if (_phone) {
++        EL::gpsWant(false);
++        _phone = false;
++    }
++    if (_hwStarted) {
++        _hw.end();
++        _hwStarted = false;
++    }
++}
++int EmbedLinkGpsSerial::available() { return _phone ? EL::nmeaAvailable() : _hw.available(); }
++int EmbedLinkGpsSerial::read() { return _phone ? EL::nmeaRead() : _hw.read(); }
++#endif
+diff --git a/src/modules/iphone/el_gps.h b/src/modules/iphone/el_gps.h
+new file mode 100644
+index 00000000..00ee2224
+--- /dev/null
++++ b/src/modules/iphone/el_gps.h
+@@ -0,0 +1,22 @@
++// EmbedLink: drop-in replacement for the GPS UART used by Bruce's Wardriving and
++// GPS Tracker. With GPS Source = Module it is a plain HardwareSerial; with
++// GPS Source = iPhone it asks the phone for fixes (gps.want) and serves them to
++// TinyGPS++ as generated NMEA sentences, so the stock code runs unchanged.
++#pragma once
++#ifdef EMBEDLINK
++#include <HardwareSerial.h>
++
++class EmbedLinkGpsSerial {
++public:
++    explicit EmbedLinkGpsSerial(int uart) : _hw(uart) {}
++    void begin(unsigned long baud, uint32_t config, int8_t rx, int8_t tx);
++    void end();
++    int available();
++    int read();
++
++private:
++    HardwareSerial _hw;
++    bool _phone = false;
++    bool _hwStarted = false;
++};
++#endif
+diff --git a/src/modules/iphone/el_hooks.cpp b/src/modules/iphone/el_hooks.cpp
+new file mode 100644
+index 00000000..dc133f2f
+--- /dev/null
++++ b/src/modules/iphone/el_hooks.cpp
+@@ -0,0 +1,29 @@
++// EmbedLink: hooks called from upstream Bruce code (see embedlink_hooks.h).
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_internal.h"
++#include <NimBLEDevice.h>
++
++namespace EL {
++
++// Main-menu entries whose features take the BLE radio for themselves.
++static bool needsRadio(const String &name) { return name == "BLE"; }
++
++void onMenuEnter(const String &name) {
++    setScreenName(name);
++    if (needsRadio(name)) pause();
++}
++
++void onMenuExit(const String &name) {
++    setScreenName("Main Menu");
++    if (paused()) {
++        if (!NimBLEDevice::isInitialized()) resume();
++        return;
++    }
++    // A stock feature (e.g. RFID > PN532 BLE, JS) may have deinitialised NimBLE
++    // under the running link: bring it back.
++    if (wanted() && !running() && !NimBLEDevice::isInitialized()) start();
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+new file mode 100644
+index 00000000..9d87fbdb
+--- /dev/null
++++ b/src/modules/iphone/el_internal.h
+@@ -0,0 +1,58 @@
++// EmbedLink: internal glue between the add-on's translation units.
++#pragma once
++#ifdef EMBEDLINK
++#include "embedlink.h"
++
++namespace EL {
++
++// el_link.cpp
++using StreamFn = std::function<bool(JsonDocument &)>; // returns true when the stream is finished
++void registerStream(uint32_t id, StreamFn fn);
++void unregisterStream(uint32_t id);
++void queueJob(const String &line);
++bool replyOk(uint32_t id);
++bool replyOk(uint32_t id, JsonDocument &extra); // extra gets t/id added
++bool replyErr(uint32_t id, const char *code, const String &msg = "");
++uint16_t connHandle();
++void startSecurityIfNeeded();
++void markHello();
++bool wanted();
++
++// el_proto.cpp
++void dispatch(JsonDocument &doc, const String &line); // quick, called from the link worker
++void runJob(JsonDocument &doc);                        // long, called from the job task
++void onLinkUp();
++void onLinkDown();
++void tick(); // ~10 Hz from the link worker (status, leash, gps timeout, ...)
++
++// el_ancs.cpp
++void ancsStart(); // after encryption, runs discovery in its own task
++void ancsStop();
++void ancsPoll();
++void ctsSyncNow();
++
++// el_gps.cpp
++void gpsFeed(JsonDocument &doc);
++void gpsLinkDown();
++
++// el_finder.cpp
++void finderOnPhoneScan(uint32_t id, uint32_t durMs);
++void finderOnPhoneTrack(uint32_t id, const String &mac);
++void finderOnPhoneTrackStop();
++void finderLinkDown();
++
++// el_viz.cpp
++void vizFeed(JsonDocument &doc);
++
++// el_phonefs.cpp
++void phoneFsInvalidate();
++
++// helpers
++String b64encode(const uint8_t *data, size_t len);
++size_t b64decode(const char *in, uint8_t *out, size_t outCap);
++uint32_t crc32Update(uint32_t crc, const uint8_t *data, size_t len);
++String crcHex(uint32_t crc);
++void *psAlloc(size_t n);
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+new file mode 100644
+index 00000000..8d8cc347
+--- /dev/null
++++ b/src/modules/iphone/el_link.cpp
+@@ -0,0 +1,613 @@
++// EmbedLink: BLE peripheral link to the iPhone.
++//  - Nordic UART Service UUIDs carrying JSON Lines (PROTOCOL.md §1-2)
++//  - HID over GATT, Consumer Control only (volume / play-pause)
++//  - bonding + encryption (Just Works), then ANCS/AMS/CTS client on the same link
++// The link owns NimBLE while it runs. Stock BLE features get the radio through
++// pause()/resume() (see the menu hooks in main_menu.cpp).
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_internal.h"
++#include "core/sd_functions.h"
++#include "core/utils.h" // getBattery
++#include "modules/ble/ble_common.h" // bleNotifyRetry
++#include <LittleFS.h>
++#include <NimBLEDevice.h>
++#include <NimBLEHIDDevice.h>
++#include <globals.h>
++#include <host/ble_gap.h>
++#include <map>
++#include <string>
++
++namespace EL {
++
++#define NUS_SVC "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
++#define NUS_RX "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
++#define NUS_TX "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
++#define EL_CFG_PATH "/embedlink.json"
++#define EL_MAX_LINE 4096
++
++// ------------------------------------------------------------------ state
++static Config s_cfg;
++static volatile bool s_running = false;
++static volatile bool s_paused = false;
++static volatile bool s_wanted = false; // user wants the link up (survives pause / external deinit)
++static volatile bool s_tempResumed = false;
++static volatile bool s_connected = false;
++static volatile bool s_subscribed = false;
++static volatile bool s_hello = false;
++static volatile bool s_encrypted = false;
++static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
++static volatile uint16_t s_mtu = 23;
++static String s_peer;
++
++static NimBLEServer *s_server = nullptr;
++static NimBLECharacteristic *s_rx = nullptr;
++static NimBLECharacteristic *s_tx = nullptr;
++static NimBLEHIDDevice *s_hid = nullptr;
++static NimBLECharacteristic *s_hidIn = nullptr;
++
++static SemaphoreHandle_t s_rxMtx = nullptr;
++static SemaphoreHandle_t s_txMtx = nullptr;
++static SemaphoreHandle_t s_reqMtx = nullptr;
++static std::string s_rxBuf;
++static TaskHandle_t s_worker = nullptr;
++static TaskHandle_t s_jobTask = nullptr;
++static QueueHandle_t s_jobQ = nullptr;
++static volatile uint32_t s_idCounter = 0;
++
++struct Pending {
++    uint32_t id;
++    SemaphoreHandle_t sem;
++    JsonDocument *reply;
++};
++static std::vector<Pending> s_pending;
++static std::map<uint32_t, StreamFn> s_streams;
++
++static String s_screen = "Main Menu";
++
++Config &cfg() { return s_cfg; }
++
++// ------------------------------------------------------------------ helpers
++void *psAlloc(size_t n) {
++    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    if (!p) p = malloc(n);
++    return p;
++}
++
++static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++String b64encode(const uint8_t *d, size_t n) {
++    String o;
++    o.reserve((n + 2) / 3 * 4 + 1);
++    for (size_t i = 0; i < n; i += 3) {
++        uint32_t v = d[i] << 16;
++        if (i + 1 < n) v |= d[i + 1] << 8;
++        if (i + 2 < n) v |= d[i + 2];
++        o += B64[(v >> 18) & 63];
++        o += B64[(v >> 12) & 63];
++        o += (i + 1 < n) ? B64[(v >> 6) & 63] : '=';
++        o += (i + 2 < n) ? B64[v & 63] : '=';
++    }
++    return o;
++}
++static int b64val(char c) {
++    if (c >= 'A' && c <= 'Z') return c - 'A';
++    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
++    if (c >= '0' && c <= '9') return c - '0' + 52;
++    if (c == '+' || c == '-') return 62;
++    if (c == '/' || c == '_') return 63;
++    return -1;
++}
++size_t b64decode(const char *in, uint8_t *out, size_t cap) {
++    uint32_t acc = 0;
++    int bits = 0;
++    size_t n = 0;
++    for (; *in; in++) {
++        int v = b64val(*in);
++        if (v < 0) continue; // skips '=' and whitespace
++        acc = (acc << 6) | v;
++        bits += 6;
++        if (bits >= 8) {
++            bits -= 8;
++            if (n < cap) out[n++] = (acc >> bits) & 0xFF;
++        }
++    }
++    return n;
++}
++uint32_t crc32Update(uint32_t crc, const uint8_t *d, size_t n) {
++    crc = ~crc;
++    while (n--) {
++        crc ^= *d++;
++        for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
++    }
++    return ~crc;
++}
++String crcHex(uint32_t crc) {
++    char b[9];
++    snprintf(b, sizeof(b), "%08x", (unsigned)crc);
++    return String(b);
++}
++
++// ------------------------------------------------------------------ config
++void loadCfg() {
++    if (!LittleFS.exists(EL_CFG_PATH)) return;
++    File f = LittleFS.open(EL_CFG_PATH, FILE_READ);
++    if (!f) return;
++    JsonDocument d;
++    if (deserializeJson(d, f) == DeserializationError::Ok) {
++        s_cfg.autostart = d["autostart"] | s_cfg.autostart;
++        s_cfg.storageDefault = d["storage"] | s_cfg.storageDefault.c_str();
++        s_cfg.gpsPhone = d["gpsPhone"] | s_cfg.gpsPhone;
++        s_cfg.vizMode = d["vizMode"] | s_cfg.vizMode.c_str();
++        s_cfg.leashOn = d["leashOn"] | s_cfg.leashOn;
++        s_cfg.leashM = d["leashM"] | s_cfg.leashM;
++        s_cfg.alarmSound = d["alarm"] | s_cfg.alarmSound.c_str();
++        s_cfg.callName = d["callName"] | s_cfg.callName.c_str();
++    }
++    f.close();
++}
++void saveCfg() {
++    JsonDocument d;
++    d["autostart"] = s_cfg.autostart;
++    d["storage"] = s_cfg.storageDefault;
++    d["gpsPhone"] = s_cfg.gpsPhone;
++    d["vizMode"] = s_cfg.vizMode;
++    d["leashOn"] = s_cfg.leashOn;
++    d["leashM"] = s_cfg.leashM;
++    d["alarm"] = s_cfg.alarmSound;
++    d["callName"] = s_cfg.callName;
++    File f = LittleFS.open(EL_CFG_PATH, FILE_WRITE);
++    if (!f) return;
++    serializeJson(d, f);
++    f.close();
++}
++
++// ------------------------------------------------------------------ TX
++static bool notifyChunked(const uint8_t *data, size_t len) {
++    if (!s_running || !s_tx || !s_subscribed || !NimBLEDevice::isInitialized()) return false;
++    size_t chunk = s_mtu > 3 ? s_mtu - 3 : 20;
++    if (chunk > 244) chunk = 244;
++    bool ok = true;
++    xSemaphoreTake(s_txMtx, portMAX_DELAY);
++    for (size_t off = 0; off < len && ok; off += chunk) {
++        size_t n = min(chunk, len - off);
++        ok = bleNotifyRetry(s_tx, data + off, n, 40);
++    }
++    xSemaphoreGive(s_txMtx);
++    return ok;
++}
++
++bool sendLine(const String &line) {
++    String l = line;
++    l += '\n';
++    return notifyChunked(reinterpret_cast<const uint8_t *>(l.c_str()), l.length());
++}
++
++bool send(JsonDocument &doc) {
++    String s;
++    serializeJson(doc, s);
++    return sendLine(s);
++}
++
++uint32_t nextId() { return ++s_idCounter; }
++
++bool replyOk(uint32_t id) {
++    JsonDocument d;
++    return replyOk(id, d);
++}
++bool replyOk(uint32_t id, JsonDocument &extra) {
++    extra["t"] = "ok";
++    extra["id"] = id;
++    return send(extra);
++}
++bool replyErr(uint32_t id, const char *code, const String &msg) {
++    JsonDocument d;
++    d["t"] = "err";
++    d["id"] = id;
++    d["code"] = code;
++    if (msg.length()) d["msg"] = msg;
++    return send(d);
++}
++
++bool request(JsonDocument &req, JsonDocument &reply, uint32_t timeoutMs) {
++    if (!linkReady()) {
++        reply["t"] = "err";
++        reply["code"] = "timeout";
++        reply["msg"] = "no link";
++        return false;
++    }
++    uint32_t id = req["id"] | 0u;
++    if (!id) {
++        id = nextId();
++        req["id"] = id;
++    }
++    Pending p{id, xSemaphoreCreateBinary(), &reply};
++    xSemaphoreTake(s_reqMtx, portMAX_DELAY);
++    s_pending.push_back(p);
++    xSemaphoreGive(s_reqMtx);
++    bool sent = send(req);
++    bool got = sent && xSemaphoreTake(p.sem, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
++    xSemaphoreTake(s_reqMtx, portMAX_DELAY);
++    for (size_t i = 0; i < s_pending.size(); i++)
++        if (s_pending[i].id == id) {
++            s_pending.erase(s_pending.begin() + i);
++            break;
++        }
++    xSemaphoreGive(s_reqMtx);
++    vSemaphoreDelete(p.sem);
++    if (!got) {
++        reply.clear();
++        reply["t"] = "err";
++        reply["code"] = "timeout";
++        return false;
++    }
++    return String((const char *)(reply["t"] | "")) == "ok";
++}
++
++static bool resolvePending(JsonDocument &doc) {
++    uint32_t id = doc["id"] | 0u;
++    bool done = false;
++    xSemaphoreTake(s_reqMtx, portMAX_DELAY);
++    for (auto &p : s_pending) {
++        if (p.id == id) {
++            p.reply->set(doc);
++            xSemaphoreGive(p.sem);
++            done = true;
++            break;
++        }
++    }
++    xSemaphoreGive(s_reqMtx);
++    return done;
++}
++
++void registerStream(uint32_t id, StreamFn fn) {
++    xSemaphoreTake(s_reqMtx, portMAX_DELAY);
++    s_streams[id] = fn;
++    xSemaphoreGive(s_reqMtx);
++}
++void unregisterStream(uint32_t id) {
++    xSemaphoreTake(s_reqMtx, portMAX_DELAY);
++    s_streams.erase(id);
++    xSemaphoreGive(s_reqMtx);
++}
++static bool routeStream(JsonDocument &doc) {
++    uint32_t id = doc["id"] | 0u;
++    StreamFn fn;
++    xSemaphoreTake(s_reqMtx, portMAX_DELAY);
++    auto it = s_streams.find(id);
++    if (it != s_streams.end()) fn = it->second;
++    xSemaphoreGive(s_reqMtx);
++    if (!fn) return false;
++    if (fn(doc)) unregisterStream(id);
++    return true;
++}
++
++// ------------------------------------------------------------------ RX / worker
++static void handleLine(const String &line) {
++    JsonDocument doc;
++    DeserializationError e = deserializeJson(doc, line);
++    if (e || !doc.is<JsonObject>()) {
++        // Not JSON: keep the stock BLE API behaviour and treat it as a CLI line.
++        String l = line;
++        l.trim();
++        if (l.length()) {
++            JsonDocument j;
++            j["t"] = "sh";
++            j["id"] = 0;
++            j["line"] = l;
++            String s;
++            serializeJson(j, s);
++            queueJob(s);
++        }
++        return;
++    }
++    String t = doc["t"] | "";
++    if (t == "ok" || t == "err") {
++        if (!resolvePending(doc)) routeStream(doc);
++        return;
++    }
++    if ((t == "fs.chunk" || t == "fs.end") && routeStream(doc)) return;
++    dispatch(doc, line);
++}
++
++static void workerTask(void *) {
++    uint32_t lastTick = 0;
++    for (;;) {
++        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
++        for (;;) {
++            String line;
++            bool have = false;
++            xSemaphoreTake(s_rxMtx, portMAX_DELAY);
++            size_t nl = s_rxBuf.find('\n');
++            if (nl != std::string::npos) {
++                line = String(s_rxBuf.substr(0, nl).c_str());
++                s_rxBuf.erase(0, nl + 1);
++                have = true;
++            } else if (s_rxBuf.size() > EL_MAX_LINE) {
++                s_rxBuf.clear(); // runaway line: drop it
++            }
++            xSemaphoreGive(s_rxMtx);
++            if (!have) break;
++            line.trim();
++            if (line.length()) handleLine(line);
++        }
++        // A stock feature may have torn NimBLE down under us.
++        if (s_running && !NimBLEDevice::isInitialized()) {
++            s_running = false;
++            s_connected = s_subscribed = s_hello = s_encrypted = false;
++            s_server = nullptr;
++            s_rx = s_tx = s_hidIn = nullptr;
++            s_hid = nullptr; // owned objects were freed by deinit(true)
++            onLinkDown();
++        }
++        ancsPoll();
++        if (millis() - lastTick >= 100) {
++            lastTick = millis();
++            tick();
++        }
++    }
++}
++
++struct JobMsg {
++    char *line;
++};
++static void jobTask(void *) {
++    JobMsg m;
++    for (;;) {
++        if (xQueueReceive(s_jobQ, &m, portMAX_DELAY) != pdTRUE) continue;
++        JsonDocument doc;
++        if (deserializeJson(doc, m.line) == DeserializationError::Ok) runJob(doc);
++        free(m.line);
++    }
++}
++void queueJob(const String &line) {
++    if (!s_jobQ) return;
++    JobMsg m{strdup(line.c_str())};
++    if (xQueueSend(s_jobQ, &m, 0) != pdTRUE) {
++        JsonDocument d;
++        deserializeJson(d, m.line);
++        uint32_t id = d["id"] | 0u;
++        free(m.line);
++        replyErr(id, "busy", "job queue full");
++    }
++}
++
++// ------------------------------------------------------------------ NimBLE callbacks
++class ServerCb : public NimBLEServerCallbacks {
++    void onConnect(NimBLEServer *srv, NimBLEConnInfo &ci) override {
++        s_conn = ci.getConnHandle();
++        s_connected = true;
++        s_encrypted = ci.isEncrypted();
++        s_peer = ci.getIdAddress().toString().c_str();
++        // 15..30 ms, within Apple's accessory design guidelines
++        srv->updateConnParams(ci.getConnHandle(), 12, 24, 0, 400);
++        NimBLEDevice::startSecurity(ci.getConnHandle());
++    }
++    void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int) override {
++        s_connected = s_subscribed = s_hello = s_encrypted = false;
++        s_conn = BLE_HS_CONN_HANDLE_NONE;
++        s_mtu = 23;
++        onLinkDown();
++    }
++    void onMTUChange(uint16_t m, NimBLEConnInfo &) override { s_mtu = m; }
++    void onAuthenticationComplete(NimBLEConnInfo &ci) override {
++        s_encrypted = ci.isEncrypted();
++        if (s_encrypted) ancsStart();
++    }
++};
++static ServerCb s_serverCb;
++
++class NusCb : public NimBLECharacteristicCallbacks {
++    void onWrite(NimBLECharacteristic *c, NimBLEConnInfo &) override {
++        std::string v = c->getValue();
++        if (v.empty()) return;
++        xSemaphoreTake(s_rxMtx, portMAX_DELAY);
++        s_rxBuf.append(v);
++        xSemaphoreGive(s_rxMtx);
++        if (s_worker) xTaskNotifyGive(s_worker);
++    }
++    void onSubscribe(NimBLECharacteristic *, NimBLEConnInfo &ci, uint16_t sub) override {
++        s_subscribed = (sub & 1) != 0;
++        uint16_t m = ci.getMTU();
++        if (m > 23) s_mtu = m;
++        if (!s_subscribed) s_hello = false;
++    }
++};
++static NusCb s_nusCb;
++
++// Consumer Control only, 16-bit usage array (report id 1)
++static const uint8_t HID_MAP[] = {
++    0x05, 0x0C,       // Usage Page (Consumer)
++    0x09, 0x01,       // Usage (Consumer Control)
++    0xA1, 0x01,       // Collection (Application)
++    0x85, 0x01,       //   Report ID (1)
++    0x15, 0x00,       //   Logical Minimum (0)
++    0x26, 0xFF, 0x03, //   Logical Maximum (1023)
++    0x19, 0x00,       //   Usage Minimum (0)
++    0x2A, 0xFF, 0x03, //   Usage Maximum (1023)
++    0x75, 0x10,       //   Report Size (16)
++    0x95, 0x01,       //   Report Count (1)
++    0x81, 0x00,       //   Input (Data, Array, Absolute)
++    0xC0              // End Collection
++};
++
++// ------------------------------------------------------------------ lifecycle
++static void ensureTasks() {
++    if (!s_rxMtx) s_rxMtx = xSemaphoreCreateMutex();
++    if (!s_txMtx) s_txMtx = xSemaphoreCreateMutex();
++    if (!s_reqMtx) s_reqMtx = xSemaphoreCreateMutex();
++    if (!s_jobQ) s_jobQ = xQueueCreate(6, sizeof(JobMsg));
++    if (!s_worker) xTaskCreatePinnedToCore(workerTask, "embedlink", 8192, nullptr, 2, &s_worker, 0);
++    if (!s_jobTask) xTaskCreatePinnedToCore(jobTask, "embedlinkJob", 12288, nullptr, 1, &s_jobTask, 1);
++}
++
++bool start() {
++    ensureTasks();
++    if (s_running) return true;
++    if (NimBLEDevice::isInitialized()) {
++        // Someone else (stock BLE API, BLE feature) owns the stack right now.
++        return false;
++    }
++    String name = bruceConfigPins.bleName.length() ? bruceConfigPins.bleName : String("Bruce");
++    if (!NimBLEDevice::init(name.c_str())) return false;
++    NimBLEDevice::setPower(9);
++    NimBLEDevice::setMTU(247);
++#if !defined(CONFIG_IDF_TARGET_ESP32)
++    NimBLEDevice::setDefaultPhy(
++        BLE_GAP_LE_PHY_1M_MASK | BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_1M_MASK | BLE_GAP_LE_PHY_2M_MASK
++    );
++#endif
++    NimBLEDevice::setSecurityAuth(true, false, true); // bond, no MITM (no display/keyboard), LE SC
++    NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
++
++    s_server = NimBLEDevice::createServer();
++    s_server->setCallbacks(&s_serverCb, false);
++    s_server->advertiseOnDisconnect(true);
++
++    NimBLEService *nus = s_server->createService(NUS_SVC);
++    s_rx = nus->createCharacteristic(
++        NUS_RX, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC
++    );
++    s_rx->setCallbacks(&s_nusCb);
++    s_tx = nus->createCharacteristic(NUS_TX, NIMBLE_PROPERTY::NOTIFY);
++    s_tx->setCallbacks(&s_nusCb);
++
++    s_hid = new NimBLEHIDDevice(s_server);
++    s_hid->setManufacturer("Bruce");
++    s_hid->setPnp(0x02, 0xe502, 0xa111, 0x0210);
++    s_hid->setHidInfo(0x00, 0x01);
++    s_hid->setReportMap((uint8_t *)HID_MAP, sizeof(HID_MAP));
++    s_hidIn = s_hid->getInputReport(1);
++    int b = getBattery();
++    s_hid->setBatteryLevel(b > 0 && b <= 100 ? b : 100);
++
++    s_server->start();
++
++    NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
++    NimBLEAdvertisementData ad;
++    ad.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
++    ad.setAppearance(0x03C0); // generic HID
++    ad.setCompleteServices16({NimBLEUUID((uint16_t)0x1812)});
++    ad.setName(name.c_str());
++    NimBLEAdvertisementData sr;
++    sr.setCompleteServices(NimBLEUUID(NUS_SVC));
++    adv->setAdvertisementData(ad);
++    adv->setScanResponseData(sr);
++    adv->enableScanResponse(true);
++    adv->start();
++
++    s_running = true;
++    s_wanted = true;
++    s_connected = s_subscribed = s_hello = s_encrypted = false;
++    return true;
++}
++
++void stop() {
++    s_wanted = false;
++    if (!s_running) return;
++    ancsStop();
++    s_running = false;
++    bool wasConnected = s_connected;
++    s_connected = s_subscribed = s_hello = s_encrypted = false;
++    if (wasConnected) onLinkDown();
++    xSemaphoreTake(s_txMtx, portMAX_DELAY);
++    if (s_rx) s_rx->setCallbacks(nullptr);
++    if (s_tx) s_tx->setCallbacks(nullptr);
++    s_rx = s_tx = s_hidIn = nullptr;
++    if (NimBLEDevice::isInitialized()) NimBLEDevice::deinit(true);
++    delete s_hid; // only holds pointers, the services were freed by deinit(true)
++    s_hid = nullptr;
++    s_server = nullptr;
++    xSemaphoreGive(s_txMtx);
++    xSemaphoreTake(s_rxMtx, portMAX_DELAY);
++    s_rxBuf.clear();
++    xSemaphoreGive(s_rxMtx);
++    s_conn = BLE_HS_CONN_HANDLE_NONE;
++    s_mtu = 23;
++}
++
++void boot() {
++    loadCfg();
++    ensureTasks();
++    if (s_cfg.autostart) start();
++}
++
++bool running() { return s_running; }
++bool connected() { return s_running && s_connected; }
++bool linkReady() { return s_running && s_connected && s_subscribed; }
++bool encrypted() { return s_encrypted; }
++uint16_t mtu() { return s_mtu; }
++uint16_t connHandle() { return s_conn; }
++String peerName() { return s_peer; }
++void markHello() { s_hello = true; }
++
++int rssi() {
++    if (!connected()) return 0;
++    int8_t r = 0;
++    if (ble_gap_conn_rssi(s_conn, &r) != 0) return 0;
++    return r;
++}
++
++bool wanted() { return s_wanted; }
++
++void pause() {
++    if (s_running) {
++        stop();
++        s_paused = true;
++        s_wanted = true;
++    }
++    s_tempResumed = false;
++}
++void resume() {
++    if (!s_paused) return;
++    s_paused = false;
++    s_tempResumed = false;
++    start();
++}
++bool paused() { return s_paused; }
++
++bool ensureLink(uint32_t timeoutMs) {
++    if (!s_running) {
++        if (s_paused) {
++            s_paused = false;
++            if (start()) s_tempResumed = true;
++            else s_paused = true;
++        } else start();
++    }
++    uint32_t t0 = millis();
++    while (!linkReady() && millis() - t0 < timeoutMs) vTaskDelay(pdMS_TO_TICKS(50));
++    if (linkReady() && s_tempResumed) {
++        // give the phone a moment to send hello after re-subscribing
++        uint32_t t1 = millis();
++        while (!s_hello && millis() - t1 < 1500) vTaskDelay(pdMS_TO_TICKS(50));
++    }
++    return linkReady();
++}
++void releaseTemporary() {
++    if (s_tempResumed) {
++        stop();
++        s_paused = true;
++        s_tempResumed = false;
++    }
++}
++
++void startSecurityIfNeeded() {
++    if (connected() && !s_encrypted) NimBLEDevice::startSecurity(s_conn);
++}
++
++bool hidConsumer(uint16_t usage, uint16_t holdMs) {
++    if (!linkReady() || !s_hidIn) return false;
++    uint8_t v[2] = {(uint8_t)(usage & 0xFF), (uint8_t)(usage >> 8)};
++    s_hidIn->setValue(v, 2);
++    bool ok = s_hidIn->notify();
++    vTaskDelay(pdMS_TO_TICKS(holdMs));
++    uint8_t z[2] = {0, 0};
++    s_hidIn->setValue(z, 2);
++    s_hidIn->notify();
++    return ok;
++}
++
++String screenName() { return s_screen; }
++void setScreenName(const String &n) { s_screen = n; }
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_misc.cpp b/src/modules/iphone/el_misc.cpp
+new file mode 100644
+index 00000000..ac99c565
+--- /dev/null
++++ b/src/modules/iphone/el_misc.cpp
+@@ -0,0 +1,51 @@
++// EmbedLink: small shared state for Visualizer frames and the Find Phone alarm.
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_internal.h"
++
++namespace EL {
++
++static uint8_t s_viz[8];
++static bool s_beat = false;
++static uint32_t s_vizAt = 0;
++static volatile bool s_vizPhoneStopped = false;
++static volatile bool s_alarm = false;
++
++void vizFeed(JsonDocument &d) {
++    String t = d["t"] | "";
++    if (t == "viz") { // phone stopped the stream
++        if (!(d["on"] | true)) s_vizPhoneStopped = true;
++        return;
++    }
++    const char *b = d["b"] | "";
++    uint8_t tmp[16];
++    size_t n = b64decode(b, tmp, sizeof(tmp));
++    if (n < 8) return;
++    memcpy(s_viz, tmp, 8);
++    s_beat = d["beat"] | false;
++    s_vizAt = millis();
++}
++
++bool vizFrame(uint8_t levels[8], bool &beat, uint32_t maxAgeMs) {
++    if (!s_vizAt || millis() - s_vizAt > maxAgeMs) return false;
++    memcpy(levels, s_viz, 8);
++    beat = s_beat;
++    s_beat = false;
++    return true;
++}
++
++bool alarmActive() { return s_alarm; }
++
++void setAlarm(bool on, bool fromPhone) {
++    s_alarm = on;
++    if (!fromPhone) {
++        JsonDocument d;
++        d["t"] = "alarm";
++        d["on"] = on;
++        if (on) d["sound"] = cfg().alarmSound;
++        send(d);
++    }
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_phonefs.cpp b/src/modules/iphone/el_phonefs.cpp
+new file mode 100644
+index 00000000..57c050b8
+--- /dev/null
++++ b/src/modules/iphone/el_phonefs.cpp
+@@ -0,0 +1,567 @@
++// EmbedLink: the phone's storage as an Arduino fs::FS ("iphone:", PROTOCOL.md §8).
++// Bruce's file pickers (loopSD) and save code only talk to fs::FS, so exposing
++// the phone as one more filesystem keeps every upstream hook a one-liner:
++//  - PhoneFS: list via fs.ls, read via fs.get (whole file into PSRAM), write
++//    into PSRAM and upload with fs.put on close().
++//  - TeeFS ("LittleFS + iPhone"): LittleFS for everything, and every file
++//    written through it is also uploaded to the phone on close().
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_internal.h"
++#include "core/display.h"
++#include "core/sd_functions.h"
++#include "modules/ir/custom_ir.h"
++#include <FSImpl.h>
++#include <LittleFS.h>
++#include <SD.h>
++#include <globals.h>
++#include <map>
++
++using namespace fs;
++
++namespace EL {
++
++bool irSendJson(JsonVariantConst d); // el_proto.cpp
++
++// ------------------------------------------------------------------ path mapping
++// Bruce's default folders <-> the phone's folders (ir/, sub/, nfc/, ...)
++static const char *const MAPS[][2] = {
++    {"/BruceIR",   "/ir"    },
++    {"/BruceRFID", "/nfc"   },
++    {"/BruceRF",   "/sub"   },
++    {"/BadUSB",    "/badusb"},
++    {"/scripts",   "/js"    },
++};
++static String toPhone(const String &p) {
++    for (auto &m : MAPS) {
++        String a = m[0];
++        if (p == a) return String(m[1]);
++        if (p.startsWith(a + "/")) return String(m[1]) + p.substring(a.length());
++    }
++    return p.length() ? p : String("/");
++}
++static String phoneUri(const String &p) { return "iphone:" + toPhone(p); }
++
++// ------------------------------------------------------------------ listing cache
++struct Entry {
++    String name;
++    uint32_t size;
++    bool dir;
++};
++struct Listing {
++    std::vector<Entry> e;
++    uint32_t at;
++};
++static std::map<String, Listing> s_cache;
++static SemaphoreHandle_t s_cmtx = nullptr;
++
++void phoneFsInvalidate() {
++    if (!s_cmtx) s_cmtx = xSemaphoreCreateMutex();
++    xSemaphoreTake(s_cmtx, portMAX_DELAY);
++    s_cache.clear();
++    xSemaphoreGive(s_cmtx);
++}
++
++static String normDir(String d) {
++    if (d.length() > 1 && d.endsWith("/")) d.remove(d.length() - 1);
++    if (!d.startsWith("/")) d = "/" + d;
++    return d;
++}
++
++static bool listDir(const String &dirIn, std::vector<Entry> &out) {
++    String dir = normDir(dirIn);
++    if (!s_cmtx) s_cmtx = xSemaphoreCreateMutex();
++    xSemaphoreTake(s_cmtx, portMAX_DELAY);
++    auto it = s_cache.find(dir);
++    if (it != s_cache.end() && millis() - it->second.at < 8000) {
++        out = it->second.e;
++        xSemaphoreGive(s_cmtx);
++        return true;
++    }
++    xSemaphoreGive(s_cmtx);
++    if (!ensureLink()) return false;
++    JsonDocument req, rep;
++    req["t"] = "fs.ls";
++    req["path"] = phoneUri(dir);
++    if (!request(req, rep, 6000)) return false;
++    out.clear();
++    for (JsonObjectConst f : rep["files"].as<JsonArrayConst>()) {
++        out.push_back({String((const char *)(f["name"] | "")), f["size"] | 0u, f["dir"] | false});
++    }
++    xSemaphoreTake(s_cmtx, portMAX_DELAY);
++    s_cache[dir] = {out, millis()};
++    xSemaphoreGive(s_cmtx);
++    return true;
++}
++
++static bool statPath(const String &path, Entry *e = nullptr) {
++    if (path == "/" || path == "") {
++        if (e) *e = {"/", 0, true};
++        return linkReady() || ensureLink(4000);
++    }
++    String p = normDir(path);
++    String parent = p.substring(0, p.lastIndexOf('/'));
++    if (parent == "") parent = "/";
++    String name = p.substring(p.lastIndexOf('/') + 1);
++    std::vector<Entry> l;
++    if (!listDir(parent, l)) return false;
++    for (auto &x : l)
++        if (x.name == name) {
++            if (e) *e = x;
++            return true;
++        }
++    return false;
++}
++
++// ------------------------------------------------------------------ transfers
++static bool download(const String &path, uint8_t *&data, size_t &len) {
++    data = nullptr;
++    len = 0;
++    if (!ensureLink()) return false;
++    struct Ctx {
++        uint8_t *buf = nullptr;
++        size_t cap = 0, len = 0;
++        uint32_t crc = 0;
++        bool done = false, ok = false;
++        uint32_t last = 0;
++        SemaphoreHandle_t sem;
++    };
++    Ctx *c = new Ctx();
++    c->sem = xSemaphoreCreateBinary();
++    c->last = millis();
++    uint32_t id = nextId();
++    registerStream(id, [c](JsonDocument &d) -> bool {
++        String t = d["t"] | "";
++        c->last = millis();
++        if (t == "fs.chunk") {
++            const char *b = d["b64"] | "";
++            size_t need = c->len + strlen(b) * 3 / 4 + 4;
++            if (need > 1024 * 1024 + 256) {
++                c->done = true;
++                xSemaphoreGive(c->sem);
++                return true;
++            }
++            if (need > c->cap) {
++                size_t nc = max(need, c->cap * 2 + 1024);
++                uint8_t *nb = (uint8_t *)psAlloc(nc);
++                if (!nb) {
++                    c->done = true;
++                    xSemaphoreGive(c->sem);
++                    return true;
++                }
++                if (c->buf) {
++                    memcpy(nb, c->buf, c->len);
++                    free(c->buf);
++                }
++                c->buf = nb;
++                c->cap = nc;
++            }
++            size_t n = b64decode(b, c->buf + c->len, c->cap - c->len);
++            c->crc = crc32Update(c->crc, c->buf + c->len, n);
++            c->len += n;
++            return false;
++        }
++        if (t == "fs.end") {
++            String want = d["crc32"] | "";
++            want.toLowerCase();
++            c->ok = !want.length() || want == crcHex(c->crc);
++            c->done = true;
++            xSemaphoreGive(c->sem);
++            return true;
++        }
++        if (t == "err") {
++            c->done = true;
++            xSemaphoreGive(c->sem);
++            return true;
++        }
++        return false; // "ok" ack before the stream: keep waiting
++    });
++    JsonDocument req;
++    req["t"] = "fs.get";
++    req["id"] = id;
++    req["path"] = phoneUri(path);
++    bool ok = false;
++    if (send(req)) {
++        while (true) {
++            if (xSemaphoreTake(c->sem, pdMS_TO_TICKS(200)) == pdTRUE) break;
++            if (millis() - c->last > 6000 || !linkReady()) break;
++        }
++        ok = c->done && c->ok;
++    }
++    unregisterStream(id);
++    vSemaphoreDelete(c->sem);
++    if (ok) {
++        data = c->buf;
++        len = c->len;
++    } else if (c->buf) free(c->buf);
++    delete c;
++    return ok;
++}
++
++static bool upload(const String &path, const uint8_t *data, size_t len) {
++    if (len > 1024 * 1024) return false;
++    if (!ensureLink()) return false;
++    uint32_t id = nextId();
++    JsonDocument req, rep;
++    req["t"] = "fs.put";
++    req["id"] = id;
++    req["path"] = phoneUri(path);
++    req["size"] = (uint32_t)len;
++    req["crc32"] = crcHex(crc32Update(0, data, len));
++    if (!request(req, rep, 5000)) return false;
++    uint32_t seq = 0;
++    for (size_t off = 0; off < len; off += 180) {
++        size_t n = min((size_t)180, len - off);
++        JsonDocument c;
++        c["t"] = "fs.chunk";
++        c["id"] = id;
++        c["seq"] = seq++;
++        c["b64"] = b64encode(data + off, n);
++        if (!send(c)) return false;
++    }
++    JsonDocument end, rep2;
++    end["t"] = "fs.end";
++    end["id"] = id;
++    bool ok = request(end, rep2, 8000);
++    phoneFsInvalidate();
++    return ok;
++}
++
++static bool isWrite(const char *mode) { return mode && (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+')); }
++
++// ------------------------------------------------------------------ PhoneFS
++class PhoneFileImpl : public FileImpl {
++public:
++    PhoneFileImpl(const String &path, bool dir, bool write, uint32_t size)
++        : _path(path), _dir(dir), _write(write), _size(size) {
++        _name = path.substring(path.lastIndexOf('/') + 1);
++    }
++    ~PhoneFileImpl() override {
++        close();
++        if (_buf) free(_buf);
++    }
++    bool load() {
++        if (_loaded || _dir || _write) return true;
++        size_t n;
++        if (!download(_path, _buf, n)) return false;
++        _size = _cap = n;
++        _loaded = true;
++        return true;
++    }
++    size_t write(const uint8_t *b, size_t n) override {
++        if (!_write || _closed) return 0;
++        if (_size + n > _cap) {
++            size_t nc = max(_size + n, _cap * 2 + 512);
++            uint8_t *nb = (uint8_t *)psAlloc(nc);
++            if (!nb) return 0;
++            if (_buf) {
++                memcpy(nb, _buf, _size);
++                free(_buf);
++            }
++            _buf = nb;
++            _cap = nc;
++        }
++        memcpy(_buf + _size, b, n);
++        _size += n;
++        _pos = _size;
++        return n;
++    }
++    size_t read(uint8_t *b, size_t n) override {
++        if (_dir || _write || !load()) return 0;
++        size_t r = min(n, _size - _pos);
++        memcpy(b, _buf + _pos, r);
++        _pos += r;
++        return r;
++    }
++    void flush() override {}
++    bool seek(uint32_t pos, SeekMode mode) override {
++        if (!load()) return false;
++        size_t np = mode == SeekSet ? pos : mode == SeekCur ? _pos + pos : _size + pos;
++        if (np > _size) return false;
++        _pos = np;
++        return true;
++    }
++    size_t position() const override { return _pos; }
++    size_t size() const override { return _size; }
++    bool setBufferSize(size_t) override { return true; }
++    void close() override {
++        if (_closed) return;
++        _closed = true;
++        if (_write) {
++            if (!upload(_path, _buf ? _buf : (const uint8_t *)"", _size))
++                displayError("iPhone: upload failed", true);
++        }
++    }
++    time_t getLastWrite() override { return 0; }
++    const char *path() const override { return _path.c_str(); }
++    const char *name() const override { return _name.c_str(); }
++    boolean isDirectory(void) override { return _dir; }
++    FileImplPtr openNextFile(const char *) override {
++        if (!_dir) return FileImplPtr();
++        if (!_listed) {
++            _listed = listDir(_path, _entries);
++            if (!_listed) return FileImplPtr();
++        }
++        if (_idx >= _entries.size()) return FileImplPtr();
++        Entry &e = _entries[_idx++];
++        return std::make_shared<PhoneFileImpl>(child(e.name), e.dir, false, e.size);
++    }
++    boolean seekDir(long p) override {
++        _idx = p;
++        return true;
++    }
++    String getNextFileName(void) override {
++        bool d;
++        return getNextFileName(&d);
++    }
++    String getNextFileName(bool *isDir) override {
++        if (!_dir) return "";
++        if (!_listed) {
++            _listed = listDir(_path, _entries);
++            if (!_listed) return "";
++        }
++        if (_idx >= _entries.size()) return "";
++        Entry &e = _entries[_idx++];
++        if (isDir) *isDir = e.dir;
++        return child(e.name);
++    }
++    void rewindDirectory(void) override { _idx = 0; }
++    operator bool() override { return true; }
++
++private:
++    String child(const String &n) const { return (_path == "/" ? String("") : _path) + "/" + n; }
++    String _path, _name;
++    bool _dir, _write;
++    bool _loaded = false, _closed = false, _listed = false;
++    uint8_t *_buf = nullptr;
++    size_t _size = 0, _cap = 0, _pos = 0;
++    std::vector<Entry> _entries;
++    size_t _idx = 0;
++};
++
++class PhoneFSImpl : public FSImpl {
++public:
++    FileImplPtr open(const char *p, const char *mode, const bool) override {
++        String path = normDir(p);
++        if (isWrite(mode)) {
++            if (!linkReady() && !ensureLink()) return FileImplPtr();
++            return std::make_shared<PhoneFileImpl>(path, false, true, 0);
++        }
++        Entry e;
++        if (!statPath(path, &e)) return FileImplPtr();
++        auto f = std::make_shared<PhoneFileImpl>(path, e.dir, false, e.size);
++        if (!e.dir) {
++            // Fetch now so the caller gets a complete file, then hand the radio
++            // back if a stock BLE feature had it (Bad BLE picker).
++            bool ok = f->load();
++            releaseTemporary();
++            if (!ok) return FileImplPtr();
++        }
++        return f;
++    }
++    bool exists(const char *p) override { return statPath(String(p)); }
++    bool rename(const char *, const char *) override { return false; }
++    bool remove(const char *p) override {
++        if (!ensureLink()) return false;
++        JsonDocument req, rep;
++        req["t"] = "fs.rm";
++        req["path"] = phoneUri(p);
++        bool ok = request(req, rep, 5000);
++        phoneFsInvalidate();
++        return ok;
++    }
++    bool mkdir(const char *) override { return true; } // phone folders are implicit
++    bool rmdir(const char *p) override { return remove(p); }
++};
++
++// ------------------------------------------------------------------ TeeFS (LittleFS + iPhone)
++struct FileAccess : public File {
++    static FileImplPtr impl(File &f) { return static_cast<FileAccess &>(f)._p; }
++};
++
++class TeeFileImpl : public FileImpl {
++public:
++    TeeFileImpl(File f, const String &path) : _f(f), _path(path) {}
++    ~TeeFileImpl() override { close(); }
++    size_t write(const uint8_t *b, size_t n) override { return _f.write(b, n); }
++    size_t read(uint8_t *b, size_t n) override { return _f.read(b, n); }
++    void flush() override { _f.flush(); }
++    bool seek(uint32_t pos, SeekMode mode) override { return _f.seek(pos, mode); }
++    size_t position() const override { return const_cast<File &>(_f).position(); }
++    size_t size() const override { return const_cast<File &>(_f).size(); }
++    bool setBufferSize(size_t s) override { return _f.setBufferSize(s); }
++    void close() override {
++        if (_closed) return;
++        _closed = true;
++        _f.close();
++        File r = LittleFS.open(_path, FILE_READ);
++        if (!r) return;
++        size_t n = r.size();
++        if (n > 1024 * 1024) return;
++        uint8_t *buf = (uint8_t *)psAlloc(n ? n : 1);
++        if (!buf) return;
++        r.read(buf, n);
++        r.close();
++        if (!upload(_path, buf, n)) displayError("iPhone copy failed (kept on LittleFS)", true);
++        free(buf);
++    }
++    time_t getLastWrite() override { return _f.getLastWrite(); }
++    const char *path() const override { return _path.c_str(); }
++    const char *name() const override { return const_cast<File &>(_f).name(); }
++    boolean isDirectory(void) override { return false; }
++    FileImplPtr openNextFile(const char *) override { return FileImplPtr(); }
++    boolean seekDir(long) override { return false; }
++    String getNextFileName(void) override { return ""; }
++    String getNextFileName(bool *) override { return ""; }
++    void rewindDirectory(void) override {}
++    operator bool() override { return (bool)_f; }
++
++private:
++    File _f;
++    String _path;
++    bool _closed = false;
++};
++
++class TeeFSImpl : public FSImpl {
++public:
++    FileImplPtr open(const char *p, const char *mode, const bool create) override {
++        File f = LittleFS.open(p, mode, create);
++        if (!f) return FileImplPtr();
++        if (!isWrite(mode) || f.isDirectory()) return FileAccess::impl(f);
++        return std::make_shared<TeeFileImpl>(f, String(p));
++    }
++    bool exists(const char *p) override { return LittleFS.exists(p); }
++    bool rename(const char *a, const char *b) override { return LittleFS.rename(a, b); }
++    bool remove(const char *p) override { return LittleFS.remove(p); }
++    bool mkdir(const char *p) override { return LittleFS.mkdir(p); }
++    bool rmdir(const char *p) override { return LittleFS.rmdir(p); }
++};
++
++static FS s_phoneFs(FSImplPtr(new PhoneFSImpl()));
++static FS s_teeFs(FSImplPtr(new TeeFSImpl()));
++FS *phoneFS() { return &s_phoneFs; }
++FS *teeFS() { return &s_teeFs; }
++bool isPhoneFS(FS *fs) { return fs == &s_phoneFs || fs == &s_teeFs; }
++
++bool materialize(FS *&fs, String &path) {
++    if (fs != &s_phoneFs) return true;
++    File in = s_phoneFs.open(path, FILE_READ); // downloads, then releases a temporary link
++    if (!in) return false;
++    if (!LittleFS.exists("/iphone")) LittleFS.mkdir("/iphone");
++    String local = "/iphone/" + path.substring(path.lastIndexOf('/') + 1);
++    File out = LittleFS.open(local, FILE_WRITE, true);
++    if (!out) return false;
++    uint8_t b[256];
++    size_t n;
++    while ((n = in.read(b, sizeof(b))) > 0) out.write(b, n);
++    out.close();
++    in.close();
++    releaseTemporary();
++    fs = &LittleFS;
++    path = local;
++    return true;
++}
++
++static bool onLoopTask() { return strcmp(pcTaskGetName(nullptr), "loopTask") == 0; }
++
++// ------------------------------------------------------------------ prompts
++static Option blue(const char *label, std::function<void()> fn) {
++    Option o(label, fn);
++    o.hasColor = true;
++    o.color = EL_COLOR;
++    return o;
++}
++
++bool savePrompt(FS *&fs) {
++    if (!linkReady() || !onLoopTask()) return false; // never prompt from CLI / JS tasks
++    FS *chosen = nullptr;
++    std::vector<Option> o;
++    if (sdcardMounted) o.push_back(Option("SD Card", [&]() { chosen = &SD; }));
++    o.push_back(Option("LittleFS", [&]() { chosen = &LittleFS; }));
++    o.push_back(blue("iPhone", [&]() { chosen = &s_phoneFs; }));
++    o.push_back(blue("LittleFS + iPhone", [&]() { chosen = &s_teeFs; }));
++    int base = sdcardMounted ? 1 : 0;
++    int idx = cfg().storageDefault == "phone" ? base + 1 : cfg().storageDefault == "both" ? base + 2 : base;
++    if (fs == &SD && sdcardMounted && cfg().storageDefault == "device") idx = 0;
++    loopOptions(o, MENU_TYPE_SUBMENU, "Save to", idx);
++    if (!chosen) return false;
++    fs = chosen;
++    return true;
++}
++
++bool sourcePrompt(FS *&fs) {
++    if (!linkReady() || !onLoopTask()) return false;
++    FS *chosen = nullptr;
++    std::vector<Option> o;
++    if (sdcardMounted) o.push_back(Option("SD Card", [&]() { chosen = &SD; }));
++    o.push_back(Option("LittleFS", [&]() { chosen = &LittleFS; }));
++    o.push_back(blue("iPhone", [&]() { chosen = &s_phoneFs; }));
++    int idx = (fs == &LittleFS && sdcardMounted) ? 1 : 0;
++    loopOptions(o, MENU_TYPE_SUBMENU, "Load from", idx);
++    if (!chosen) return false;
++    fs = chosen;
++    return true;
++}
++
++void addPhoneSourceOption(std::vector<Option> &opts, FS *&fs) {
++    if (!linkReady() && !paused()) return;
++    FS **target = &fs;
++    Option o = blue("iPhone", [target]() { *target = &s_phoneFs; });
++    // keep trailing "Menu"/"Main Menu" entries last
++    size_t pos = opts.size();
++    for (size_t i = 0; i < opts.size(); i++) {
++        if (opts[i].label == "Menu" || opts[i].label == "Main Menu") {
++            pos = i;
++            break;
++        }
++    }
++    opts.insert(opts.begin() + pos, o);
++}
++
++// ------------------------------------------------------------------ Custom IR from the phone
++void phoneCustomIR() {
++    if (!ensureLink()) {
++        displayError("iPhone not connected", true);
++        return;
++    }
++    while (true) {
++        String path = loopSD(s_phoneFs, true, "IR", "/BruceIR");
++        if (path == "") return;
++        String fname = path.substring(path.lastIndexOf('/') + 1);
++        JsonDocument req, rep;
++        req["t"] = "ir.list";
++        req["file"] = fname;
++        req["path"] = phoneUri(path);
++        if (!request(req, rep, 5000)) {
++            // Phone without ir.list (see PROTOCOL.md proposals): fetch the file once.
++            chooseCmdIrFile(&s_phoneFs, path);
++            continue;
++        }
++        std::vector<String> buttons;
++        for (JsonVariantConst b : rep["buttons"].as<JsonArrayConst>()) buttons.push_back(b.as<String>());
++        if (buttons.empty()) {
++            displayWarning("No signals in " + fname, true);
++            continue;
++        }
++        int idx = 0;
++        while (true) {
++            String chosen;
++            std::vector<Option> o;
++            for (auto &b : buttons) o.push_back(Option(b, [&chosen, b]() { chosen = b; }));
++            idx = loopOptions(o, MENU_TYPE_SUBMENU, fname.c_str(), idx);
++            if (!chosen.length()) break;
++            JsonDocument g, sig;
++            g["t"] = "ir.get";
++            g["file"] = fname;
++            g["path"] = phoneUri(path);
++            g["button"] = chosen;
++            if (request(g, sig, 5000) && irSendJson(sig.as<JsonVariantConst>()))
++                displayTextLine("Sent " + chosen);
++            else displayError("iPhone: no signal " + chosen);
++            delay(200);
++        }
++    }
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+new file mode 100644
+index 00000000..cbd96395
+--- /dev/null
++++ b/src/modules/iphone/el_proto.cpp
+@@ -0,0 +1,554 @@
++// EmbedLink: protocol message handlers (PROTOCOL.md §3-12).
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_internal.h"
++#include "core/sd_functions.h"
++#include "core/serial_commands/helpers.h" // _setupPsramFs / PSRamFS
++#include "core/utils.h"
++#include "modules/ir/custom_ir.h"
++#include "modules/ir/ir_read.h"
++#include "modules/rf/rf_scan.h"
++#include "modules/rf/rf_send.h"
++#include <LittleFS.h>
++#include <SD.h>
++#include <globals.h>
++#include <sys/time.h>
++
++namespace EL {
++
++static uint32_t s_learnN = 1;
++static uint32_t s_capN = 1;
++static uint32_t s_nfcN = 1;
++
++// ------------------------------------------------------------------ paths
++// "/littlefs/x" | "/sd/x" | "psram:" -> filesystem + path
++static FS *devPath(const String &p, String &rel) {
++    if (p.startsWith("psram:")) {
++        if (!_setupPsramFs()) return nullptr;
++        rel = "/embedlink.tmp";
++        return &PSRamFS;
++    }
++    if (p.startsWith("/sd")) {
++        if (!sdcardMounted) return nullptr;
++        rel = p.substring(3);
++    } else if (p.startsWith("/littlefs")) {
++        rel = p.substring(9);
++    } else {
++        rel = p;
++    }
++    if (!rel.startsWith("/")) rel = "/" + rel;
++    if (p.startsWith("/sd")) return &SD;
++    return &LittleFS;
++}
++
++static void mkdirs(FS *fs, const String &path) {
++    int i = 1;
++    while ((i = path.indexOf('/', i)) > 0) {
++        String d = path.substring(0, i);
++        if (!fs->exists(d)) fs->mkdir(d);
++        i++;
++    }
++}
++
++// ------------------------------------------------------------------ phone -> device upload
++struct Upload {
++    uint32_t id = 0;
++    File f;
++    uint32_t crc = 0;
++    uint32_t size = 0;
++    uint32_t got = 0;
++    String want;
++    bool active = false;
++};
++static Upload s_up;
++
++static void uploadStart(JsonDocument &d) {
++    uint32_t id = d["id"] | 0u;
++    String path = d["path"] | "";
++    uint32_t size = d["size"] | 0u;
++    if (size > 4u * 1024 * 1024 || (!path.startsWith("psram:") && size > 1024u * 1024)) {
++        replyErr(id, "too_big");
++        return;
++    }
++    String rel;
++    FS *fs = devPath(path, rel);
++    if (!fs) {
++        replyErr(id, "no_hw", "storage not available");
++        return;
++    }
++    if (s_up.active) s_up.f.close();
++    mkdirs(fs, rel);
++    s_up = Upload();
++    s_up.f = fs->open(rel, FILE_WRITE, true);
++    if (!s_up.f) {
++        replyErr(id, "no_file", "cannot create " + path);
++        return;
++    }
++    s_up.id = id;
++    s_up.size = size;
++    s_up.want = String((const char *)(d["crc32"] | ""));
++    s_up.want.toLowerCase();
++    s_up.active = true;
++    replyOk(id);
++}
++static void uploadChunk(JsonDocument &d) {
++    if (!s_up.active || (d["id"] | 0u) != s_up.id) return;
++    const char *b = d["b64"] | "";
++    uint8_t buf[256];
++    size_t n = b64decode(b, buf, sizeof(buf));
++    s_up.f.write(buf, n);
++    s_up.crc = crc32Update(s_up.crc, buf, n);
++    s_up.got += n;
++}
++static void uploadEnd(JsonDocument &d) {
++    uint32_t id = d["id"] | 0u;
++    if (!s_up.active || id != s_up.id) {
++        replyErr(id, "bad_args", "no upload in progress");
++        return;
++    }
++    s_up.f.close();
++    s_up.active = false;
++    phoneFsInvalidate();
++    if (s_up.want.length() && s_up.want != crcHex(s_up.crc)) {
++        replyErr(id, "crc", "got " + crcHex(s_up.crc));
++        return;
++    }
++    JsonDocument r;
++    r["size"] = s_up.got;
++    replyOk(id, r);
++}
++
++// ------------------------------------------------------------------ time
++static void timeSync(JsonDocument &d) {
++    uint32_t epoch = d["epoch"] | 0u;
++    if (epoch < 1600000000u) return;
++    long off;
++    if (!d["off"].isNull()) off = d["off"].as<long>(); // proposed: UTC offset in seconds incl. DST
++    else off = (long)(bruceConfig.tmz * 3600) + (bruceConfig.dst ? 3600 : 0);
++    time_t local = (time_t)epoch + off;
++    rtc.setTime(local);
++    clock_set = true;
++    struct timeval tv = {.tv_sec = local};
++    settimeofday(&tv, nullptr);
++    updateTimeStr(rtc.getTimeStruct());
++    uint32_t id = d["id"] | 0u;
++    if (id) replyOk(id);
++}
++
++// ------------------------------------------------------------------ cfg
++static void cfgToJson(JsonObject o) {
++    Config &c = cfg();
++    o["storage.default"] = c.storageDefault;
++    o["gps.source"] = c.gpsPhone ? "iphone" : "module";
++    o["viz.mode"] = c.vizMode;
++    JsonObject l = o["leash"].to<JsonObject>();
++    l["on"] = c.leashOn;
++    l["m"] = c.leashM;
++    o["alarm.sound"] = c.alarmSound;
++    o["fakecall.name"] = c.callName;
++    o["autostart"] = c.autostart;
++    o["ble.name"] = bruceConfigPins.bleName;
++}
++static void cfgSet(JsonDocument &d) {
++    uint32_t id = d["id"] | 0u;
++    String k = d["key"] | "";
++    JsonVariant v = d["val"];
++    Config &c = cfg();
++    if (k == "storage.default") {
++        String s = v | "";
++        if (s != "device" && s != "phone" && s != "both") return (void)replyErr(id, "bad_args");
++        c.storageDefault = s;
++    } else if (k == "gps.source") {
++        String s = v | "";
++        c.gpsPhone = (s == "iphone");
++    } else if (k == "leash") {
++        c.leashOn = v["on"] | false;
++        c.leashM = v["m"] | c.leashM;
++    } else if (k == "viz.mode") {
++        c.vizMode = v | "pulse";
++    } else if (k == "alarm.sound") {
++        c.alarmSound = v | "siren";
++    } else if (k == "fakecall.name") {
++        c.callName = v | "Mom";
++    } else if (k == "autostart") {
++        c.autostart = v | true;
++    } else {
++        return (void)replyErr(id, "bad_args", "unknown key");
++    }
++    saveCfg();
++    if (id) replyOk(id);
++}
++
++// ------------------------------------------------------------------ hello
++static void hello(JsonDocument &d) {
++    uint32_t id = d["id"] | 0u;
++    markHello();
++    JsonDocument r;
++    r["fw"] = String("Bruce ") + BRUCE_VERSION + "+embedlink " + EMBEDLINK_VERSION;
++    r["board"] = "T-Embed CC1101";
++    r["proto"] = EMBEDLINK_PROTO;
++    JsonArray caps = r["caps"].to<JsonArray>();
++    for (const char *c : {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ancs"}) caps.add(c);
++    JsonObject fs = r["fs"].to<JsonObject>();
++    JsonArray lf = fs["littlefs"].to<JsonArray>();
++    lf.add((uint32_t)LittleFS.usedBytes());
++    lf.add((uint32_t)LittleFS.totalBytes());
++    if (sdcardMounted) {
++        JsonArray sd = fs["sd"].to<JsonArray>();
++        sd.add((uint64_t)SD.usedBytes());
++        sd.add((uint64_t)SD.totalBytes());
++    } else fs["sd"] = nullptr;
++    replyOk(id, r);
++    onLinkUp();
++}
++
++// ------------------------------------------------------------------ dispatcher (link worker)
++void dispatch(JsonDocument &d, const String &line) {
++    String t = d["t"] | "";
++    uint32_t id = d["id"] | 0u;
++    if (t == "hello") return hello(d);
++    if (t == "time.sync") return timeSync(d);
++    if (t == "cfg.set") return cfgSet(d);
++    if (t == "cfg.get") {
++        JsonDocument r;
++        cfgToJson(r["cfg"].to<JsonObject>());
++        replyOk(id, r);
++        return;
++    }
++    if (t == "gps") return gpsFeed(d);
++    if (t == "viz.f" || t == "viz") return vizFeed(d);
++    if (t == "alarm") {
++        setAlarm(d["on"] | false, true);
++        if (id) replyOk(id);
++        return;
++    }
++    if (t == "bt.track") return finderOnPhoneTrack(id, d["mac"] | "");
++    if (t == "bt.track.stop") {
++        finderOnPhoneTrackStop();
++        if (id) replyOk(id);
++        return;
++    }
++    if (t == "fs.put") return uploadStart(d);
++    if (t == "fs.chunk") return uploadChunk(d);
++    if (t == "fs.end") return uploadEnd(d);
++    if (t == "wd.start" || t == "wd.stop") {
++        replyErr(id, "denied", "start/stop wardriving on the device: GPS > Wardriving");
++        return;
++    }
++    if (t == "sh" || t == "ir.tx" || t == "ir.rx" || t == "sub.rx" || t == "sub.tx" || t == "nfc.read" ||
++        t == "nfc.write" || t == "fs.ls" || t == "fs.get" || t == "fs.rm" || t == "bt.scan") {
++        queueJob(line);
++        return;
++    }
++    replyErr(id, "unknown_type", t);
++}
++
++// ------------------------------------------------------------------ jobs (job task)
++static String flipperBytes(const String &v) {
++    // "0x04" | "4" | "04 00 00 00" -> "04 00 00 00" (little endian, Flipper .ir style)
++    if (v.indexOf(' ') > 0) return v;
++    uint32_t n = strtoul(v.c_str(), nullptr, 0);
++    char b[16];
++    snprintf(b, sizeof(b), "%02X %02X %02X %02X", n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >> 24) & 0xFF);
++    return String(b);
++}
++
++bool irSendJson(JsonVariantConst d) {
++    IRCode code;
++    if (!d["raw"].isNull()) {
++        code.type = "raw";
++        code.frequency = d["freq"] | 38000;
++        String data;
++        for (JsonVariantConst v : d["raw"].as<JsonArrayConst>()) {
++            if (data.length()) data += " ";
++            data += String(v.as<int>());
++        }
++        if (!data.length()) return false;
++        code.data = data;
++    } else {
++        code.type = "parsed";
++        code.protocol = d["proto"] | "NEC";
++        code.address = flipperBytes(d["addr"].as<String>());
++        code.command = flipperBytes(d["cmd"].as<String>());
++    }
++    int rep = d["rep"] | 1;
++    if (rep < 1) rep = 1;
++    if (rep > 20) rep = 20;
++    for (int i = 0; i < rep; i++) sendIRCommand(&code, true);
++    return true;
++}
++
++static String saveDefault() { return cfg().storageDefault == "device" ? "none" : cfg().storageDefault; }
++
++static void jobIrRx(JsonDocument &d, uint32_t id) {
++    int timeout = d["timeout"] | 10;
++    IrRead *r = new IrRead(true, d["raw"] | false);
++    String txt = r->loop_headless(timeout);
++    delete r;
++    if (!txt.length()) return (void)replyErr(id, "timeout");
++    String name = "Learned_" + String(s_learnN++);
++    txt.replace("name: Unknown", "name: " + name);
++    String meta;
++    int p = txt.indexOf("protocol: ");
++    if (p >= 0) meta = txt.substring(p + 10, txt.indexOf('\n', p));
++    int a = txt.indexOf("address: "), c = txt.indexOf("command: ");
++    if (a >= 0) meta += " a=0x" + txt.substring(a + 9, a + 11);
++    if (c >= 0) meta += " c=0x" + txt.substring(c + 9, c + 11);
++    JsonDocument cap;
++    cap["t"] = "cap";
++    cap["id"] = id;
++    cap["kind"] = "ir";
++    cap["name"] = name + ".ir";
++    cap["file"] = txt;
++    cap["meta"] = meta;
++    cap["save"] = saveDefault();
++    send(cap);
++}
++
++static void jobSubRx(JsonDocument &d, uint32_t id) {
++    float f = d["freq"] | 433.92f;
++    bool raw = d["raw"] | false;
++    int timeout = d["timeout"] | 10;
++    String txt = rfReceiveSignal(f, timeout, raw, true);
++    if (!txt.length()) return (void)replyErr(id, "timeout");
++    JsonDocument cap;
++    cap["t"] = "cap";
++    cap["id"] = id;
++    cap["kind"] = "sub";
++    cap["name"] = String(raw ? "Raw_" : "Capture_") + String(s_capN++) + ".sub";
++    cap["file"] = txt;
++    cap["meta"] = String(f, 2) + "MHz" + (raw ? " RAW" : "");
++    cap["save"] = saveDefault();
++    send(cap);
++}
++
++static void jobSubTx(JsonDocument &d, uint32_t id) {
++    String path = d["path"] | "";
++    String rel;
++    FS *fs = devPath(path, rel);
++    if (!fs || !fs->exists(rel)) return (void)replyErr(id, "no_file", path);
++    int rep = d["rep"] | 1;
++    if (rep < 1) rep = 1;
++    if (rep > 10) rep = 10;
++    bool ok = true;
++    for (int i = 0; i < rep && ok; i++) {
++        RfCodes data{};
++        ok = readSubFile(fs, rel, data) && txSubFile(data, true);
++    }
++    if (ok) replyOk(id);
++    else replyErr(id, "bad_args", "could not transmit " + path);
++}
++
++static String capture(const String &cmd, int *code = nullptr) {
++    String all;
++    int c = shellRun(cmd, [&](const String &s) { all += s; });
++    if (code) *code = c;
++    return all;
++}
++
++static String field(const String &txt, const char *key) {
++    int p = txt.indexOf(key);
++    if (p < 0) return "";
++    int e = txt.indexOf('\n', p);
++    String v = txt.substring(p + strlen(key), e < 0 ? txt.length() : e);
++    v.trim();
++    return v;
++}
++
++static void jobNfcRead(JsonDocument &d, uint32_t id) {
++    int code;
++    uint32_t timeout = d["timeout"] | 10000u;
++    String out = capture("rfid read " + String(timeout), &code);
++    if (code != 0) return (void)replyErr(id, "timeout", out);
++    String uid = field(out, "UID:"), type = field(out, "Type:"), sak = field(out, "SAK:"), atqa = field(out, "ATQA:");
++    String pages = field(out, "Pages:");
++    String file = "Filetype: Bruce RFID File\nVersion 1\nDevice type: " + type + "\nUID: " + uid + "\nSAK: " + sak +
++                  "\nATQA: " + atqa + "\nPages total: " + pages + "\n";
++    int ds = out.indexOf("--- data ---\n"), de = out.indexOf("------------");
++    if (ds >= 0 && de > ds) file += out.substring(ds + 13, de);
++    JsonDocument cap;
++    cap["t"] = "cap";
++    cap["id"] = id;
++    cap["kind"] = "nfc";
++    String n = uid;
++    n.replace(":", "");
++    n.replace(" ", "");
++    cap["name"] = "Card_" + (n.length() ? n.substring(0, 8) : String(s_nfcN++)) + ".rfid";
++    cap["uid"] = uid;
++    cap["type"] = type;
++    cap["atqa"] = atqa;
++    cap["sak"] = sak;
++    cap["file"] = file;
++    cap["meta"] = type + " " + uid;
++    cap["save"] = saveDefault();
++    send(cap);
++}
++
++static void jobNfcWrite(JsonDocument &d, uint32_t id) {
++    String cmd;
++    if (!d["ndef"]["uri"].isNull()) cmd = "rfid ndef url " + String((const char *)d["ndef"]["uri"]);
++    else if (!d["ndef"]["text"].isNull()) cmd = "rfid ndef text " + String((const char *)d["ndef"]["text"]);
++    else return (void)replyErr(id, "bad_args", "ndef.uri or ndef.text");
++    int code;
++    String out = capture(cmd, &code);
++    if (code == 0) replyOk(id);
++    else replyErr(id, "timeout", out);
++}
++
++static void jobFsLs(JsonDocument &d, uint32_t id) {
++    String path = d["path"] | "/littlefs";
++    String rel;
++    FS *fs = devPath(path, rel);
++    if (!fs) return (void)replyErr(id, "no_hw");
++    File dir = fs->open(rel);
++    if (!dir || !dir.isDirectory()) return (void)replyErr(id, "no_file", path);
++    JsonDocument r;
++    JsonArray a = r["files"].to<JsonArray>();
++    int n = 0;
++    for (File f = dir.openNextFile(); f && n < 64; f = dir.openNextFile(), n++) {
++        JsonObject o = a.add<JsonObject>();
++        String nm = f.name();
++        o["name"] = nm.substring(nm.lastIndexOf('/') + 1);
++        o["size"] = (uint32_t)f.size();
++        o["dir"] = f.isDirectory();
++    }
++    replyOk(id, r);
++}
++
++static void jobFsGet(JsonDocument &d, uint32_t id) {
++    String path = d["path"] | "";
++    String rel;
++    FS *fs = devPath(path, rel);
++    if (!fs) return (void)replyErr(id, "no_hw");
++    File f = fs->open(rel, FILE_READ);
++    if (!f || f.isDirectory()) return (void)replyErr(id, "no_file", path);
++    if (f.size() > 1024u * 1024) return (void)replyErr(id, "too_big");
++    uint8_t buf[180];
++    uint32_t crc = 0, seq = 0, total = 0;
++    while (f.available()) {
++        size_t n = f.read(buf, sizeof(buf));
++        if (!n) break;
++        crc = crc32Update(crc, buf, n);
++        total += n;
++        JsonDocument c;
++        c["t"] = "fs.chunk";
++        c["id"] = id;
++        c["seq"] = seq++;
++        c["b64"] = b64encode(buf, n);
++        if (!send(c)) {
++            f.close();
++            return;
++        }
++    }
++    f.close();
++    JsonDocument e;
++    e["t"] = "fs.end";
++    e["id"] = id;
++    e["size"] = total;
++    e["crc32"] = crcHex(crc);
++    send(e);
++}
++
++void runJob(JsonDocument &d) {
++    String t = d["t"] | "";
++    uint32_t id = d["id"] | 0u;
++    if (t == "sh") {
++        String line = d["line"] | "";
++        if (id == 0) { // plain text line from a stock BLE-API style client
++            shellRun(line, [](const String &s) { sendLine(s); });
++            return;
++        }
++        int code = shellRun(line, [id](const String &s) {
++            JsonDocument o;
++            o["t"] = "sh.out";
++            o["id"] = id;
++            o["data"] = s;
++            send(o);
++        });
++        JsonDocument e;
++        e["t"] = "sh.end";
++        e["id"] = id;
++        e["code"] = code;
++        send(e);
++        return;
++    }
++    if (t == "ir.tx") {
++        if (irSendJson(d.as<JsonVariantConst>())) replyOk(id);
++        else replyErr(id, "bad_args");
++        return;
++    }
++    if (t == "ir.rx") return jobIrRx(d, id);
++    if (t == "sub.rx") return jobSubRx(d, id);
++    if (t == "sub.tx") return jobSubTx(d, id);
++    if (t == "nfc.read") return jobNfcRead(d, id);
++    if (t == "nfc.write") return jobNfcWrite(d, id);
++    if (t == "fs.ls") return jobFsLs(d, id);
++    if (t == "fs.get") return jobFsGet(d, id);
++    if (t == "fs.rm") {
++        String rel;
++        FS *fs = devPath(d["path"] | "", rel);
++        if (fs && fs->remove(rel)) replyOk(id);
++        else replyErr(id, "no_file");
++        return;
++    }
++    if (t == "bt.scan") return finderOnPhoneScan(id, (d["dur"] | 4) * 1000u);
++}
++
++// ------------------------------------------------------------------ link lifecycle + periodic
++static uint32_t s_lastStatus = 0;
++static String s_lastStatusLine;
++static uint32_t s_lastLeash = 0;
++
++void onLinkUp() {
++    s_lastStatusLine = "";
++    startSecurityIfNeeded();
++}
++
++void onLinkDown() {
++    gpsLinkDown();
++    finderLinkDown();
++    phoneFsInvalidate();
++}
++
++static int leashThreshold(int m) {
++    // rough log-distance model, matches the emulator: -45 dBm @1m, n=2.2
++    if (m < 1) m = 1;
++    return (int)(-45 - 22 * log10((double)m));
++}
++
++void tick() {
++    if (!linkReady()) return;
++    uint32_t now = millis();
++    if (now - s_lastStatus >= 1000) {
++        s_lastStatus = now;
++        JsonDocument s;
++        s["t"] = "status";
++        int b = getBattery();
++        s["batt"] = b;
++        s["heap"] = (uint32_t)ESP.getFreeHeap();
++        s["screen"] = screenName();
++        String line;
++        serializeJson(s, line);
++        // heap changes constantly; only resend when battery/screen changed or every 30 s
++        String key = String(b) + "|" + screenName();
++        static uint32_t lastForced = 0;
++        if (key != s_lastStatusLine || now - lastForced > 30000) {
++            s_lastStatusLine = key;
++            lastForced = now;
++            sendLine(line);
++        }
++    }
++    if (cfg().leashOn && now - s_lastLeash >= 3000) {
++        int r = rssi();
++        if (r != 0 && r < leashThreshold(cfg().leashM)) {
++            s_lastLeash = now;
++            JsonDocument l;
++            l["t"] = "leash";
++            l["rssi"] = r;
++            send(l);
++        }
++    }
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_shell.cpp b/src/modules/iphone/el_shell.cpp
+new file mode 100644
+index 00000000..31b1df97
+--- /dev/null
++++ b/src/modules/iphone/el_shell.cpp
+@@ -0,0 +1,199 @@
++// EmbedLink: Terminal tab backend (PROTOCOL.md §4).
++// Lines go to Bruce's own serial command interpreter (serialCli) with the
++// output captured, plus a few Linux-style aliases that Bruce does not have.
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_internal.h"
++#include "core/sd_functions.h"
++#include <LittleFS.h>
++#include <SD.h>
++#include <SerialDevice.h>
++#include <globals.h>
++
++namespace EL {
++
++// SerialDevice that forwards everything Bruce prints to a callback, in chunks.
++class CaptureSerial : public SerialDevice {
++public:
++    explicit CaptureSerial(std::function<void(const String &)> o) : out(o) {}
++    ~CaptureSerial() override { flush(); }
++    size_t println(const String &s) override { return add(s + "\n"); }
++    size_t println(size_t n) override { return add(String(n) + "\n"); }
++    size_t println(uint32_t n) override { return add(String(n) + "\n"); }
++    size_t println() override { return add("\n"); }
++    size_t println(int n, int f) override { return add(String(n, f) + "\n"); }
++    size_t print(int n, int f) override { return add(String(n, f)); }
++    size_t print(const String &s) override { return add(s); }
++    void vprintf(const char *fmt, va_list args) override {
++        char b[256];
++        vsnprintf(b, sizeof(b), fmt, args);
++        add(String(b));
++    }
++    int read() override { return -1; }
++    size_t write(uint8_t *s, size_t n) override {
++        String t;
++        t.reserve(n);
++        for (size_t i = 0; i < n; i++) t += (char)s[i];
++        return add(t);
++    }
++    void flush() override {
++        if (buf.length()) {
++            out(buf);
++            buf = "";
++        }
++    }
++    int available() override { return 0; }
++    String readStringUntil(char) override { return ""; }
++
++private:
++    size_t add(const String &s) {
++        buf += s;
++        if (buf.length() >= 160 || buf.endsWith("\n")) flush();
++        return s.length();
++    }
++    std::function<void(const String &)> out;
++    String buf;
++};
++
++static SemaphoreHandle_t s_cliMtx = nullptr;
++
++// "/littlefs/x" -> LittleFS "/x", "/sd/x" -> SD "/x"; anything else -> LittleFS
++static FS *resolve(String p, String &rel) {
++    if (p.length() == 0) p = "/littlefs";
++    if (!p.startsWith("/")) p = "/littlefs/" + p;
++    if (p.startsWith("/sd")) {
++        rel = p.substring(3);
++        if (rel == "") rel = "/";
++        return sdcardMounted ? (FS *)&SD : nullptr;
++    }
++    if (p.startsWith("/littlefs")) rel = p.substring(9);
++    else rel = p;
++    if (rel == "") rel = "/";
++    return &LittleFS;
++}
++
++static String human(uint64_t b) {
++    if (b >= 1048576) return String(b / 1048576.0, 1) + "M";
++    if (b >= 1024) return String(b / 1024.0, 1) + "K";
++    return String((uint32_t)b);
++}
++
++int shellRun(const String &lineIn, std::function<void(const String &)> out) {
++    String line = lineIn;
++    line.trim();
++    if (!line.length()) return 0;
++    int sp = line.indexOf(' ');
++    String cmd = sp < 0 ? line : line.substring(0, sp);
++    String arg = sp < 0 ? "" : line.substring(sp + 1);
++    arg.trim();
++
++    if (cmd == "ls" || cmd == "dir") {
++        String rel;
++        FS *fs = resolve(arg, rel);
++        if (!fs) {
++            out("ls: no such device\n");
++            return 1;
++        }
++        File d = fs->open(rel);
++        if (!d || !d.isDirectory()) {
++            out("ls: cannot access '" + arg + "'\n");
++            return 1;
++        }
++        String o;
++        for (File f = d.openNextFile(); f; f = d.openNextFile()) {
++            String n = String(f.name());
++            n = n.substring(n.lastIndexOf('/') + 1);
++            if (f.isDirectory()) o += n + "/\n";
++            else o += n + "  " + human(f.size()) + "\n";
++            if (o.length() > 160) {
++                out(o);
++                o = "";
++            }
++        }
++        if (o.length()) out(o);
++        return 0;
++    }
++    if (cmd == "cat" || cmd == "rm" || cmd == "mkdir") {
++        String rel;
++        FS *fs = resolve(arg, rel);
++        if (!fs || !arg.length()) {
++            out(cmd + ": missing operand\n");
++            return 1;
++        }
++        if (cmd == "rm") return fs->remove(rel) ? 0 : (out("rm: cannot remove '" + arg + "'\n"), 1);
++        if (cmd == "mkdir") return fs->mkdir(rel) ? 0 : (out("mkdir: cannot create '" + arg + "'\n"), 1);
++        File f = fs->open(rel, FILE_READ);
++        if (!f || f.isDirectory()) {
++            out("cat: " + arg + ": No such file\n");
++            return 1;
++        }
++        uint8_t b[160];
++        while (f.available()) {
++            size_t n = f.read(b, sizeof(b));
++            String s;
++            for (size_t i = 0; i < n; i++) s += (char)b[i];
++            out(s);
++        }
++        f.close();
++        out("\n");
++        return 0;
++    }
++    if (cmd == "df") {
++        out("Filesystem  Size   Used   Avail\n");
++        out("/littlefs   " + human(LittleFS.totalBytes()) + "  " + human(LittleFS.usedBytes()) + "  " +
++            human(LittleFS.totalBytes() - LittleFS.usedBytes()) + "\n");
++        if (sdcardMounted)
++            out("/sd         " + human(SD.totalBytes()) + "  " + human(SD.usedBytes()) + "  " +
++                human(SD.totalBytes() - SD.usedBytes()) + "\n");
++        return 0;
++    }
++    if (cmd == "free") {
++        out("internal: free " + human(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) + " / largest " +
++            human(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) + "\n");
++        out("psram:    free " + human(ESP.getFreePsram()) + " / " + human(ESP.getPsramSize()) + "\n");
++        return 0;
++    }
++    if (cmd == "uname") {
++        out(String("Bruce ") + BRUCE_VERSION + "+embedlink " + EMBEDLINK_VERSION +
++            (arg == "-a" ? " ESP32-S3 T-Embed CC1101 xtensa" : "") + "\n");
++        return 0;
++    }
++    if (cmd == "whoami") {
++        out("bruce\n");
++        return 0;
++    }
++    if (cmd == "clear") {
++        out("\x1b[2J\x1b[H");
++        return 0;
++    }
++    if (cmd == "bt" && arg.startsWith("scan")) {
++        finderStartScan(4000);
++        while (finderScanning()) vTaskDelay(pdMS_TO_TICKS(100));
++        for (auto &d : finderResults())
++            out(d.mac + "  " + String(d.rssi) + "  " + (d.name.length() ? d.name : String("?")) + "\n");
++        return 0;
++    }
++    if (cmd == "wardrive") {
++        out("wardrive: start it on the device (GPS > Wardriving) with GPS Source: iPhone\n");
++        return 1;
++    }
++    if (cmd == "help" && arg == "") {
++        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan\n"
++            "Paths: /littlefs/... /sd/...   Bruce commands follow:\n");
++    }
++
++    // Everything else: Bruce's own interpreter, output captured.
++    if (!s_cliMtx) s_cliMtx = xSemaphoreCreateMutex();
++    xSemaphoreTake(s_cliMtx, portMAX_DELAY);
++    CaptureSerial cap(out);
++    SerialDevice *prev = serialDevice;
++    serialDevice = &cap;
++    bool ok = serialCli.parse(line);
++    serialDevice = prev;
++    cap.flush();
++    xSemaphoreGive(s_cliMtx);
++    return ok ? 0 : 1;
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+new file mode 100644
+index 00000000..da3d68ff
+--- /dev/null
++++ b/src/modules/iphone/embedlink.h
+@@ -0,0 +1,158 @@
++// EmbedLink: iPhone add-on for Bruce (T-Embed CC1101 Plus).
++// Public API of the phone link. Everything here is compiled only with -DEMBEDLINK.
++// Protocol: see PROTOCOL.md at the repository root of the EmbedLink project.
++#pragma once
++#ifdef EMBEDLINK
++
++#include <Arduino.h>
++#include <ArduinoJson.h>
++#include <FS.h>
++#include <functional>
++#include <vector>
++
++#define EMBEDLINK_VERSION "0.1.0"
++#define EMBEDLINK_PROTO 1
++
++// iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
++#define EL_COLOR 0x5E5F
++
++struct Option;
++
++namespace EL {
++
++// ---------------------------------------------------------------- config
++struct Config {
++    bool autostart = true;           // start the phone link at boot
++    String storageDefault = "device"; // device | phone | both  (preselected in save prompts)
++    bool gpsPhone = false;           // GPS Source: iPhone (true) / Module (false)
++    String vizMode = "pulse";        // pulse | rainbow | spectrum
++    bool leashOn = false;
++    int leashM = 8;
++    String alarmSound = "siren";     // siren | voice | horn
++    String callName = "Mom";
++};
++Config &cfg();
++void saveCfg();
++void loadCfg();
++
++// ---------------------------------------------------------------- lifecycle
++void boot();          // called once from setup()
++bool start();         // bring up NimBLE + services + advertising
++void stop();          // tear everything down
++bool running();       // BLE stack owned by EmbedLink
++bool connected();     // a central is connected (and subscribed)
++bool linkReady();     // connected + subscribed + hello received
++bool encrypted();
++int rssi();           // link RSSI, 0 when unknown
++uint16_t mtu();
++String peerName();
++
++// Stock BLE features need the radio exclusively. pause() tears the link down
++// (remembering that it should come back) and resume() restores it.
++void pause();
++void resume();
++bool paused();
++// Make sure the link is up and the phone is connected, temporarily resuming a
++// paused link. Returns false if the phone did not (re)connect within timeoutMs.
++bool ensureLink(uint32_t timeoutMs = 6000);
++// Undo a temporary resume done by ensureLink() (used before a stock BLE feature
++// takes the radio again).
++void releaseTemporary();
++
++// ---------------------------------------------------------------- messaging
++bool send(JsonDocument &doc);           // serialize as one JSON line and notify
++bool sendLine(const String &jsonLine);  // already-serialized line, without '\n'
++uint32_t nextId();
++// D->P request. Fills `reply` with the phone's ok/err. Returns true on "ok".
++bool request(JsonDocument &req, JsonDocument &reply, uint32_t timeoutMs = 5000);
++
++// ---------------------------------------------------------------- HID consumer control
++enum : uint16_t {
++    HID_VOL_UP = 0x00E9,
++    HID_VOL_DOWN = 0x00EA,
++    HID_MUTE = 0x00E2,
++    HID_PLAY_PAUSE = 0x00CD,
++    HID_NEXT = 0x00B5,
++    HID_PREV = 0x00B6,
++};
++bool hidConsumer(uint16_t usage, uint16_t holdMs = 20);
++
++// ---------------------------------------------------------------- ANCS / AMS / CTS
++struct Notif {
++    uint32_t uid;
++    String app;
++    String title;
++    String msg;
++};
++std::vector<Notif> notifications(); // copy, newest first
++bool dismissNotification(uint32_t uid);
++String nowPlaying(); // "Artist - Title" from AMS, empty if unknown
++
++// ---------------------------------------------------------------- GPS (phone fed)
++struct Fix {
++    bool valid = false;
++    double lat = 0, lon = 0, alt = 0, acc = 0, spd = 0;
++    uint32_t ts = 0;
++    uint32_t rxMillis = 0;
++};
++Fix lastFix();
++void gpsWant(bool on);
++// NMEA byte stream generated from phone fixes (consumed by EmbedLinkGpsSerial)
++int nmeaAvailable();
++int nmeaRead();
++void nmeaClear();
++
++// ---------------------------------------------------------------- feature state
++// Visualizer: latest 8 LED levels pushed by the phone (viz.f)
++bool vizFrame(uint8_t levels[8], bool &beat, uint32_t maxAgeMs = 400);
++// Bluetooth finder results (shared by the device UI and the phone's bt.scan/bt.track)
++struct AdvDev {
++    String mac;
++    String name;
++    int rssi;
++    uint32_t seen;
++};
++bool finderStartScan(uint32_t durMs);
++bool finderScanning();
++std::vector<AdvDev> finderResults();
++void finderTrack(const String &mac); // empty = stop tracking
++int finderTrackedRssi(uint32_t *ageMs = nullptr);
++void finderStop();
++
++// Alarm (Find Phone) state, set by either side
++bool alarmActive();
++void setAlarm(bool on, bool fromPhone);
++
++// ---------------------------------------------------------------- storage hooks
++FS *phoneFS(); // browse/read/write the phone's storage (iphone:)
++FS *teeFS();   // LittleFS + iPhone: writes land on both
++// Save prompt. Only shown while the phone is connected; returns false (and leaves
++// fs untouched) otherwise or when the user backs out, so stock behaviour is kept.
++bool savePrompt(FS *&fs);
++// Source prompt for loaders that silently use getFsStorage(): adds iPhone.
++bool sourcePrompt(FS *&fs);
++// Adds an "iPhone" entry (blue) to a stock "SD Card / LittleFS" source list.
++void addPhoneSourceOption(std::vector<Option> &opts, FS *&fs);
++bool isPhoneFS(FS *fs);
++bool materialize(FS *&fs, String &path);
++// Custom IR from the phone: browse, pick one signal, fetch only that signal.
++void phoneCustomIR();
++
++// ---------------------------------------------------------------- misc hooks
++void onMenuEnter(const String &name);
++void onMenuExit(const String &name);
++void wdNet(const String &bssid, const String &ssid, const String &sec, int ch, int rssi, double lat, double lon);
++void wdState(bool on, const String &mode, int count);
++
++// ---------------------------------------------------------------- shell
++// Runs one line through Bruce's serial command interpreter (plus Linux-style
++// aliases), streaming output to `out`. Returns the exit code.
++int shellRun(const String &line, std::function<void(const String &)> out);
++
++// ---------------------------------------------------------------- status
++String screenName();
++void setScreenName(const String &name);
++
++} // namespace EL
++
++#endif // EMBEDLINK
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+new file mode 100644
+index 00000000..33610935
+--- /dev/null
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -0,0 +1,45 @@
++// EmbedLink: one-line hooks for upstream Bruce files.
++// Every macro expands to nothing (or to the stock code) without -DEMBEDLINK,
++// so the add-on compiles out completely.
++#pragma once
++
++#ifdef EMBEDLINK
++#include "embedlink.h"
++
++// main.cpp setup(): start the phone link
++#define EMBEDLINK_BOOT() EL::boot()
++// main_menu.cpp: around each main-menu entry
++#define EMBEDLINK_MENU_ENTER(name) EL::onMenuEnter(name)
++#define EMBEDLINK_MENU_EXIT(name) EL::onMenuExit(name)
++// Save sites that use getFsStorage(): offer SD / LittleFS / iPhone / LittleFS + iPhone
++#define EMBEDLINK_SAVE_PROMPT(fs) EL::savePrompt(fs)
++// Loaders that use getFsStorage(): offer SD / LittleFS / iPhone
++#define EMBEDLINK_SOURCE_PROMPT(fs) EL::sourcePrompt(fs)
++// Stock "SD Card / LittleFS" option lists: add an iPhone entry
++#define EMBEDLINK_ADD_PHONE_SOURCE(opts, fs) EL::addPhoneSourceOption(opts, fs)
++// Stock BLE API toggle (Config > System Config > Advanced)
++#define EMBEDLINK_BLE_API_ON() EL::pause()
++#define EMBEDLINK_BLE_API_OFF() EL::resume()
++// Wardriving with GPS Source = iPhone keeps the link (and the GPS feed) alive
++#define EMBEDLINK_KEEPS_BLE() (EL::running())
++#define EMBEDLINK_WD_NET(bssid, ssid, sec, ch, rssi, lat, lon) EL::wdNet(bssid, ssid, sec, ch, rssi, lat, lon)
++// A file picked on the iPhone is copied to LittleFS (fs/path are updated) and a
++// temporarily resumed link is released, for features that open it later
++// (Bad BLE / BadUSB open the payload after the HID stack is up).
++#define EMBEDLINK_MATERIALIZE(fs, path) EL::materialize(fs, path)
++
++#else
++
++#define EMBEDLINK_BOOT()
++#define EMBEDLINK_MENU_ENTER(name)
++#define EMBEDLINK_MENU_EXIT(name)
++#define EMBEDLINK_SAVE_PROMPT(fs) false
++#define EMBEDLINK_SOURCE_PROMPT(fs) false
++#define EMBEDLINK_ADD_PHONE_SOURCE(opts, fs)
++#define EMBEDLINK_BLE_API_ON()
++#define EMBEDLINK_BLE_API_OFF()
++#define EMBEDLINK_KEEPS_BLE() false
++#define EMBEDLINK_WD_NET(bssid, ssid, sec, ch, rssi, lat, lon)
++#define EMBEDLINK_MATERIALIZE(fs, path)
++
++#endif
+diff --git a/src/modules/ir/custom_ir.cpp b/src/modules/ir/custom_ir.cpp
+index de8a7831..dba34be8 100644
+--- a/src/modules/ir/custom_ir.cpp
++++ b/src/modules/ir/custom_ir.cpp
+@@ -1,4 +1,5 @@
+ #include "custom_ir.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "TV-B-Gone.h" // for checkIrTxPin()
+ #include "core/display.h"
+ #include "core/mykeyboard.h"
+@@ -232,9 +233,16 @@ void otherIRcodes() {
+         {"Menu",     yield                    },
+     };
+     if (setupSdCard()) options.insert(options.begin(), {"SD Card", [&]() { fs = &SD; }});
++    EMBEDLINK_ADD_PHONE_SOURCE(options, fs); // EmbedLink: iPhone source
+ 
+     loopOptions(options);
+ 
++#ifdef EMBEDLINK
++    if (EL::isPhoneFS(fs)) { // EmbedLink: browse the phone, fetch only the chosen signal
++        EL::phoneCustomIR();
++        return;
++    }
++#endif
+     if (fs == NULL) { // recent or menu was selected
+         return;
+     }
+diff --git a/src/modules/ir/ir_read.cpp b/src/modules/ir/ir_read.cpp
+index 0c609a3f..5aca034b 100644
+--- a/src/modules/ir/ir_read.cpp
++++ b/src/modules/ir/ir_read.cpp
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include "ir_read.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "core/display.h"
+ #include "core/mykeyboard.h"
+ #include "core/sd_functions.h"
+@@ -416,7 +417,8 @@ void IrRead::save_device() {
+     bool sdCardAvailable = setupSdCard();
+     bool littleFsAvailable = checkLittleFsSize();
+ 
+-    if (sdCardAvailable && littleFsAvailable) {
++    if (EMBEDLINK_SAVE_PROMPT(fs)) { // EmbedLink: + iPhone / LittleFS + iPhone while the phone is linked
++    } else if (sdCardAvailable && littleFsAvailable) {
+         options = {
+             {"SD Card",  [&]() { fs = &SD; }      },
+             {"LittleFS", [&]() { fs = &LittleFS; }},
+diff --git a/src/modules/rf/rf_scan.cpp b/src/modules/rf/rf_scan.cpp
+index 43777152..41147490 100644
+--- a/src/modules/rf/rf_scan.cpp
++++ b/src/modules/rf/rf_scan.cpp
+@@ -1,4 +1,5 @@
+ #include "rf_scan.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "core/led_control.h"
+ #include "core/scrollableTextArea.h"
+ #include "core/sd_functions.h"
+@@ -1044,6 +1045,8 @@ bool rfSaveSignal(float frequency, RfCodes codes, bool raw, char *key, bool auto
+         return false;
+     }
+ 
++    if (!autoSave) EMBEDLINK_SAVE_PROMPT(fs); // EmbedLink: + iPhone / LittleFS + iPhone while linked
++
+     String subfile_out = rf_subghz_header(frequency);
+     if (!raw) {
+         codes.frequency = uint32_t(frequency * 1000000);
+diff --git a/src/modules/rf/rf_send.cpp b/src/modules/rf/rf_send.cpp
+index 0a505372..a773542b 100644
+--- a/src/modules/rf/rf_send.cpp
++++ b/src/modules/rf/rf_send.cpp
+@@ -1,4 +1,5 @@
+ #include "rf_send.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "core/led_control.h"
+ #include "core/type_convertion.h"
+ #include "protocols/rf_config.h"
+@@ -33,6 +34,7 @@ void sendCustomRF() {
+         {"LittleFS", [&]() { filesystem = &LittleFS; }},
+     };
+     if (setupSdCard()) options.insert(options.begin() + 1, {"SD Card", [&]() { filesystem = &SD; }});
++    EMBEDLINK_ADD_PHONE_SOURCE(options, filesystem); // EmbedLink: iPhone source
+ 
+     loopOptions(options);
+ 
+diff --git a/src/modules/rf/save.cpp b/src/modules/rf/save.cpp
+index c2259140..f6a5819c 100644
+--- a/src/modules/rf/save.cpp
++++ b/src/modules/rf/save.cpp
+@@ -1,75 +1,77 @@
+-#include "save.h"
+-bool rf_raw_save(RawRecording recorded) {
+-    FS *fs = nullptr;
+-    if (!getFsStorage(fs) || fs == nullptr) {
+-        displayError("No space left on device", true);
+-        return false;
+-    }
+-
+-    char filename[32];
+-    int index = 0;
+-
+-    if (!fs->exists("/BruceRF")) {
+-        if (!fs->mkdir("/BruceRF")) {
+-            displayError("Error creating directory", true);
+-            return false;
+-        }
+-    }
+-
+-    do { snprintf(filename, sizeof(filename), "/BruceRF/raw_%d.sub", index++); } while (fs->exists(filename));
+-
+-    File file = fs->open(filename, FILE_WRITE, true);
+-    if (!file) {
+-        displayError("Error creating file", true);
+-        return false;
+-    }
+-
+-    file.write((const uint8_t *)"Filetype: Bruce SubGhz File\n", 28);
+-    file.write((const uint8_t *)"Version 1\n", 10);
+-
+-    char line[64];
+-    int len = snprintf(line, sizeof(line), "Frequency: %d\n", (int)(recorded.frequency * 1000000));
+-    file.write((const uint8_t *)line, len);
+-
+-    file.write((const uint8_t *)"Preset: 0\n", 10);
+-    file.write((const uint8_t *)"Protocol: RAW\n", 14);
+-    file.write((const uint8_t *)"RAW_Data: ", 10);
+-
+-    uint16_t values = 0;
+-    for (size_t i = 0; i < recorded.codes.size(); ++i) {
+-        size_t count = recorded.codeLengths[i];
+-        for (size_t j = 0; j < count; ++j) {
+-            // RAW_Data must keep maximun 512 values per line
+-            // https://github.com/flipperdevices/flipperzero-firmware/blob/dev/documentation/file_formats/SubGhzFileFormats.md#raw-files
+-            // check after each addition
+-            auto &code = recorded.codes[i][j];
+-            if (code.duration0 > 0) {
+-                if (code.level0 != 1) file.write((const uint8_t *)"-", 1);
+-                len = snprintf(line, sizeof(line), "%d ", code.duration0);
+-                file.write((const uint8_t *)line, len);
+-                values++;
+-                if (values % 512 == 0) file.write((const uint8_t *)"\nRAW_Data: ", 11);
+-            }
+-            if (code.duration1 > 0) {
+-                if (code.level1 != 1) file.write((const uint8_t *)"-", 1);
+-                len = snprintf(line, sizeof(line), "%d ", code.duration1);
+-                file.write((const uint8_t *)line, len);
+-                values++;
+-                if (values % 512 == 0) file.write((const uint8_t *)"\nRAW_Data: ", 11);
+-            }
+-        }
+-
+-        if (i < recorded.codes.size() - 1) {
+-            len = snprintf(line, sizeof(line), "%d ", (int)(recorded.gaps[i] * -1000));
+-            file.write((const uint8_t *)line, len);
+-            values++;
+-            if (values % 512 == 0) file.write((const uint8_t *)"\nRAW_Data: ", 11);
+-        }
+-
+-        file.flush();
+-    }
+-
+-    file.close();
+-    displaySuccess(filename, true);
+-    return true;
+-}
++#include "save.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
++bool rf_raw_save(RawRecording recorded) {
++    FS *fs = nullptr;
++    if (!getFsStorage(fs) || fs == nullptr) {
++        displayError("No space left on device", true);
++        return false;
++    }
++    EMBEDLINK_SAVE_PROMPT(fs); // EmbedLink: + iPhone / LittleFS + iPhone while linked
++
++    char filename[32];
++    int index = 0;
++
++    if (!fs->exists("/BruceRF")) {
++        if (!fs->mkdir("/BruceRF")) {
++            displayError("Error creating directory", true);
++            return false;
++        }
++    }
++
++    do { snprintf(filename, sizeof(filename), "/BruceRF/raw_%d.sub", index++); } while (fs->exists(filename));
++
++    File file = fs->open(filename, FILE_WRITE, true);
++    if (!file) {
++        displayError("Error creating file", true);
++        return false;
++    }
++
++    file.write((const uint8_t *)"Filetype: Bruce SubGhz File\n", 28);
++    file.write((const uint8_t *)"Version 1\n", 10);
++
++    char line[64];
++    int len = snprintf(line, sizeof(line), "Frequency: %d\n", (int)(recorded.frequency * 1000000));
++    file.write((const uint8_t *)line, len);
++
++    file.write((const uint8_t *)"Preset: 0\n", 10);
++    file.write((const uint8_t *)"Protocol: RAW\n", 14);
++    file.write((const uint8_t *)"RAW_Data: ", 10);
++
++    uint16_t values = 0;
++    for (size_t i = 0; i < recorded.codes.size(); ++i) {
++        size_t count = recorded.codeLengths[i];
++        for (size_t j = 0; j < count; ++j) {
++            // RAW_Data must keep maximun 512 values per line
++            // https://github.com/flipperdevices/flipperzero-firmware/blob/dev/documentation/file_formats/SubGhzFileFormats.md#raw-files
++            // check after each addition
++            auto &code = recorded.codes[i][j];
++            if (code.duration0 > 0) {
++                if (code.level0 != 1) file.write((const uint8_t *)"-", 1);
++                len = snprintf(line, sizeof(line), "%d ", code.duration0);
++                file.write((const uint8_t *)line, len);
++                values++;
++                if (values % 512 == 0) file.write((const uint8_t *)"\nRAW_Data: ", 11);
++            }
++            if (code.duration1 > 0) {
++                if (code.level1 != 1) file.write((const uint8_t *)"-", 1);
++                len = snprintf(line, sizeof(line), "%d ", code.duration1);
++                file.write((const uint8_t *)line, len);
++                values++;
++                if (values % 512 == 0) file.write((const uint8_t *)"\nRAW_Data: ", 11);
++            }
++        }
++
++        if (i < recorded.codes.size() - 1) {
++            len = snprintf(line, sizeof(line), "%d ", (int)(recorded.gaps[i] * -1000));
++            file.write((const uint8_t *)line, len);
++            values++;
++            if (values % 512 == 0) file.write((const uint8_t *)"\nRAW_Data: ", 11);
++        }
++
++        file.flush();
++    }
++
++    file.close();
++    displaySuccess(filename, true);
++    return true;
++}
+diff --git a/src/modules/rfid/PN532.cpp b/src/modules/rfid/PN532.cpp
+index 6abb6061..095e8379 100644
+--- a/src/modules/rfid/PN532.cpp
++++ b/src/modules/rfid/PN532.cpp
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "PN532.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "apdu.h"
+ #include "core/bus_HAL.h"
+ #include "core/display.h"
+@@ -855,6 +856,7 @@ int PN532::load() {
+     FS *fs;
+ 
+     if (!getFsStorage(fs)) return FAILURE;
++    EMBEDLINK_SOURCE_PROMPT(fs); // EmbedLink: + iPhone source while linked
+     filepath = loopSD(*fs, true, "RFID|NFC", "/BruceRFID");
+     file = fs->open(filepath, FILE_READ);
+ 
+@@ -895,6 +897,7 @@ int PN532::load() {
+ int PN532::save(const String &filename) {
+     FS *fs;
+     if (!getFsStorage(fs)) return FAILURE;
++    EMBEDLINK_SAVE_PROMPT(fs); // EmbedLink: + iPhone / LittleFS + iPhone while linked
+ 
+     File file = createNewFile(fs, "/BruceRFID", filename + ".rfid");
+ 
+-- 
+2.56.0
+

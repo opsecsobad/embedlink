@@ -1,0 +1,116 @@
+From 4b2be709662e9bb0d338f79525bdb11d1b1783cf Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 02:59:51 +0100
+Subject: [PATCH 2/6] EmbedLink: builds; 5 MB app partition, wd.state hook,
+ device request ids >= 1e6
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y9Dj8wLPVzRyKzkMszXbZx
+---
+ boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini |  3 ++-
+ custom_16Mb_embedlink.csv                              |  8 ++++++++
+ src/modules/gps/wardriving.cpp                         |  2 ++
+ src/modules/iphone/el_link.cpp                         | 10 ++++++++--
+ src/modules/iphone/embedlink_hooks.h                   |  2 ++
+ 5 files changed, 22 insertions(+), 3 deletions(-)
+ create mode 100644 custom_16Mb_embedlink.csv
+
+diff --git a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+index bb6c5c7e..7c4e7035 100644
+--- a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
++++ b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+@@ -2,7 +2,8 @@
+ [env:lilygo-t-embed-cc1101]
+ board = esp32s3
+ board_build.arduino.memory_type = qio_opi
+-board_build.partitions = custom_16Mb.csv
++; EmbedLink: bigger app partition (stock: custom_16Mb.csv), see custom_16Mb_embedlink.csv
++board_build.partitions = custom_16Mb_embedlink.csv
+ build_src_filter =${env.build_src_filter} +<../boards/lilygo-t-embed-cc1101>
+ build_flags =
+ 	${env.build_flags}
+diff --git a/custom_16Mb_embedlink.csv b/custom_16Mb_embedlink.csv
+new file mode 100644
+index 00000000..592438a0
+--- /dev/null
++++ b/custom_16Mb_embedlink.csv
+@@ -0,0 +1,8 @@
++# EmbedLink: like custom_16Mb.csv, but a 5 MB app (stock Bruce + the iPhone add-on is ~4.67 MB,
++# stock factory is 0x470000 = 4.44 MB). LittleFS moves to 0x510000 and shrinks 11.4 -> 10.9 MB.
++# Flashing this over a stock install loses LittleFS contents (full erase is part of the install).
++# Name,     Type, SubType,   Offset,   Size,    Flags
++nvs,        data, nvs,       0x9000,   0x6000,
++factory,    app,  factory,   0x10000,  0x500000,
++spiffs,     data, spiffs,    0x510000, 0xAE0000,
++coredump,   data, coredump,  0xFF0000, 0x10000,
+diff --git a/src/modules/gps/wardriving.cpp b/src/modules/gps/wardriving.cpp
+index 4b2d0442..4bf5ab7f 100644
+--- a/src/modules/gps/wardriving.cpp
++++ b/src/modules/gps/wardriving.cpp
+@@ -66,6 +66,7 @@ void Wardriving::setup() {
+     if (!begin_gps()) return;
+ 
+     sessionStartMs = millis();
++    EMBEDLINK_WD_STATE(true, scanWiFi && scanBLE ? "WiFi+BLE" : scanBLE ? "BLE" : "WiFi", 0); // EmbedLink
+     vTaskDelay(500 / portTICK_PERIOD_MS);
+     return loop();
+ }
+@@ -99,6 +100,7 @@ bool Wardriving::begin_gps() {
+ }
+ 
+ void Wardriving::end() {
++    EMBEDLINK_WD_STATE(false, scanWiFi && scanBLE ? "WiFi+BLE" : scanBLE ? "BLE" : "WiFi", wifiNetworkCount + bluetoothDeviceCount); // EmbedLink
+     if (scanWiFi) wifiDisconnect();
+     if (scanBLE) {
+         if (!EMBEDLINK_KEEPS_BLE()) // EmbedLink: keep the phone link (and its GPS feed)
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 8d8cc347..c0a7a337 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -53,7 +53,8 @@ static std::string s_rxBuf;
+ static TaskHandle_t s_worker = nullptr;
+ static TaskHandle_t s_jobTask = nullptr;
+ static QueueHandle_t s_jobQ = nullptr;
+-static volatile uint32_t s_idCounter = 0;
++// Device-originated request ids start at 1,000,000 so they never collide with phone ids (PROTOCOL.md proposals, iOS item 2).
++static volatile uint32_t s_idCounter = 1000000;
+ 
+ struct Pending {
+     uint32_t id;
+@@ -188,7 +189,12 @@ bool send(JsonDocument &doc) {
+     return sendLine(s);
+ }
+ 
+-uint32_t nextId() { return ++s_idCounter; }
++uint32_t nextId() {
++    uint32_t v = s_idCounter + 1;
++    if (v < 1000000) v = 1000000; // wrap guard
++    s_idCounter = v;
++    return v;
++}
+ 
+ bool replyOk(uint32_t id) {
+     JsonDocument d;
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index 33610935..1c83f3de 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -23,6 +23,7 @@
+ // Wardriving with GPS Source = iPhone keeps the link (and the GPS feed) alive
+ #define EMBEDLINK_KEEPS_BLE() (EL::running())
+ #define EMBEDLINK_WD_NET(bssid, ssid, sec, ch, rssi, lat, lon) EL::wdNet(bssid, ssid, sec, ch, rssi, lat, lon)
++#define EMBEDLINK_WD_STATE(on, mode, count) EL::wdState(on, mode, count)
+ // A file picked on the iPhone is copied to LittleFS (fs/path are updated) and a
+ // temporarily resumed link is released, for features that open it later
+ // (Bad BLE / BadUSB open the payload after the HID stack is up).
+@@ -40,6 +41,7 @@
+ #define EMBEDLINK_BLE_API_OFF()
+ #define EMBEDLINK_KEEPS_BLE() false
+ #define EMBEDLINK_WD_NET(bssid, ssid, sec, ch, rssi, lat, lon)
++#define EMBEDLINK_WD_STATE(on, mode, count)
+ #define EMBEDLINK_MATERIALIZE(fs, path)
+ 
+ #endif
+-- 
+2.56.0
+

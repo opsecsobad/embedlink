@@ -47,3 +47,31 @@ Stays alive in the background via a silent audio loop (background modes: audio +
 - Git: the project root is one repo (private GitHub repo `embedlink`, branch `main`). `firmware/bruce/` is a separate nested repo (Bruce fork, branch `embedlink`), ignored by the root repo. Only stage your own paths.
 - The user approved: a **private** GitHub repo for this project (pushing to it is fine, never make it public), and wiping + flashing the T-Embed once the firmware build is verified (see `firmware/CLAUDE.md`). Anything else outward-facing (new accounts, sign-ins, public posts) still needs the user's OK.
 - Don't commit secrets. Nothing personal in code or configs.
+
+## Resuming (cloud sessions, no hardware)
+
+Last local session: 2026-12-04. The T-Embed and the laptop are **not** available in cloud sessions: no flashing,
+no serial, no BLE tests. Build and test what you can, and mark the rest as "verify on hardware" in `PROGRESS.md`.
+
+- **Bruce fork:** `firmware/bruce/` is not in this repo. Restore it from the exported patches:
+  ```
+  git clone https://github.com/BruceDevices/firmware firmware/bruce
+  cd firmware/bruce && git checkout -b embedlink 2b6ba4d4 && git am --keep-cr ../patches/*.patch
+  ```
+  (`--keep-cr` matters: some upstream files have CRLF line endings. Verified: reproduces the fork exactly.)
+  After committing fork changes, re-export: `git format-patch -q 2b6ba4d4..embedlink -o ../patches` (delete the
+  old patches first) and commit `firmware/patches/` in this repo. Never push the fork anywhere else.
+- **Firmware build:** see `firmware/CLAUDE.md` (PlatformIO venv, `tools/build.sh`, ~5 min). Builds must fit the
+  factory partition (`custom_16Mb_embedlink.csv`, 5 MB; currently 89 %).
+- **iOS:** Core tests on Linux with `ios/scripts/test-core-linux.sh` (needs a Swift toolchain or Docker). The app is
+  built by GitHub Actions (`.github/workflows/ios.yml`) on push; artifact `EmbedLink-ipa`. Releases are
+  pre-releases made with `gh release create vX.Y.Z <ipa> <firmware bin> --prerelease` (latest: v0.2.1).
+- **Where things stand / next steps:** `firmware/PROGRESS.md` (Session 4, "Next") and `ios/PROGRESS.md`.
+  The newest work (one-command `menurun`, killswitch, dim fix, Wi-Fi pause, Find Phone 100 % volume, custom
+  sounds) is committed, but there's no release for it yet (planned v0.3.0).
+- **Design facts learned the hard way:**
+  - Bruce menus run on the UI thread. Never read Bruce's `options` from EmbedLink tasks; use the heartbeat hook
+    (`EMBEDLINK_MENU_TICK(options, menuType, subText, index)`).
+  - Internal RAM is the limit: the phone link's Bluetooth stack costs ~60 KB; Wi-Fi can't run beside it, so BLE and
+    WiFi menus pause the link. Check with `meminfo`.
+  - Crash dumps: the `coredump` partition (0xFF0000) decodes with `esp-coredump` + `firmware.elf`.

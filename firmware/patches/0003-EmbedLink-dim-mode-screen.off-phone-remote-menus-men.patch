@@ -1,0 +1,195 @@
+From b8b52e73b1d09336858f8c4741b025def78a8773 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 04:27:56 +0100
+Subject: [PATCH 3/6] EmbedLink: dim mode (screen.off), phone remote menus
+ (menu cmd + loopOptions heartbeat), knob.mode ok
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y9Dj8wLPVzRyKzkMszXbZx
+---
+ src/core/display.cpp                 |  3 +++
+ src/modules/iphone/el_misc.cpp       | 30 +++++++++++++++++++++++++++-
+ src/modules/iphone/el_proto.cpp      |  8 ++++++++
+ src/modules/iphone/el_shell.cpp      | 10 +++++++++-
+ src/modules/iphone/embedlink.h       |  7 +++++++
+ src/modules/iphone/embedlink_hooks.h |  6 ++++++
+ 6 files changed, 62 insertions(+), 2 deletions(-)
+
+diff --git a/src/core/display.cpp b/src/core/display.cpp
+index d3fe50ac..80e8ef12 100644
+--- a/src/core/display.cpp
++++ b/src/core/display.cpp
+@@ -1,4 +1,5 @@
+ #include "display.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: dim mode
+ #include "hal/power/gauge.h"
+ #include "core/wifi/webInterface.h" // for server
+ #include "core/wifi/wg.h"           //for isConnectedWireguard to print wireguard lock
+@@ -141,6 +142,7 @@ void turnOffDisplay() { setBrightness(0, false); }
+ 
+ bool wakeUpScreen() {
+     previousMillis = millis();
++    if (EMBEDLINK_SCREEN_LOCKED()) return false; // EmbedLink: dim mode keeps the backlight off, press acts normally
+     if (isScreenOff) {
+         isScreenOff = false;
+         dimmer = false;
+@@ -623,6 +625,7 @@ int loopOptions(
+ #endif
+     if (!compact) drawMainBorder();
+     while (1) {
++        EMBEDLINK_MENU_TICK(); // EmbedLink: "a menu is on screen" heartbeat for the phone remote
+         // Check for shutdown before drawing menu to avoid drawing a black bar on the screen
+         if (exit) break;
+         if (menuType == MENU_TYPE_MAIN) {
+diff --git a/src/modules/iphone/el_misc.cpp b/src/modules/iphone/el_misc.cpp
+index ac99c565..0bf34e64 100644
+--- a/src/modules/iphone/el_misc.cpp
++++ b/src/modules/iphone/el_misc.cpp
+@@ -1,7 +1,10 @@
+-// EmbedLink: small shared state for Visualizer frames and the Find Phone alarm.
++// EmbedLink: small shared state for Visualizer frames, the Find Phone alarm and dim mode.
+ #ifdef EMBEDLINK
+ #pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
+ #include "el_internal.h"
++#include "core/display.h"  // turnOffDisplay (dim mode)
++#include "core/settings.h" // getBrightness (dim mode)
++#include <globals.h>         // previousMillis, isScreenOff, dimmer
+ 
+ namespace EL {
+ 
+@@ -34,6 +37,31 @@ bool vizFrame(uint8_t levels[8], bool &beat, uint32_t maxAgeMs) {
+     return true;
+ }
+ 
++// ------------------------------------------------------------------ dim mode
++static volatile bool s_screenOff = false;
++
++bool screenLocked() { return s_screenOff; }
++
++// ------------------------------------------------------------------ remote menus
++static volatile uint32_t s_menuTick = 0;
++void menuTick() { s_menuTick = millis(); }
++bool menuLive() { return s_menuTick && millis() - s_menuTick < 400; }
++
++void setScreenOff(bool on) {
++    if (on == s_screenOff) return;
++    s_screenOff = on;
++    previousMillis = millis();
++    if (on) {
++        isScreenOff = true; // Bruce's power-save state: nothing else dims/fades it again
++        dimmer = true;
++        turnOffDisplay();
++    } else {
++        isScreenOff = false;
++        dimmer = false;
++        getBrightness(); // back to the user's brightness
++    }
++}
++
+ bool alarmActive() { return s_alarm; }
+ 
+ void setAlarm(bool on, bool fromPhone) {
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index cbd96395..355ec38a 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -172,6 +172,13 @@ static void cfgSet(JsonDocument &d) {
+         c.callName = v | "Mom";
+     } else if (k == "autostart") {
+         c.autostart = v | true;
++    } else if (k == "screen.off") {
++        setScreenOff(v | false); // not persisted: a reboot always brings the screen back
++        if (id) replyOk(id);
++        return;
++    } else if (k == "knob.mode") {
++        if (id) replyOk(id); // accepted (iOS proposal 3); the device opens the mode from its own menu
++        return;
+     } else {
+         return (void)replyErr(id, "bad_args", "unknown key");
+     }
+@@ -505,6 +512,7 @@ void onLinkUp() {
+ }
+ 
+ void onLinkDown() {
++    setScreenOff(false); // never leave the device dark without its remote
+     gpsLinkDown();
+     finderLinkDown();
+     phoneFsInvalidate();
+diff --git a/src/modules/iphone/el_shell.cpp b/src/modules/iphone/el_shell.cpp
+index 31b1df97..408266a6 100644
+--- a/src/modules/iphone/el_shell.cpp
++++ b/src/modules/iphone/el_shell.cpp
+@@ -5,6 +5,7 @@
+ #pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
+ #include "el_internal.h"
+ #include "core/sd_functions.h"
++#include "core/utils.h" // getOptionsJSON (phone remote menus)
+ #include <LittleFS.h>
+ #include <SD.h>
+ #include <SerialDevice.h>
+@@ -173,12 +174,19 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+             out(d.mac + "  " + String(d.rssi) + "  " + (d.name.length() ? d.name : String("?")) + "\n");
+         return 0;
+     }
++    if (cmd == "menu") {
++        // Phone remote: Bruce's own optionsJSON plus whether a menu is really on screen right now
++        // (while a feature runs, Bruce's options list still holds the parent menu).
++        out(String("{\"live\":") + (menuLive() ? "true" : "false") + ",\"screen\":\"" + screenName() +
++            "\",\"m\":" + getOptionsJSON() + "}\n");
++        return 0;
++    }
+     if (cmd == "wardrive") {
+         out("wardrive: start it on the device (GPS > Wardriving) with GPS Source: iPhone\n");
+         return 1;
+     }
+     if (cmd == "help" && arg == "") {
+-        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan\n"
++        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu\n"
+             "Paths: /littlefs/... /sd/...   Bruce commands follow:\n");
+     }
+ 
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index da3d68ff..829a3d14 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -121,6 +121,13 @@ void finderStop();
+ 
+ // Alarm (Find Phone) state, set by either side
+ bool alarmActive();
++// Dim mode: backlight off while the device keeps working (knob presses act normally).
++// Set from the phone (cfg.set screen.off); cleared when the link drops.
++void setScreenOff(bool on);
++bool screenLocked();
++// Remote menus: loopOptions() heartbeat, so the phone can tell a live menu from a running feature.
++void menuTick();
++bool menuLive();
+ void setAlarm(bool on, bool fromPhone);
+ 
+ // ---------------------------------------------------------------- storage hooks
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index 1c83f3de..5bdf725b 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -24,6 +24,10 @@
+ #define EMBEDLINK_KEEPS_BLE() (EL::running())
+ #define EMBEDLINK_WD_NET(bssid, ssid, sec, ch, rssi, lat, lon) EL::wdNet(bssid, ssid, sec, ch, rssi, lat, lon)
+ #define EMBEDLINK_WD_STATE(on, mode, count) EL::wdState(on, mode, count)
++// Dim mode: wakeUpScreen() must not turn the backlight on or swallow the press
++#define EMBEDLINK_SCREEN_LOCKED() (EL::screenLocked())
++// loopOptions() polling heartbeat (phone remote menus)
++#define EMBEDLINK_MENU_TICK() EL::menuTick()
+ // A file picked on the iPhone is copied to LittleFS (fs/path are updated) and a
+ // temporarily resumed link is released, for features that open it later
+ // (Bad BLE / BadUSB open the payload after the HID stack is up).
+@@ -42,6 +46,8 @@
+ #define EMBEDLINK_KEEPS_BLE() false
+ #define EMBEDLINK_WD_NET(bssid, ssid, sec, ch, rssi, lat, lon)
+ #define EMBEDLINK_WD_STATE(on, mode, count)
++#define EMBEDLINK_SCREEN_LOCKED() false
++#define EMBEDLINK_MENU_TICK()
+ #define EMBEDLINK_MATERIALIZE(fs, path)
+ 
+ #endif
+-- 
+2.56.0
+

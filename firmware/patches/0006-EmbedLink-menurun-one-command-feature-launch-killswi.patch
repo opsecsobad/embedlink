@@ -1,0 +1,455 @@
+From 07349817af5f8eec79d4fa8f5f179e1ae98cb34e Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 06:41:14 +0100
+Subject: [PATCH 6/6] EmbedLink: menurun (one-command feature launch),
+ killswitch, real screen-off, meminfo, thread-safe menu snapshot from the
+ on-screen list, link pauses for WiFi with measured resume, smaller task
+ stacks, spaced Find Phone volume-up
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y9Dj8wLPVzRyKzkMszXbZx
+---
+ src/core/display.cpp                 |   2 +-
+ src/modules/iphone/el_ancs.cpp       |   2 +-
+ src/modules/iphone/el_apps.cpp       |   7 +-
+ src/modules/iphone/el_hooks.cpp      |  38 +++++++-
+ src/modules/iphone/el_link.cpp       |  18 +++-
+ src/modules/iphone/el_misc.cpp       | 138 ++++++++++++++++++++++++++-
+ src/modules/iphone/el_proto.cpp      |   5 +
+ src/modules/iphone/el_shell.cpp      |  23 ++++-
+ src/modules/iphone/embedlink.h       |   8 +-
+ src/modules/iphone/embedlink_hooks.h |   4 +-
+ 10 files changed, 227 insertions(+), 18 deletions(-)
+
+diff --git a/src/core/display.cpp b/src/core/display.cpp
+index 80e8ef12..2d31c96e 100644
+--- a/src/core/display.cpp
++++ b/src/core/display.cpp
+@@ -625,7 +625,7 @@ int loopOptions(
+ #endif
+     if (!compact) drawMainBorder();
+     while (1) {
+-        EMBEDLINK_MENU_TICK(); // EmbedLink: "a menu is on screen" heartbeat for the phone remote
++        EMBEDLINK_MENU_TICK(options, menuType, subText, index); // EmbedLink: "a menu is on screen" heartbeat for the phone remote
+         // Check for shutdown before drawing menu to avoid drawing a black bar on the screen
+         if (exit) break;
+         if (menuType == MENU_TYPE_MAIN) {
+diff --git a/src/modules/iphone/el_ancs.cpp b/src/modules/iphone/el_ancs.cpp
+index 3f284df4..79f1f036 100644
+--- a/src/modules/iphone/el_ancs.cpp
++++ b/src/modules/iphone/el_ancs.cpp
+@@ -241,7 +241,7 @@ void ancsPoll() {
+     s_list.clear();
+     s_ds.clear();
+     unlock();
+-    xTaskCreatePinnedToCore(ancsTask, "embedlinkAncs", 6144, nullptr, 1, &s_task, 0);
++    xTaskCreatePinnedToCore(ancsTask, "embedlinkAncs", 4096, nullptr, 1, &s_task, 0); // ~2 KB used
+ }
+ 
+ void ancsStop() {
+diff --git a/src/modules/iphone/el_apps.cpp b/src/modules/iphone/el_apps.cpp
+index 4b0b803c..b1b6c7d8 100644
+--- a/src/modules/iphone/el_apps.cpp
++++ b/src/modules/iphone/el_apps.cpp
+@@ -133,7 +133,10 @@ void appFindPhone() {
+                 setAlarm(false, false);
+             } else {
+                 text("Volume up...", BODY_Y + 70, 1, EL_COLOR);
+-                for (int i = 0; i < 16; i++) hidConsumer(HID_VOL_UP, 25);
++                for (int i = 0; i < 18; i++) { // 16 steps = 0..100 %; spaced so iOS counts each press
++                    hidConsumer(HID_VOL_UP, 35);
++                    delay(45);
++                }
+                 setAlarm(true, false);
+             }
+             last = 0;
+@@ -555,7 +558,7 @@ void appPhoneLink() {
+                 String st = linkReady()   ? "CONNECTED"
+                             : connected() ? "CONNECTING"
+                             : running()   ? "ADVERTISING"
+-                            : paused()    ? "PAUSED (BLE app)"
++                            : paused()    ? "PAUSED (BLE/WiFi app)"
+                                           : "OFF";
+                 uint16_t c = linkReady() ? EL_COLOR : running() ? TFT_YELLOW : TFT_RED;
+                 text(st, BODY_Y, 2, c);
+diff --git a/src/modules/iphone/el_hooks.cpp b/src/modules/iphone/el_hooks.cpp
+index dc133f2f..b3825da3 100644
+--- a/src/modules/iphone/el_hooks.cpp
++++ b/src/modules/iphone/el_hooks.cpp
+@@ -3,21 +3,51 @@
+ #pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
+ #include "el_internal.h"
+ #include <NimBLEDevice.h>
++#include "core/radio_mem.h" // RADIO_BLE_MIN_DMA_BLOCK, radioHasMemForBle (Bruce frees idle Wi-Fi)
++#include <WiFi.h>
+ 
+ namespace EL {
+ 
+-// Main-menu entries whose features take the BLE radio for themselves.
+-static bool needsRadio(const String &name) { return name == "BLE"; }
++// Main-menu entries that need the radio/RAM the phone link uses. BLE apps take the BLE radio; Wi-Fi
++// apps need ~50 KB of internal RAM that the link's Bluetooth stack holds (measured: 56 KB free with the
++// link up; the Wi-Fi driver then crashes half-initialised in wifi_softap_start).
++static bool needsRadio(const String &name) { return name == "BLE" || name == "WiFi"; }
++static volatile bool s_inRadioMenu = false;
+ 
+ void onMenuEnter(const String &name) {
+     setScreenName(name);
+-    if (needsRadio(name)) pause();
++    if (needsRadio(name)) {
++        s_inRadioMenu = true;
++        pause();
++    }
++}
++
++// Bring a paused link back once there is room for Bluetooth again. A Wi-Fi network the user joined is
++// kept (the link waits); idle Wi-Fi is switched off by Bruce's own helper when `mayFreeWifi`.
++// Measured on the T-Embed: the link starts from ~100 KB free internal RAM in blocks of <= 29 KB
++// (Bruce's 48 KB contiguous rule is from the Cardputer and would keep the link off after any Wi-Fi use).
++static bool roomForLink() {
++    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= 90 * 1024 && radioLargestDmaBlock() >= 24 * 1024;
++}
++
++void tryResume(bool mayFreeWifi) {
++    if (!paused() || s_inRadioMenu || NimBLEDevice::isInitialized()) return;
++    if (!roomForLink()) {
++        if (!mayFreeWifi || WiFi.isConnected()) return; // keep a Wi-Fi network the user joined
++        if (WiFi.getMode() != WIFI_MODE_NULL) wifiDisconnect(); // idle Wi-Fi: give its RAM back
++        if (!roomForLink()) return;
++    }
++    size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++    resume();
++    Serial.printf("[EmbedLink] link resumed=%d internal %u -> %u\n", (int)NimBLEDevice::isInitialized(), (unsigned)before,
++                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+ }
+ 
+ void onMenuExit(const String &name) {
+     setScreenName("Main Menu");
++    s_inRadioMenu = false;
+     if (paused()) {
+-        if (!NimBLEDevice::isInitialized()) resume();
++        tryResume(true);
+         return;
+     }
+     // A stock feature (e.g. RFID > PN532 BLE, JS) may have deinitialised NimBLE
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index c0a7a337..6c3871d1 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -346,6 +346,12 @@ static void workerTask(void *) {
+             onLinkDown();
+         }
+         ancsPoll();
++        screenTick();
++        static uint32_t lastResumeTry = 0;
++        if (paused() && millis() - lastResumeTry > 5000) { // e.g. after the user leaves Wi-Fi
++            lastResumeTry = millis();
++            tryResume(false);
++        }
+         if (millis() - lastTick >= 100) {
+             lastTick = millis();
+             tick();
+@@ -406,6 +412,14 @@ class NusCb : public NimBLECharacteristicCallbacks {
+     void onWrite(NimBLECharacteristic *c, NimBLEConnInfo &) override {
+         std::string v = c->getValue();
+         if (v.empty()) return;
++        // Killswitch: handled right here on the NimBLE host task, so it works even when Bruce's UI loop
++        // or EmbedLink's own worker/job tasks are stuck.
++        // Matched loosely (any JSON spacing/key order): {"t":"reboot","force":true}.
++        if (v.find("\"reboot\"") != std::string::npos && v.find("\"force\"") != std::string::npos &&
++            v.find("true") != std::string::npos) {
++            Serial.println("[EmbedLink] killswitch: rebooting");
++            esp_restart();
++        }
+         xSemaphoreTake(s_rxMtx, portMAX_DELAY);
+         s_rxBuf.append(v);
+         xSemaphoreGive(s_rxMtx);
+@@ -442,8 +456,8 @@ static void ensureTasks() {
+     if (!s_txMtx) s_txMtx = xSemaphoreCreateMutex();
+     if (!s_reqMtx) s_reqMtx = xSemaphoreCreateMutex();
+     if (!s_jobQ) s_jobQ = xQueueCreate(6, sizeof(JobMsg));
+-    if (!s_worker) xTaskCreatePinnedToCore(workerTask, "embedlink", 8192, nullptr, 2, &s_worker, 0);
+-    if (!s_jobTask) xTaskCreatePinnedToCore(jobTask, "embedlinkJob", 12288, nullptr, 1, &s_jobTask, 1);
++    if (!s_worker) xTaskCreatePinnedToCore(workerTask, "embedlink", 6144, nullptr, 2, &s_worker, 0); // ~3 KB used
++    if (!s_jobTask) xTaskCreatePinnedToCore(jobTask, "embedlinkJob", 8192, nullptr, 1, &s_jobTask, 1); // ~3 KB used
+ }
+ 
+ bool start() {
+diff --git a/src/modules/iphone/el_misc.cpp b/src/modules/iphone/el_misc.cpp
+index a7e36b8f..754fde3f 100644
+--- a/src/modules/iphone/el_misc.cpp
++++ b/src/modules/iphone/el_misc.cpp
+@@ -6,6 +6,8 @@
+ #include "core/settings.h" // getBrightness (dim mode)
+ #include <globals.h>         // previousMillis, isScreenOff, dimmer, options, forceMenuOption
+ #include "core/utils.h"     // getOptionsJSON (phone remote menus)
++#include "core/display.h"
++#include <esp_heap_caps.h>
+ 
+ namespace EL {
+ 
+@@ -52,17 +54,80 @@ static SemaphoreHandle_t s_menuMx = nullptr, s_menuDone = nullptr;
+ static volatile int s_menuReq = 0, s_menuArg = 0, s_menuRc = 0;
+ static String s_menuReply, s_menuLast = "{}";
+ 
+-void menuTick() {
++static volatile int s_runState = 0; // 0 idle, 1 walking, 2 done, 3 failed
++static String s_runPath[8], s_runErr;
++static volatile int s_runLen = 0, s_runPos = 0, s_runEsc = 0;
++static SemaphoreHandle_t s_runDone = nullptr;
++
++static void runFinish(int state, const String &err) {
++    s_runErr = err;
++    s_runState = state;
++    xSemaphoreGive(s_runDone);
++}
++
++// One step of menuRun, on the UI thread at the top of loopOptions().
++static void runStep(std::vector<Option> &options, uint8_t type, const char *title) {
++    if (type == MENU_TYPE_MAIN) EscPress = false; // the main menu never consumes Back
++    if (forceMenuOption >= 0 || EscPress) return;  // last step not consumed yet
++    if (s_runPos == 0 && type != MENU_TYPE_MAIN) {
++        if (++s_runEsc > 12) return runFinish(3, "couldn't get back to the main menu");
++        EscPress = true; // back out one level; the next tick is the parent menu
++        AnyKeyPress = true;
++        return;
++    }
++    const String &want = s_runPath[s_runPos];
++    int hit = -1;
++    for (int i = 0; i < (int)options.size() && hit < 0; i++)
++        if (options[i].label.equalsIgnoreCase(want)) hit = i;
++    for (int i = 0; i < (int)options.size() && hit < 0; i++) {
++        String l = options[i].label;
++        l.toLowerCase();
++        String w = want;
++        w.toLowerCase();
++        if (l.startsWith(w)) hit = i;
++    }
++    if (hit < 0) return runFinish(3, "'" + want + "' isn't in " + String(title ? title : "this menu"));
++    forceMenuOption = hit;
++    if (++s_runPos >= s_runLen) runFinish(2, "");
++}
++
++static String jsonEsc(const String &in) {
++    String o;
++    o.reserve(in.length() + 4);
++    for (size_t i = 0; i < in.length(); i++) {
++        char c = in[i];
++        if (c == '"' || c == '\\') o += '\\';
++        if ((uint8_t)c < 0x20) c = ' ';
++        o += c;
++    }
++    return o;
++}
++
++// Same shape as Bruce's getOptionsJSON(), but from the list really on screen (many menus pass a local
++// vector to loopOptions, so the global `options` can be stale) and with escaped labels.
++static String snapshot(std::vector<Option> &opts, uint8_t type, const char *title, int index) {
++    String r = "{\"width\":" + String(tftWidth) + ",\"height\":" + String(tftHeight) + ",\"menu\":\"" +
++               (type == MENU_TYPE_MAIN ? "main_menu" : type == MENU_TYPE_SUBMENU ? "sub_menu" : "regular_menu") +
++               "\",\"menu_title\":\"" + jsonEsc(title ? title : "") + "\",\"options\":[";
++    for (size_t i = 0; i < opts.size(); i++) {
++        if (i) r += ",";
++        r += "{\"n\":" + String(i) + ",\"label\":\"" + jsonEsc(opts[i].label) + "\"}";
++    }
++    return r + "],\"active\":" + String(index < 0 ? 0 : index) + "}";
++}
++
++void menuTick(std::vector<Option> &opts, uint8_t type, const char *title, int index) {
+     s_menuTick = millis();
++    if (s_runState == 1) runStep(opts, type, title);
+     if (!s_menuReq || !s_menuMx || xSemaphoreTake(s_menuMx, 0) != pdTRUE) return;
+     if (s_menuReq == 1) {
+-        s_menuReply = getOptionsJSON();
++        s_menuReply = snapshot(opts, type, title, index);
+         s_menuLast = s_menuReply;
+         s_menuRc = 0;
+     } else if (s_menuReq == 2) {
+         int n = s_menuArg;
+-        if (n >= 0 && n < (int)options.size()) {
+-            s_menuReply = options[n].label;
++        if (n >= 0 && n < (int)opts.size()) {
++            s_menuReply = opts[n].label;
+             forceMenuOption = n;
+             s_menuRc = 0;
+         } else {
+@@ -76,6 +141,70 @@ void menuTick() {
+ 
+ bool menuLive() { return s_menuTick && millis() - s_menuTick < 400; }
+ 
++int menuRun(const String *path, int n, String &err) {
++    if (n < 1 || n > 8) {
++        err = "path must have 1-8 labels";
++        return 2;
++    }
++    if (!s_runDone) s_runDone = xSemaphoreCreateBinary();
++    // A feature is on screen: press Back until a menu shows again.
++    for (int i = 0; i < 8 && !menuLive(); i++) {
++        EscPress = true;
++        AnyKeyPress = true;
++        SerialCmdPress = true;
++        vTaskDelay(pdMS_TO_TICKS(450));
++    }
++    if (!menuLive()) {
++        err = "the feature on screen didn't close";
++        return 1;
++    }
++    xSemaphoreTake(s_runDone, 0);
++    for (int i = 0; i < n; i++) s_runPath[i] = path[i];
++    s_runLen = n;
++    s_runPos = 0;
++    s_runEsc = 0;
++    s_runState = 1;
++    // Wait for the walk. If no menu is ticking (a feature just started and is on screen), press Back.
++    bool done = false;
++    for (int t = 0; t < 30 && !done; t++) {
++        done = xSemaphoreTake(s_runDone, pdMS_TO_TICKS(250)) == pdTRUE;
++        if (!done && !menuLive() && s_runPos == 0) {
++            EscPress = true;
++            AnyKeyPress = true;
++            SerialCmdPress = true;
++        }
++    }
++    if (!done) {
++        s_runState = 0;
++        err = "timed out at step " + String(s_runPos + 1);
++        return 1;
++    }
++    int st = s_runState;
++    err = s_runErr;
++    s_runState = 0;
++    return st == 2 ? 0 : 1;
++}
++
++// Bruce maps 0 % brightness to PWM duty 40/255, so "off" still glows. Dim mode writes 0 itself.
++void screenTick() {
++#ifdef TFT_BL
++    if (s_screenOff && ledcRead(TFT_BL) != 0) ledcWrite(TFT_BL, 0);
++#endif
++}
++
++String memReport() {
++    String r = "internal free " + String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) + ", largest DMA block " +
++               String(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)) + ", min ever " +
++               String(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)) + ", psram free " +
++               String(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) + "\nstack headroom:";
++    const char *names[] = {"loopTask", "embedlink", "embedlinkJob", "embedlinkAncs", "nimble_host", "btController"};
++    for (const char *nm : names) {
++        TaskHandle_t h = xTaskGetHandle(nm);
++        if (h) r += String(" ") + nm + "=" + String(uxTaskGetStackHighWaterMark(h));
++    }
++    return r + "\n";
++}
++
+ int menuCall(int kind, int arg, String &out) {
+     if (!s_menuMx) {
+         s_menuMx = xSemaphoreCreateMutex();
+@@ -112,6 +241,7 @@ void setScreenOff(bool on) {
+         isScreenOff = true; // Bruce's power-save state: nothing else dims/fades it again
+         dimmer = true;
+         turnOffDisplay();
++        screenTick();
+     } else {
+         isScreenOff = false;
+         dimmer = false;
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index 355ec38a..cf7ec8de 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -214,6 +214,11 @@ void dispatch(JsonDocument &d, const String &line) {
+     String t = d["t"] | "";
+     uint32_t id = d["id"] | 0u;
+     if (t == "hello") return hello(d);
++    if (t == "reboot") { // killswitch fallback (the forced form never gets here: el_link restarts at once)
++        replyOk(id);
++        vTaskDelay(pdMS_TO_TICKS(150));
++        esp_restart();
++    }
+     if (t == "time.sync") return timeSync(d);
+     if (t == "cfg.set") return cfgSet(d);
+     if (t == "cfg.get") {
+diff --git a/src/modules/iphone/el_shell.cpp b/src/modules/iphone/el_shell.cpp
+index 120a43d2..ccfcb617 100644
+--- a/src/modules/iphone/el_shell.cpp
++++ b/src/modules/iphone/el_shell.cpp
+@@ -191,6 +191,27 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+         else out("Selected " + String(arg.toInt()) + ": " + label + "\n");
+         return rc ? 1 : 0;
+     }
++    if (cmd == "menurun") {
++        // Phone: open a feature in one go, e.g. `menurun WiFi|Wifi Atks|Deauth`.
++        String parts[8];
++        int n = 0;
++        String rest = arg;
++        while (rest.length() && n < 8) {
++            int bar = rest.indexOf('|');
++            String p = bar < 0 ? rest : rest.substring(0, bar);
++            p.trim();
++            if (p.length()) parts[n++] = p;
++            rest = bar < 0 ? "" : rest.substring(bar + 1);
++        }
++        String err;
++        int rc = menuRun(parts, n, err);
++        out(rc ? "menurun: " + err + "\n" : "ok\n");
++        return rc ? 1 : 0;
++    }
++    if (cmd == "meminfo") {
++        out(memReport());
++        return 0;
++    }
+     if (cmd == "menunav") {
+         // Phone remote: one knob/button press. Same flags as Bruce's `nav`, without its trailing
+         // optionsList(), which reads the UI thread's `options` from this task.
+@@ -219,7 +240,7 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+         return 1;
+     }
+     if (cmd == "help" && arg == "") {
+-        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu menusel menunav\n"
++        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu menusel menunav menurun meminfo\n"
+             "Paths: /littlefs/... /sd/...   Bruce commands follow:\n");
+     }
+ 
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index dd0c0f20..1b0b85e9 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -126,7 +126,13 @@ bool alarmActive();
+ void setScreenOff(bool on);
+ bool screenLocked();
+ // Remote menus: loopOptions() heartbeat, so the phone can tell a live menu from a running feature.
+-void menuTick();
++void menuTick(std::vector<Option> &opts, uint8_t menuType, const char *title, int index);
++// Phone "just send the command": walk a menu path (labels) from the main menu on the UI thread.
++// 0 ok; otherwise `err` says why.
++int menuRun(const String *path, int n, String &err);
++void tryResume(bool mayFreeWifi); // paused link: reconnect when Bluetooth fits again
++void screenTick();      // keeps the backlight fully off in dim mode (worker loop)
++String memReport();     // `meminfo`
+ bool menuLive();
+ // Ask the UI thread: kind 1 = optionsJSON snapshot, 2 = select item `arg`. 0 ok, 1 no menu on screen, 2 out of range.
+ int menuCall(int kind, int arg, String &out);
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index 5bdf725b..dd7e9c73 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -27,7 +27,7 @@
+ // Dim mode: wakeUpScreen() must not turn the backlight on or swallow the press
+ #define EMBEDLINK_SCREEN_LOCKED() (EL::screenLocked())
+ // loopOptions() polling heartbeat (phone remote menus)
+-#define EMBEDLINK_MENU_TICK() EL::menuTick()
++#define EMBEDLINK_MENU_TICK(opts, type, title, idx) EL::menuTick(opts, type, title, idx)
+ // A file picked on the iPhone is copied to LittleFS (fs/path are updated) and a
+ // temporarily resumed link is released, for features that open it later
+ // (Bad BLE / BadUSB open the payload after the HID stack is up).
+@@ -47,7 +47,7 @@
+ #define EMBEDLINK_WD_NET(bssid, ssid, sec, ch, rssi, lat, lon)
+ #define EMBEDLINK_WD_STATE(on, mode, count)
+ #define EMBEDLINK_SCREEN_LOCKED() false
+-#define EMBEDLINK_MENU_TICK()
++#define EMBEDLINK_MENU_TICK(opts, type, title, idx)
+ #define EMBEDLINK_MATERIALIZE(fs, path)
+ 
+ #endif
+-- 
+2.56.0
+

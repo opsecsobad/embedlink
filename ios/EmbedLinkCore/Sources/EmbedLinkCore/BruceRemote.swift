@@ -116,9 +116,10 @@ public struct BruceApp: Identifiable, Equatable, Sendable {
     public var subtitle: String
     public var id: String { name }
 
-    /// Bruce's BLE apps need the T-Embed's Bluetooth radio, so the device drops the phone link while
-    /// that menu is open (PROTOCOL 2026-12-04 item 11) and the phone reconnects when the user leaves it.
-    public var pausesLink: Bool { name == "BLE" }
+    /// Bruce's BLE apps need the T-Embed's Bluetooth radio and its Wi-Fi apps need the RAM the link uses,
+    /// so the device drops the phone link while those menus are open and the phone reconnects afterwards.
+    public var pausesLink: Bool { Self.linkPausing.contains(name) }
+    public static let linkPausing: Set<String> = ["BLE", "WiFi"]
 
     /// Bruce's main menu (lilygo-t-embed-cc1101, non-LITE) in device order. iPhone has its own tiles above.
     public static let catalog: [BruceApp] = {

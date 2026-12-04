@@ -50,6 +50,31 @@
   USB: 40 fast enter/leave rounds via stock `options N` / `nav esc`, no reboot.
 - Opening BLE from the main menu drops the link by design (EMBEDLINK_MENU_ENTER); app shows "link paused".
 
+## Session 4 (2026-12-04): one-command features, killswitch, dim fix, RAM
+Fork commit `07349817` (exported to `firmware/patches/`, see CLAUDE.md). This exact commit is what's flashed
+on the T-Embed (build 15). The killswitch-whitespace fix below is not in it yet. App 4,677,808 B (89 %).
+- `menurun A|B|C`: device walks the path on the UI thread. Hardware: 0.3–0.6 s per feature.
+- Heartbeat hook now `EMBEDLINK_MENU_TICK(options, menuType, subText, index)` (display.cpp): Config & co pass a
+  *local* vector, so reading global `options` was wrong.
+- Killswitch in NimBLE `onWrite` + queued fallback `{"t":"reboot"}`. Verified (via fallback path).
+- Dim mode: Bruce maps 0 % to PWM 40/255 (still lit); EmbedLink writes duty 0 to TFT_BL and re-asserts it.
+  Not visually confirmed.
+- RAM (measured with `meminfo`): link up = ~56 KB internal free, 29 KB largest block. Stacks trimmed
+  (worker 6 K, job 8 K, ANCS 4 K; +9 KB). NimBLE/controller and Wi-Fi are precompiled in the framework,
+  `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL` has no effect (tried, removed). This board has no SDR bank
+  (`BRUCE_NO_SDR_JAMMER`). Wi-Fi + link crashed in `wifi_softap_start` → WiFi menu now pauses the link;
+  resume measured OK from 102 KB free / 29 KB block (link costs ~61 KB).
+- Find Phone: 18 spaced HID volume-up presses (35 ms + 45 ms gap).
+
+### Next (firmware)
+1. **Killswitch match must tolerate JSON spacing**: in `el_link.cpp` `NusCb::onWrite` replace the exact
+   `"t":"reboot"` / `"force":true` substring test with: contains `"reboot"` && `"force"` && `true`. (Python/other
+   clients put spaces after colons; Swift's serializer doesn't, so the app works, but make it robust.) Build, flash, test.
+2. Wardriving keeps the link (phone GPS) and runs at ~10 KB internal free (3 KB min seen). Watch / consider pausing
+   ANCS or other link extras while wardriving.
+3. After leaving wardriving once, shell jobs stopped answering until reboot (not reproduced). Investigate.
+4. Verify dim mode visually; verify Find Phone volume reaches 100 % on a real iPhone.
+
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
 - Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.

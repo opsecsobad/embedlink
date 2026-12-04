@@ -1,0 +1,51 @@
+From 078eec5ba12174a73dec4c8bda34d0616120c403 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 04:41:58 +0100
+Subject: [PATCH 4/6] EmbedLink: menusel shell command (safe options N for the
+ phone remote)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y9Dj8wLPVzRyKzkMszXbZx
+---
+ src/modules/iphone/el_shell.cpp | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/modules/iphone/el_shell.cpp b/src/modules/iphone/el_shell.cpp
+index 408266a6..f79e8149 100644
+--- a/src/modules/iphone/el_shell.cpp
++++ b/src/modules/iphone/el_shell.cpp
+@@ -181,12 +181,30 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+             "\",\"m\":" + getOptionsJSON() + "}\n");
+         return 0;
+     }
++    if (cmd == "menusel") {
++        // Phone remote: select item N of the menu on screen. Like Bruce's `options N`, but it reads the
++        // label before handing the choice to the UI thread (stock `options N` prints options[forceMenuOption]
++        // after the UI may already have reset it to -1).
++        int n = arg.length() ? arg.toInt() : -1;
++        if (!menuLive()) {
++            out("menusel: no menu on screen\n");
++            return 1;
++        }
++        if (n < 0 || n >= (int)options.size()) {
++            out("menusel: index out of range\n");
++            return 1;
++        }
++        String label = options[n].label;
++        forceMenuOption = n;
++        out("Selected " + String(n) + ": " + label + "\n");
++        return 0;
++    }
+     if (cmd == "wardrive") {
+         out("wardrive: start it on the device (GPS > Wardriving) with GPS Source: iPhone\n");
+         return 1;
+     }
+     if (cmd == "help" && arg == "") {
+-        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu\n"
++        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu menusel\n"
+             "Paths: /littlefs/... /sd/...   Bruce commands follow:\n");
+     }
+ 
+-- 
+2.56.0
+

@@ -142,3 +142,20 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
    knob presses act normally while the screen stays dark. Not persisted. The device turns the screen back on when
    the link drops (or on reboot). Older firmware answers `err bad_args`; the app then reverts its toggle.
 3. `cfg.set knob.mode` is now accepted (`ok`) by the firmware (iOS item 3).
+
+### 2026-12-04 · both · one-command features, killswitch, Wi-Fi pause (implemented, backward compatible)
+
+1. **`menurun A|B|C`** (sh, EmbedLink): the device walks that label path from the main menu itself, on the UI thread
+   (backs out of whatever is on screen first). Answers `ok` (~0.3–0.6 s) or `menurun: <why>` (code 1), e.g.
+   `'Nope' isn't in RF`. Labels match case-insensitively, then by prefix. The phone shows Bruce's menus from its own
+   copy of the tree (`BruceMenuTree.swift`) and only sends `menurun` when a feature is picked. Older firmware
+   answers "Command not found"; the app then falls back to `menusel` walking.
+2. **Killswitch:** P→D `{"t":"reboot","force":true}`. The firmware matches it in the NimBLE write callback and calls
+   `esp_restart()` at once (works with Bruce's UI or EmbedLink's tasks frozen). No reply. Without `force` it goes
+   through the normal queue, answers `ok`, then restarts.
+3. **`meminfo`** (sh): internal free, largest DMA block, PSRAM free, per-task stack headroom.
+4. **Wi-Fi pauses the link** like BLE (item 11): entering Bruce's WiFi menu drops the link (the Wi-Fi driver needs
+   the ~60 KB internal RAM the link's Bluetooth stack holds; with both up it crashed in `wifi_softap_start`).
+   On leaving, the link resumes when ≥ 90 KB internal is free (idle Wi-Fi is switched off; a joined network is kept
+   and the link waits, retried every 5 s). Phones just auto-reconnect.
+5. **`menu`** now reports the list really on screen (many Bruce menus use a local options vector), with escaped labels.

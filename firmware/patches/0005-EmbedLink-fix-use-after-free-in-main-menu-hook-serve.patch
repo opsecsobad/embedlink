@@ -1,0 +1,206 @@
+From ad32b597b152a005aa1e457587207bc5fd9e7a84 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Fri, 4 Dec 2026 05:11:53 +0100
+Subject: [PATCH 5/6] EmbedLink: fix use-after-free in main-menu hook; serve
+ phone menu requests on the UI thread; menunav
+
+- main_menu: optionsMenu() clears options (destroying the running lambda); the EXIT hook read freed captures.
+- menu/menusel no longer read Bruce's options vector from the link task; loopOptions answers via menuTick.
+- menunav: Bruce's nav without the cross-thread optionsList() printout.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y9Dj8wLPVzRyKzkMszXbZx
+---
+ src/core/main_menu.cpp          |  8 +++--
+ src/modules/iphone/el_misc.cpp  | 61 +++++++++++++++++++++++++++++++--
+ src/modules/iphone/el_shell.cpp | 47 ++++++++++++++++---------
+ src/modules/iphone/embedlink.h  |  2 ++
+ 4 files changed, 97 insertions(+), 21 deletions(-)
+
+diff --git a/src/core/main_menu.cpp b/src/core/main_menu.cpp
+index f1bd4465..ab3a23ba 100644
+--- a/src/core/main_menu.cpp
++++ b/src/core/main_menu.cpp
+@@ -86,9 +86,11 @@ void MainMenu::begin(void) {
+                 {// selected lambda
+                  itemName,
+                  [this, i]() {
+-                     EMBEDLINK_MENU_ENTER(_menuItems[i]->getName()); // EmbedLink: pause link for BLE apps
+-                     _menuItems[i]->optionsMenu();
+-                     EMBEDLINK_MENU_EXIT(_menuItems[i]->getName()); // EmbedLink: resume link
++                     // EmbedLink: optionsMenu() clears `options`, destroying this lambda, so keep the item on the stack
++                     MenuItemInterface *item = _menuItems[i];
++                     EMBEDLINK_MENU_ENTER(item->getName()); // EmbedLink: pause link for BLE apps
++                     item->optionsMenu();
++                     EMBEDLINK_MENU_EXIT(item->getName()); // EmbedLink: resume link
+                  },
+                  false, // selected = false
+                  renderItem,
+diff --git a/src/modules/iphone/el_misc.cpp b/src/modules/iphone/el_misc.cpp
+index 0bf34e64..a7e36b8f 100644
+--- a/src/modules/iphone/el_misc.cpp
++++ b/src/modules/iphone/el_misc.cpp
+@@ -4,7 +4,8 @@
+ #include "el_internal.h"
+ #include "core/display.h"  // turnOffDisplay (dim mode)
+ #include "core/settings.h" // getBrightness (dim mode)
+-#include <globals.h>         // previousMillis, isScreenOff, dimmer
++#include <globals.h>         // previousMillis, isScreenOff, dimmer, options, forceMenuOption
++#include "core/utils.h"     // getOptionsJSON (phone remote menus)
+ 
+ namespace EL {
+ 
+@@ -43,10 +44,66 @@ static volatile bool s_screenOff = false;
+ bool screenLocked() { return s_screenOff; }
+ 
+ // ------------------------------------------------------------------ remote menus
++// Bruce's `options` vector belongs to the UI thread (a selection runs options.clear() and rebuilds it),
++// so the phone's `menu`/`menusel` never touch it from the link task: they post a request and the UI
++// thread answers it from loopOptions() via menuTick().
+ static volatile uint32_t s_menuTick = 0;
+-void menuTick() { s_menuTick = millis(); }
++static SemaphoreHandle_t s_menuMx = nullptr, s_menuDone = nullptr;
++static volatile int s_menuReq = 0, s_menuArg = 0, s_menuRc = 0;
++static String s_menuReply, s_menuLast = "{}";
++
++void menuTick() {
++    s_menuTick = millis();
++    if (!s_menuReq || !s_menuMx || xSemaphoreTake(s_menuMx, 0) != pdTRUE) return;
++    if (s_menuReq == 1) {
++        s_menuReply = getOptionsJSON();
++        s_menuLast = s_menuReply;
++        s_menuRc = 0;
++    } else if (s_menuReq == 2) {
++        int n = s_menuArg;
++        if (n >= 0 && n < (int)options.size()) {
++            s_menuReply = options[n].label;
++            forceMenuOption = n;
++            s_menuRc = 0;
++        } else {
++            s_menuRc = 2;
++        }
++    }
++    s_menuReq = 0;
++    xSemaphoreGive(s_menuMx);
++    xSemaphoreGive(s_menuDone);
++}
++
+ bool menuLive() { return s_menuTick && millis() - s_menuTick < 400; }
+ 
++int menuCall(int kind, int arg, String &out) {
++    if (!s_menuMx) {
++        s_menuMx = xSemaphoreCreateMutex();
++        s_menuDone = xSemaphoreCreateBinary();
++    }
++    if (!menuLive()) {
++        if (kind == 1) { // not on screen: last menu we saw (Bruce's list still holds the parent menu)
++            xSemaphoreTake(s_menuMx, portMAX_DELAY);
++            out = s_menuLast;
++            xSemaphoreGive(s_menuMx);
++        }
++        return 1;
++    }
++    xSemaphoreTake(s_menuDone, 0); // drop a stale answer
++    xSemaphoreTake(s_menuMx, portMAX_DELAY);
++    s_menuArg = arg;
++    s_menuReq = kind;
++    xSemaphoreGive(s_menuMx);
++    bool got = xSemaphoreTake(s_menuDone, pdMS_TO_TICKS(600)) == pdTRUE;
++    xSemaphoreTake(s_menuMx, portMAX_DELAY);
++    int rc = got ? s_menuRc : 1;
++    if (!got) s_menuReq = 0;
++    if (got && rc == 0) out = s_menuReply;
++    else if (!got && kind == 1) out = s_menuLast;
++    xSemaphoreGive(s_menuMx);
++    return rc;
++}
++
+ void setScreenOff(bool on) {
+     if (on == s_screenOff) return;
+     s_screenOff = on;
+diff --git a/src/modules/iphone/el_shell.cpp b/src/modules/iphone/el_shell.cpp
+index f79e8149..120a43d2 100644
+--- a/src/modules/iphone/el_shell.cpp
++++ b/src/modules/iphone/el_shell.cpp
+@@ -177,26 +177,41 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+     if (cmd == "menu") {
+         // Phone remote: Bruce's own optionsJSON plus whether a menu is really on screen right now
+         // (while a feature runs, Bruce's options list still holds the parent menu).
+-        out(String("{\"live\":") + (menuLive() ? "true" : "false") + ",\"screen\":\"" + screenName() +
+-            "\",\"m\":" + getOptionsJSON() + "}\n");
++        String m;
++        bool live = menuCall(1, 0, m) == 0;
++        out(String("{\"live\":") + (live ? "true" : "false") + ",\"screen\":\"" + screenName() + "\",\"m\":" + m + "}\n");
+         return 0;
+     }
+     if (cmd == "menusel") {
+-        // Phone remote: select item N of the menu on screen. Like Bruce's `options N`, but it reads the
+-        // label before handing the choice to the UI thread (stock `options N` prints options[forceMenuOption]
+-        // after the UI may already have reset it to -1).
+-        int n = arg.length() ? arg.toInt() : -1;
+-        if (!menuLive()) {
+-            out("menusel: no menu on screen\n");
++        // Phone remote: select item N of the menu on screen (a thread-safe `options N`).
++        String label;
++        int rc = menuCall(2, arg.length() ? arg.toInt() : -1, label);
++        if (rc == 1) out("menusel: no menu on screen\n");
++        else if (rc == 2) out("menusel: index out of range\n");
++        else out("Selected " + String(arg.toInt()) + ": " + label + "\n");
++        return rc ? 1 : 0;
++    }
++    if (cmd == "menunav") {
++        // Phone remote: one knob/button press. Same flags as Bruce's `nav`, without its trailing
++        // optionsList(), which reads the UI thread's `options` from this task.
++        String k = arg;
++        k.trim();
++        k.toLowerCase();
++        volatile bool *v = k == "next" || k == "down" ? (k == "down" ? &DownPress : &NextPress)
++                           : k == "prev" || k == "up" ? (k == "up" ? &UpPress : &PrevPress)
++                           : k == "esc" || k == "back" ? &EscPress
++                           : k == "sel" || k == "select" ? &SelPress
++                           : k == "nextpage" ? &NextPagePress
++                           : k == "prevpage" ? &PrevPagePress
++                                             : nullptr;
++        if (!v) {
++            out("menunav: use next|prev|up|down|sel|esc|nextpage|prevpage\n");
+             return 1;
+         }
+-        if (n < 0 || n >= (int)options.size()) {
+-            out("menusel: index out of range\n");
+-            return 1;
+-        }
+-        String label = options[n].label;
+-        forceMenuOption = n;
+-        out("Selected " + String(n) + ": " + label + "\n");
++        AnyKeyPress = true;
++        SerialCmdPress = true;
++        *v = true;
++        out("ok\n");
+         return 0;
+     }
+     if (cmd == "wardrive") {
+@@ -204,7 +219,7 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+         return 1;
+     }
+     if (cmd == "help" && arg == "") {
+-        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu menusel\n"
++        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu menusel menunav\n"
+             "Paths: /littlefs/... /sd/...   Bruce commands follow:\n");
+     }
+ 
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 829a3d14..dd0c0f20 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -128,6 +128,8 @@ bool screenLocked();
+ // Remote menus: loopOptions() heartbeat, so the phone can tell a live menu from a running feature.
+ void menuTick();
+ bool menuLive();
++// Ask the UI thread: kind 1 = optionsJSON snapshot, 2 = select item `arg`. 0 ok, 1 no menu on screen, 2 out of range.
++int menuCall(int kind, int arg, String &out);
+ void setAlarm(bool on, bool fromPhone);
+ 
+ // ---------------------------------------------------------------- storage hooks
+-- 
+2.56.0
+

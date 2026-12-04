@@ -25,7 +25,7 @@ struct BruceAppView: View {
         Page(title: title) {
             header
             if let r = running {
-                if !model.isConnected, r.first == "BLE" { pausedCard } else { runningCard(r) }
+                if !model.isConnected, BruceApp.linkPausing.contains(r.first ?? "") { pausedCard(r.first ?? "") } else { runningCard(r) }
                 if model.isConnected, let m = model.bruceMenu, m.live, m.title != (r.dropLast().last ?? "") {
                     SectionHeader("On the T-Embed: \(m.title)")
                     menuRows(m)
@@ -135,13 +135,15 @@ struct BruceAppView: View {
         }
     }
 
-    private var pausedCard: some View {
+    private func pausedCard(_ app: String) -> some View {
         Card {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "pause.circle.fill").font(.title2).foregroundStyle(Color.elBlue)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Link paused").font(.body.weight(.semibold))
-                    Text("Bruce's Bluetooth apps need the T-Embed's radio, so the phone link pauses while BLE is open. Use the knob on the device; EmbedLink reconnects by itself when you leave BLE.")
+                    Text(app == "WiFi"
+                         ? "Wi-Fi needs the memory the phone link uses, so the link pauses while WiFi is open. Use the knob on the device; EmbedLink reconnects by itself when you leave WiFi (if you joined a network, once Wi-Fi is off again)."
+                         : "Bruce's Bluetooth apps need the T-Embed's radio, so the phone link pauses while BLE is open. Use the knob on the device; EmbedLink reconnects by itself when you leave BLE.")
                         .font(.footnote).foregroundStyle(Color.elMute)
                 }
             }

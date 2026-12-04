@@ -41,13 +41,13 @@ extension AppModel {
             return true
         }
         let line = "menurun " + path.joined(separator: "|")
-        if path.first == "BLE" {
-            // Bruce's BLE apps take the radio: the device drops the link right after it gets this.
+        if let first = path.first, BruceApp.linkPausing.contains(first) {
+            // BLE apps take the radio, Wi-Fi apps the RAM: the device drops the link right after it gets this.
             Task { _ = await self.bruceShell(line, timeout: 3) }
             bruceRun = path
             bruceMenu = nil
             logActivity("T-Embed › \(path.joined(separator: " › ")) (link paused)")
-            showToast("🔵 \(path.last!) is running on the T-Embed — the link reconnects when you leave BLE")
+            showToast("🔵 \(path.last!) is running on the T-Embed — the link reconnects when you leave \(first)")
             return true
         }
         bruceBusy = true

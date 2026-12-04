@@ -56,3 +56,13 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
 - Done: Bruce remote uses `menu`, `menusel`, `menunav` (thread-safe on firmware ad32b597). BLE tile shows "link paused".
 - Verified: 64 Core tests on Linux; CI build 47264799666; firmware side tested over BLE from Linux (not yet from the phone).
 - Next: confirm on the iPhone — Bruce tiles, remote pad, dim mode, + import from iCloud Drive.
+
+## 2026-12-04 · session 4 (not released yet; CI green at 1a36ca3, later commits untested on CI)
+- Bruce tiles: menus shown instantly from `BruceTreeNode` (BruceMenuTree.swift); a feature = one `menurun`
+  (`AppModel.runBruce`, BruceRun.swift). IR Read / RF Scan-copy / RFID Read tag / BLE Scan run natively
+  (`BruceNative`) so results come back to the phone. BLE and WiFi paths pause the link (fire-and-forget + paused card).
+- Killswitch: Home device card → Reboot (confirm) → `{"t":"reboot","force":true}` (`rebootDevice`).
+- Find Phone: `VolumeBooster` (hidden MPVolumeView) sets 100 % and restores; custom alarm sounds
+  (Documents/sounds, `importSound`, chips on Find Phone page, long-press delete).
+- 69 Core tests pass on Linux.
+- Next: push → CI → `gh release create v0.3.0` with the ipa + rebuilt firmware bin; test on the iPhone.

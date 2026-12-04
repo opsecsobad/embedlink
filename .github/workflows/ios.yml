@@ -7,6 +7,15 @@ on:
   workflow_dispatch:
 
 jobs:
+  core-tests:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core tests (EmbedLinkCore)
+        working-directory: ios/EmbedLinkCore
+        run: swift test
+
   build:
     runs-on: macos-15
     timeout-minutes: 40
@@ -20,10 +29,6 @@ jobs:
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
           xcodebuild -version
-
-      - name: Core tests (EmbedLinkCore)
-        working-directory: ios/EmbedLinkCore
-        run: swift test
 
       - name: Generate Xcode project
         run: |

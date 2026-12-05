@@ -163,6 +163,11 @@ public final class AppModel {
     public internal(set) var blespamNames: [String: [String]] = [:]
     public internal(set) var ctrlBusy = false
 
+    // MARK: v0.6 direct commands (headless CLI, "like IR")
+    public internal(set) var directConsole: [String] = []
+    public internal(set) var directTitle: String = ""
+    public internal(set) var directRunning = false
+
     // MARK: system monitor (task manager)
     public internal(set) var sysSnapshot: SystemSnapshot?
     /// Last ~2 minutes for the charts.

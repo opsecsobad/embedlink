@@ -80,6 +80,25 @@ final class RemoteControlTests: XCTestCase {
     }
 
     @MainActor
+    func testDirectCommandsRunHeadless() async throws {
+        let (m, dir) = await makeModel()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // RF scan fires a Bruce CLI line directly (no menu); output lands in the console.
+        m.rfScan(fromMHz: 433.0, toMHz: 434.0)
+        await waitUntil(5) { m.directConsole.contains { $0.contains("433") } }
+        XCTAssertEqual(m.directTitle, "RF scan 433.0–434.0 MHz")
+        XCTAssertFalse(m.directRunning) // the mock scan returns quickly
+        XCTAssertNil(m.bruceRun)        // direct run did not open a menu feature
+
+        m.rfidRead(timeoutMs: 1000)
+        await waitUntil(5) { m.directConsole.contains { $0.contains("UID") } }
+
+        m.ledHex("#ff8800")
+        await waitUntil(5) { m.directConsole.contains { $0.lowercased().contains("led") } }
+    }
+
+    @MainActor
     func testUniversalStop() async throws {
         let (m, dir) = await makeModel()
         defer { try? FileManager.default.removeItem(at: dir) }

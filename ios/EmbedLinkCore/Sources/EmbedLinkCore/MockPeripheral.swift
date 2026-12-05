@@ -802,17 +802,34 @@ public final class MockPeripheral: LinkTransport {
             } else {
                 out("usage: ir tx <remote> <button> | ir rx", code: 1)
             }
-        case "subghz":
-            out(a.first == "rx" ? "listening on \(a.count > 1 ? a[1] : "433.92") MHz…" : "usage: subghz rx [freq] | subghz tx <file>", code: a.first == "rx" ? 0 : 1)
-        case "nfc":
-            out("hold a card near the T-Embed…")
+        case "subghz", "rf":
+            switch a.first {
+            case "scan": out("scanning \(a.count > 2 ? "\(a[1])–\(a[2]) Hz" : "band")…\nstrongest: 433.92 MHz  -62 dBm")
+            case "rx": out("listening on \(a.count > 1 ? a[1] : "433.92") …\ncaptured: Princeton 24-bit key 0x4C5B30")
+            case "tx", "txp", "tx_from_file": out("transmitted \(a.dropFirst().joined(separator: " "))")
+            default: out("usage: rf scan|rx|tx|txp|tx_from_file", code: 1)
+            }
+        case "nfc", "rfid":
+            switch a.first {
+            case "read", "clone": out("hold a card near the T-Embed…\nUID 04:A2:1B:3C  NTAG215")
+            case "erase": out("tag erased")
+            case "loadfile", "write": out("wrote \(a.dropFirst().joined(separator: " "))")
+            case "save": out("saved")
+            default: out("hold a card near the T-Embed…")
+            }
         case "bt":
             out("scanning 4s… (see Finder tab)")
+        case "tone", "beep": out("♪ \(a.joined(separator: " "))")
+        case "tts", "say": out("🗣 \(a.joined(separator: " "))")
+        case "wifi": out("scanning Wi-Fi…\n  FreeWiFi      -48  WPA2\n  Starbucks     -71  WPA2\n  xfinitywifi   -80  open")
+        case "sniffer": out("sniffing 802.11… (STOP to end)")
+        case "scan": out(a.first == "hosts" ? "ARP scan…\n  192.168.1.1  router\n  192.168.1.42 iPhone" : "usage: scan hosts")
         case "led":
             let v = (a.first ?? "").lowercased()
-            if v.isEmpty { out("usage: led <color|rainbow|off>", code: 1) } else {
-                lastLED = v == "off" ? "auto" : v
-                out(v == "off" ? "leds: auto" : v == "rainbow" ? "leds: rainbow 🌈" : "leds: \(v)")
+            if v.isEmpty { out("usage: led <color|rainbow|off|hex|effect>", code: 1) } else {
+                let arg = a.count > 1 ? a[1] : v
+                lastLED = v == "off" ? "auto" : arg
+                out(v == "off" ? "leds: auto" : v == "rainbow" ? "leds: rainbow 🌈" : "leds: \(v) \(a.dropFirst().joined(separator: " "))")
             }
         case "wardrive":
             if a.first == "start" { startWardrive(mode: "WiFi") } else if a.first == "stop" { stopWardrive() }

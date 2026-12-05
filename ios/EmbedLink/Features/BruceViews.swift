@@ -107,6 +107,14 @@ struct BruceAppView: View {
             BeaconSSIDPanel(running: isRunning)
         } else if here == ["BLE", "BLE Spam"] {
             BlespamNamesPanel(running: isRunning)
+        } else if here == ["RF"] {
+            RFDirectPanel()
+        } else if here == ["RFID"] {
+            RFIDDirectPanel()
+        } else if here == ["WiFi"] {
+            WiFiDirectPanel()
+        } else if here == ["Others"] {
+            LEDSoundDirectPanel()
         }
     }
 

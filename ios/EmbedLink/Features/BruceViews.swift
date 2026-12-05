@@ -45,6 +45,7 @@ struct BruceAppView: View {
                 .disabled(!model.isConnected || model.bruceBusy)
                 Footnote("Not installed yet? Install App Store downloads it on the T-Embed (it needs Wi-Fi: WiFi › Connect to Wifi first).")
             } else {
+                specialPanel
                 treeRows
             }
             if !model.isConnected && running == nil {
@@ -92,6 +93,21 @@ struct BruceAppView: View {
     private var statusColor: Color {
         if running != nil { return .elAccent }
         return model.isConnected ? .elGreen : .elRed
+    }
+
+    /// v0.6: inline control panels for features the phone parameterizes (custom HTML / lists),
+    /// shown above the generic menu tree when the user is on that feature's screen.
+    @ViewBuilder
+    private var specialPanel: some View {
+        let here = root + path
+        let isRunning = running != nil
+        if here == ["WiFi", "Evil Portal"] {
+            PortalControlPanel(running: isRunning)
+        } else if here == ["WiFi", "Wifi Atks", "Beacon SPAM"] || here == ["WiFi", "Wifi Atks", "Beacon SPAM", "Custom SSIDs"] {
+            BeaconSSIDPanel(running: isRunning)
+        } else if here == ["BLE", "BLE Spam"] {
+            BlespamNamesPanel(running: isRunning)
+        }
     }
 
     @ViewBuilder
@@ -160,7 +176,7 @@ struct BruceAppView: View {
                         .font(.footnote).foregroundStyle(Color.elMute)
                 }
                 Spacer()
-                PillButton(title: "Stop") { model.stopBruce() }
+                PillButton(title: "STOP", accent: true) { Task { await model.stopFeature() } }
             }
         }
     }

@@ -120,3 +120,17 @@ custom BLE lists, and a link-alive STOP. Firmware adds the `ctrl` cap (v0.6).
 - 90 Core tests pass on Linux (6 new in RemoteControlTests). SwiftUI compiled by CI (dev run).
 - Version bumped to 0.6.0 (build 6) in project.yml.
 - Unverified: the new panels on the iPhone against the v0.6 firmware (flashed, awaiting app install).
+
+## 2026-12-05 · session 9b · direct (headless) commands — "like IR" (branch `dev`)
+User clarified: don't navigate Bruce's menus; fire operations as direct commands the way IR does.
+Key fact: Bruce's own CLI runs rf/rfid/nfc/led/tone/play/wifi/scan/sniffer headlessly, and the `sh`
+bridge already reaches it from any screen — so these needed NO firmware change.
+- `AppModel+Direct.swift`: `runDirect(line:title:)` + observable console/running + STOP; builders for
+  RF scan/read/replay, RFID read/clone/erase, LED, tone/say, wifi scan/sniffer.
+- `DirectModuleViews.swift`: RF / RFID / Wi-Fi / LED+sound panels wired into BruceAppView roots, above
+  the menu tree (kept as "all options"). RF replay reuses the path-correct `sub.tx`.
+- Mock simulates the new CLI; 91 Core tests pass; iOS CI green (build + tests).
+- Boundary: operations with a Bruce CLI entry are now truly headless (RF scan/record, RFID read/clone/
+  erase, Wi-Fi scan/sniffer, LED, sound, IR, Sub-GHz, NFC). Interactive attacks with NO CLI entry
+  (deauth, beacon-spam run, karma, evil portal, NRF24, FM) still START via one `menurun` (one tap, the
+  user never touches the knob) and run as on-device screens — a Bruce-architecture limit, not navigation.

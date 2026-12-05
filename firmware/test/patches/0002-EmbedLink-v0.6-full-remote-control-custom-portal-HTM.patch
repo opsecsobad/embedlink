@@ -1,0 +1,302 @@
+From 99c06e9c52985dfed339516f3207cc4e049568d4 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Sat, 5 Dec 2026 18:56:59 +0100
+Subject: [PATCH 2/2] EmbedLink v0.6: full remote control (custom portal HTML,
+ custom lists, STOP)
+
+New, all behind the `ctrl` hello capability (added here) and backward compatible:
+
+- Universal STOP: `sh stop` ends the running feature and returns to its menu
+  (menuEscape), keeping the link up for Wi-Fi and the stack-sharing BLE features.
+- Evil Portal custom template: cfg key `portal.template` (a file name under
+  /portals, persisted in /embedlink.json). EvilPortal::setup() auto-loads
+  /portals/<name> via EMBEDLINK_PORTAL_TEMPLATE() and skips the on-screen picker;
+  "" = Bruce default. (evil_portal.cpp, embedlink_hooks.h)
+- Beacon SPAM custom SSIDs: if /embedlink_ssids.txt exists, BeaconMode 3 uses it
+  and skips the SD/LittleFS + file picker. (wifi_atks.cpp)
+- BLE-spam custom names: blespam.names / blespam.names.set read & write Bruce's
+  NVS lists (bs_sp, bs_bn) via EL wrappers in ble_spam.cpp (max 32, <=29 B each).
+- cfg.get now returns portal.template and beacon.listPresent.
+
+Build: SUCCESS. Image 4,631,679 B (88% of the 5 MB app partition), RAM 129,448 B.
+
+Touched upstream files (minimal // EmbedLink: hooks): evil_portal.cpp,
+wifi_atks.cpp, ble_spam.cpp.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y9Dj8xCZyxo75tqLke1TbG
+---
+ src/modules/ble/ble_spam.cpp         |  9 ++++++
+ src/modules/iphone/el_link.cpp       |  2 ++
+ src/modules/iphone/el_proto.cpp      | 36 +++++++++++++++++++++-
+ src/modules/iphone/el_shell.cpp      | 10 ++++++-
+ src/modules/iphone/embedlink.h       |  8 +++++
+ src/modules/iphone/embedlink_hooks.h |  3 ++
+ src/modules/wifi/evil_portal.cpp     |  5 +++-
+ src/modules/wifi/wifi_atks.cpp       | 45 ++++++++++++++++++----------
+ 8 files changed, 99 insertions(+), 19 deletions(-)
+
+diff --git a/src/modules/ble/ble_spam.cpp b/src/modules/ble/ble_spam.cpp
+index 31119559..1565b857 100644
+--- a/src/modules/ble/ble_spam.cpp
++++ b/src/modules/ble/ble_spam.cpp
+@@ -609,6 +609,15 @@ static void bleSpamSaveCustomNames(const char *ns, const std::vector<String> &na
+ #endif
+ }
+ 
++#ifdef EMBEDLINK
++// EmbedLink v0.6: let the phone read and write Bruce's persistent BLE-spam custom name lists.
++#include "modules/iphone/embedlink.h"
++namespace EL {
++std::vector<String> bleSpamNames(const char *ns) { return bleSpamLoadCustomNames(ns); }
++void bleSpamSetNames(const char *ns, const std::vector<String> &names) { bleSpamSaveCustomNames(ns, names); }
++} // namespace EL
++#endif
++
+ static String bleSpamSwiftPairName = "";
+ static String bleSpamBeaconName = "";
+ 
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 12f16f42..9f27426e 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -257,6 +257,7 @@ void loadCfg() {
+         s_cfg.leashM = d["leashM"] | s_cfg.leashM;
+         s_cfg.alarmSound = d["alarm"] | s_cfg.alarmSound.c_str();
+         s_cfg.callName = d["callName"] | s_cfg.callName.c_str();
++        s_cfg.portalTemplate = d["portal"] | s_cfg.portalTemplate.c_str();
+     }
+     f.close();
+ }
+@@ -270,6 +271,7 @@ void saveCfg() {
+     d["leashM"] = s_cfg.leashM;
+     d["alarm"] = s_cfg.alarmSound;
+     d["callName"] = s_cfg.callName;
++    d["portal"] = s_cfg.portalTemplate;
+     File f = LittleFS.open(EL_CFG_PATH, FILE_WRITE);
+     if (!f) return;
+     serializeJson(d, f);
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index 07c4f139..4da5dd23 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -148,6 +148,15 @@ static void cfgToJson(JsonObject o) {
+     o["fakecall.name"] = c.callName;
+     o["autostart"] = c.autostart;
+     o["ble.name"] = bruceConfigPins.bleName;
++    o["portal.template"] = c.portalTemplate; // v0.6
++    o["beacon.listPresent"] = LittleFS.exists("/embedlink_ssids.txt"); // v0.6
++}
++
++// v0.6: Evil Portal reads this to auto-load the phone's chosen template without the on-screen picker.
++String activePortalTemplate() {
++    String t = cfg().portalTemplate;
++    if (!t.length()) return "";
++    return "/portals/" + t;
+ }
+ static void cfgSet(JsonDocument &d) {
+     uint32_t id = d["id"] | 0u;
+@@ -172,6 +181,11 @@ static void cfgSet(JsonDocument &d) {
+         c.callName = v | "Mom";
+     } else if (k == "autostart") {
+         c.autostart = v | true;
++    } else if (k == "portal.template") {
++        // v0.6: active Evil Portal template file name under /portals ("" = Bruce default).
++        String s = v | "";
++        s.replace("/", ""); // a bare file name; the device prefixes /portals/
++        c.portalTemplate = s;
+     } else if (k == "screen.off") {
+         setScreenOff(v | false); // not persisted: a reboot always brings the screen back
+         if (id) replyOk(id);
+@@ -196,7 +210,7 @@ static void hello(JsonDocument &d) {
+     r["board"] = "T-Embed CC1101";
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+-    for (const char *c : {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare"}) caps.add(c);
++    for (const char *c : {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl"}) caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+     lf.add((uint32_t)LittleFS.usedBytes());
+@@ -241,6 +255,26 @@ void dispatch(JsonDocument &d, const String &line) {
+         if (id) replyOk(id);
+         return;
+     }
++    if (t == "blespam.names") { // v0.6: read Bruce's persistent BLE-spam custom names (NVS)
++        Doc r;
++        JsonArray a = r["names"].to<JsonArray>();
++        for (auto &n : bleSpamNames(d["ns"] | "")) a.add(n);
++        replyOk(id, r);
++        return;
++    }
++    if (t == "blespam.names.set") { // v0.6
++        String ns = d["ns"] | "";
++        if (!ns.length()) return (void)replyErr(id, "bad_args", "ns");
++        std::vector<String> names;
++        for (JsonVariant v : d["names"].as<JsonArray>()) {
++            String s = v | "";
++            if (s.length() > 29) s = s.substring(0, 29);
++            if (s.length() && names.size() < 32) names.push_back(s);
++        }
++        bleSpamSetNames(ns.c_str(), names);
++        if (id) replyOk(id);
++        return;
++    }
+     if (t == "bt.track") return finderOnPhoneTrack(id, d["mac"] | "");
+     if (t == "bt.track.stop") {
+         finderOnPhoneTrackStop();
+diff --git a/src/modules/iphone/el_shell.cpp b/src/modules/iphone/el_shell.cpp
+index e47ee41c..e1bcf996 100644
+--- a/src/modules/iphone/el_shell.cpp
++++ b/src/modules/iphone/el_shell.cpp
+@@ -198,6 +198,14 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+         else out("Selected " + String(arg.toInt()) + ": " + label + "\n");
+         return rc ? 1 : 0;
+     }
++    if (cmd == "stop") {
++        // v0.6 universal STOP: press Back until a menu is live again (keeps the link up for Wi-Fi /
++        // stack-sharing BLE features). Same mechanism as `menunav esc`, but it keeps pressing.
++        String err;
++        int rc = menuEscape(err);
++        out(rc ? "stop: " + err + "\n" : "ok\n");
++        return rc ? 1 : 0;
++    }
+     if (cmd == "menurun") {
+         // Phone: open a feature in one go, e.g. `menurun WiFi|Wifi Atks|Deauth`.
+         String parts[8];
+@@ -251,7 +259,7 @@ int shellRun(const String &lineIn, std::function<void(const String &)> out) {
+         return 1;
+     }
+     if (cmd == "help" && arg == "") {
+-        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu menusel menunav menurun meminfo top\n"
++        out("EmbedLink aliases: ls cat rm mkdir df free uptime uname whoami reboot clear bt scan menu menusel menunav menurun stop meminfo top\n"
+             "Paths: /littlefs/... /sd/...   Bruce commands follow:\n");
+     }
+ 
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 4bfccdff..23aae025 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -30,11 +30,19 @@ struct Config {
+     int leashM = 8;
+     String alarmSound = "siren";     // siren | voice | horn
+     String callName = "Mom";
++    String portalTemplate = "";      // v0.6: active Evil Portal template file under /portals ("" = Bruce default)
+ };
+ Config &cfg();
+ void saveCfg();
+ void loadCfg();
+ 
++// ---------------------------------------------------------------- v0.6 remote control
++// Active Evil Portal template as a device FS path ("/portals/<name>"), or "" for Bruce's built-in default.
++String activePortalTemplate();
++// Bruce BLE-spam persistent custom name lists (NVS namespaces "bs_sp", "bs_bn"); defined in ble_spam.cpp.
++std::vector<String> bleSpamNames(const char *ns);
++void bleSpamSetNames(const char *ns, const std::vector<String> &names);
++
+ // ---------------------------------------------------------------- lifecycle
+ void boot();          // called once from setup()
+ void bootEarly();     // EmbedLink dev: setup(), before the boot animation
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index 2867dbf0..c6aec298 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -36,6 +36,8 @@
+ // temporarily resumed link is released, for features that open it later
+ // (Bad BLE / BadUSB open the payload after the HID stack is up).
+ #define EMBEDLINK_MATERIALIZE(fs, path) EL::materialize(fs, path)
++// Evil Portal: the phone's chosen template path ("/portals/<name>"), or "" for Bruce's default / no add-on.
++#define EMBEDLINK_PORTAL_TEMPLATE() EL::activePortalTemplate()
+ 
+ #else
+ 
+@@ -56,5 +58,6 @@
+ #define EMBEDLINK_SCREEN_LOCKED() false
+ #define EMBEDLINK_MENU_TICK(opts, type, title, idx)
+ #define EMBEDLINK_MATERIALIZE(fs, path)
++#define EMBEDLINK_PORTAL_TEMPLATE() String("")
+ 
+ #endif
+diff --git a/src/modules/wifi/evil_portal.cpp b/src/modules/wifi/evil_portal.cpp
+index 59ed80ed..7c6b6ead 100644
+--- a/src/modules/wifi/evil_portal.cpp
++++ b/src/modules/wifi/evil_portal.cpp
+@@ -6,6 +6,7 @@
+ #include "core/utils.h"
+ #include "core/wifi/webInterface.h"
+ #include "core/wifi/wifi_common.h"
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink v0.6: custom portal template
+ #include "esp_wifi.h"
+ #include "wifi_atks.h"
+ 
+@@ -87,7 +88,9 @@ bool EvilPortal::setup() {
+         options.insert(options.begin(), {"Default", [this]() { loadDefaultHtml_one(); }});
+     }
+ 
+-    loopOptions(options);
++    // EmbedLink v0.6: if the phone picked a template, load it and skip the on-screen picker.
++    String elPortalTpl = EMBEDLINK_PORTAL_TEMPLATE();
++    if (!(elPortalTpl.length() && loadCustomHtmlFromPath(elPortalTpl))) loopOptions(options);
+     if (returnToMenu) return false;
+ 
+     memcpy(deauth_frame, deauth_frame_default, sizeof(deauth_frame_default));
+diff --git a/src/modules/wifi/wifi_atks.cpp b/src/modules/wifi/wifi_atks.cpp
+index 2e206e76..8c13373b 100644
+--- a/src/modules/wifi/wifi_atks.cpp
++++ b/src/modules/wifi/wifi_atks.cpp
+@@ -891,24 +891,37 @@ void beaconAttack() {
+             beaconSpamSingle(singleSSID);
+         } else if (BeaconMode == 3) {
+             if (!file) {
+-                options = {};
++#ifdef EMBEDLINK
++                // EmbedLink v0.6: the phone uploaded a custom SSID list; use it and skip the picker.
++                if (LittleFS.exists("/embedlink_ssids.txt")) {
++                    file = LittleFS.open("/embedlink_ssids.txt", FILE_READ);
++                    beaconFile = file.readString();
++                    beaconFile.replace("\r\n", "\n");
++                    tft.drawPixel(0, 0, 0);
++                    drawMainBorderWithTitle("WiFi: Beacon SPAM");
++                    displayTextLine(txt);
++                } else
++#endif
++                {
++                    options = {};
+ 
+-                fs = nullptr;
+-                if (setupSdCard()) {
+-                    options.push_back({"SD Card", [&]() { fs = &SD; }});
++                    fs = nullptr;
++                    if (setupSdCard()) {
++                        options.push_back({"SD Card", [&]() { fs = &SD; }});
++                    }
++                    options.push_back({"LittleFS", [&]() { fs = &LittleFS; }});
++                    addOptionToMainMenu();
++
++                    loopOptions(options);
++                    if (fs != nullptr) beaconFile = loopSD(*fs, true, "TXT");
++                    else return;
++                    file = fs->open(beaconFile, FILE_READ);
++                    beaconFile = file.readString();
++                    beaconFile.replace("\r\n", "\n");
++                    tft.drawPixel(0, 0, 0);
++                    drawMainBorderWithTitle("WiFi: Beacon SPAM");
++                    displayTextLine(txt);
+                 }
+-                options.push_back({"LittleFS", [&]() { fs = &LittleFS; }});
+-                addOptionToMainMenu();
+-
+-                loopOptions(options);
+-                if (fs != nullptr) beaconFile = loopSD(*fs, true, "TXT");
+-                else return;
+-                file = fs->open(beaconFile, FILE_READ);
+-                beaconFile = file.readString();
+-                beaconFile.replace("\r\n", "\n");
+-                tft.drawPixel(0, 0, 0);
+-                drawMainBorderWithTitle("WiFi: Beacon SPAM");
+-                displayTextLine(txt);
+             }
+ 
+             const char *randoms = beaconFile.c_str();
+-- 
+2.56.1
+

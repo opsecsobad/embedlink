@@ -1,7 +1,7 @@
 From c92341454c43a0c6461cb1b2f9c89d95844f186d Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Sat, 5 Dec 2026 16:43:44 +0100
-Subject: [PATCH 15/17] EmbedLink v0.5: Wi-Fi and BLE beside the phone link,
+Subject: [PATCH 15/18] EmbedLink v0.5: Wi-Fi and BLE beside the phone link,
  ANCS removed
 
 - No menu pauses the link; Wi-Fi runs beside it with a low-RAM guard, idle Wi-Fi off on menu exit

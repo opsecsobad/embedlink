@@ -1,0 +1,101 @@
+From f4075ac81ae4dc34f8048cfb08dfc68330ee781d Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Sat, 5 Dec 2026 21:48:14 +0100
+Subject: [PATCH 18/18] =?UTF-8?q?EmbedLink=20v0.6:=20wifi.scan=20=E2=80=94?=
+ =?UTF-8?q?=20headless=20Wi-Fi=20AP=20scan=20(Bruce=20wifi=20CLI=20only=20?=
+ =?UTF-8?q?connects)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/modules/iphone/el_proto.cpp | 45 +++++++++++++++++++++++++++++++--
+ 1 file changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index 4da5dd23..4b77a2ca 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -11,6 +11,7 @@
+ #include "modules/rf/rf_send.h"
+ #include <LittleFS.h>
+ #include <SD.h>
++#include <WiFi.h>
+ #include <globals.h>
+ #include <sys/time.h>
+ 
+@@ -210,7 +211,8 @@ static void hello(JsonDocument &d) {
+     r["board"] = "T-Embed CC1101";
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+-    for (const char *c : {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl"}) caps.add(c);
++    for (const char *c : {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan"})
++        caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+     lf.add((uint32_t)LittleFS.usedBytes());
+@@ -285,7 +287,7 @@ void dispatch(JsonDocument &d, const String &line) {
+     if (t == "fs.chunk") return uploadChunk(d);
+     if (t == "fs.end") return uploadEnd(d);
+     if (t == "sh" || t == "wd.start" || t == "wd.stop" || t == "ir.tx" || t == "ir.rx" || t == "sub.rx" || t == "sub.tx" || t == "nfc.read" ||
+-        t == "nfc.write" || t == "fs.ls" || t == "fs.get" || t == "fs.rm" || t == "bt.scan") {
++        t == "nfc.write" || t == "fs.ls" || t == "fs.get" || t == "fs.rm" || t == "bt.scan" || t == "wifi.scan") {
+         queueJob(line);
+         return;
+     }
+@@ -467,6 +469,44 @@ static void jobNfcWrite(JsonDocument &d, uint32_t id) {
+     else replyErr(id, "timeout", out);
+ }
+ 
++// EmbedLink v0.6: headless Wi-Fi scan. Bruce's `wifi` CLI only connects; there is no list-APs command,
++// so the app had nothing to show. This scans in STA (coexists with the phone link since v0.5) and returns
++// the nearby networks. The first Wi-Fi start costs ~19 KB internal RAM for good (netif/coex).
++static const char *elWifiEnc(int t) {
++    switch (t) {
++        case WIFI_AUTH_OPEN: return "OPEN";
++        case WIFI_AUTH_WEP: return "WEP";
++        case WIFI_AUTH_WPA_PSK: return "WPA";
++        case WIFI_AUTH_WPA2_PSK: return "WPA2";
++        case WIFI_AUTH_WPA_WPA2_PSK: return "WPA2";
++        case WIFI_AUTH_WPA2_ENTERPRISE: return "WPA2E";
++        case WIFI_AUTH_WPA3_PSK: return "WPA3";
++        case WIFI_AUTH_WPA2_WPA3_PSK: return "WPA3";
++        default: return "WPA2";
++    }
++}
++
++static void jobWifiScan(JsonDocument &d, uint32_t id) {
++    if (WiFi.getMode() == WIFI_MODE_NULL) {
++        WiFi.mode(WIFI_MODE_STA);
++        vTaskDelay(pdMS_TO_TICKS(120));
++    }
++    int n = WiFi.scanNetworks(/*async*/ false, /*show_hidden*/ true);
++    if (n < 0) return (void)replyErr(id, "scan_failed");
++    Doc r;
++    JsonArray a = r["aps"].to<JsonArray>();
++    for (int i = 0; i < n && i < 64; i++) {
++        JsonObject o = a.add<JsonObject>();
++        o["ssid"] = WiFi.SSID(i);
++        o["bssid"] = WiFi.BSSIDstr(i);
++        o["rssi"] = WiFi.RSSI(i);
++        o["ch"] = WiFi.channel(i);
++        o["enc"] = elWifiEnc((int)WiFi.encryptionType(i));
++    }
++    WiFi.scanDelete();
++    replyOk(id, r);
++}
++
+ static void jobFsLs(JsonDocument &d, uint32_t id) {
+     String path = d["path"] | "/littlefs";
+     String rel;
+@@ -573,6 +613,7 @@ void runJob(JsonDocument &d) {
+         return;
+     }
+     if (t == "bt.scan") return finderOnPhoneScan(id, (d["dur"] | 4) * 1000u);
++    if (t == "wifi.scan") return jobWifiScan(d, id);
+     if (t == "wd.start" || t == "wd.stop") return jobWardrive(d, id, t == "wd.start");
+ }
+ 
+-- 
+2.56.1
+

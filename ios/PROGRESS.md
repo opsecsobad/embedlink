@@ -150,3 +150,16 @@ no firmware change — launch the feature, poll `menu`, render each live list as
   the generic live rows. Add more "Scan & pick" entry points by pointing startInteractive at their path.
 - NOT YET promoted/released — new scope on top of the already-released v0.6.0. Verify on the iPhone,
   then promote dev→main + cut a release when ready.
+
+## 2026-12-05 · session 9d · device file manager + handshake → phone (branch `dev`)
+User: pull a captured handshake to the phone, and make the file explorer a real manager
+(view/edit/download/upload) like the old WebUI. Backend (fs.ls/get/put/rm) already existed; this is UI + wrappers.
+- AppModel+Files.swift: browser state + fsBrowse/Enter/Up, fsUpload, fsDownload (→ temp URL for share),
+  fsDelete, fsReadText/fsSaveText, pullLatestHandshake() (newest .pcap from BrucePCAP/handshakes|ProbeData).
+- DeviceFilesView: breadcrumb + up, folder/file rows (icons/sizes), upload+refresh toolbar, file sheet
+  (text editor w/ Save, or binary info) + Download/Delete, "Pull latest handshake". Linked from Home.
+  WiFiDirectPanel also has "Pull latest handshake". RemoteFileInfo now Identifiable.
+- Mock seeds BrucePCAP/handshakes/*.pcap; 96 Core tests pass; iOS CI green.
+- No firmware change. Handshakes save on-device to /littlefs/BrucePCAP/handshakes/HS_<mac>_<ssid>.pcap
+  (karma_attack.cpp); the manager/pull reach them over BLE (≤1 MB fs cap).
+- NOT YET promoted/released — ready on dev on top of v0.6.1. Promote+release as v0.6.2 on the user's word.

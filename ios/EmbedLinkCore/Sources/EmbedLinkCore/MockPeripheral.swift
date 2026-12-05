@@ -29,7 +29,9 @@ public final class MockPeripheral: LinkTransport {
 
     // device state
     public private(set) var files: [String: Data] = [:]
-    public private(set) var cfg: [String: JSONValue] = ["storage.default": "both", "gps.source": "iphone", "viz.mode": "pulse"]
+    public private(set) var cfg: [String: JSONValue] = ["storage.default": "both", "gps.source": "iphone", "viz.mode": "pulse", "portal.template": ""]
+    /// v0.6: Bruce's persistent BLE-spam custom names by NVS namespace.
+    private var blespamStore: [String: [String]] = ["bs_sp": ["My iPhone", "Office AirPods"], "bs_bn": ["FreeWiFi"]]
     private var psram = Data()
     private var uploads: [Int: (path: String, size: Int, crc: UInt32?, data: Data)] = [:]
     private var framer = LineFramer()
@@ -260,7 +262,7 @@ public final class MockPeripheral: LinkTransport {
             let used = files.values.reduce(0) { $0 + $1.count } + 1_100_000
             ok(id, [
                 "fw": "Bruce 1.x+embedlink 0.1 (simulated)", "board": "T-Embed CC1101", "proto": 1,
-                "caps": ["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid"],
+                "caps": ["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ctrl"],
                 "fs": ["littlefs": [.int(used), .int(4_194_304)], "sd": .null],
             ])
 
@@ -283,7 +285,17 @@ public final class MockPeripheral: LinkTransport {
             ok(id)
 
         case "cfg.get":
-            ok(id, ["cfg": .object(cfg)])
+            var c = cfg
+            c["beacon.listPresent"] = .bool(files[AppModel.Device.beaconList] != nil)
+            ok(id, ["cfg": .object(c)])
+
+        case "blespam.names":
+            ok(id, ["names": .array((blespamStore[m.string("ns") ?? ""] ?? []).map { .string($0) })])
+
+        case "blespam.names.set":
+            guard let ns = m.string("ns") else { return err(id, "bad_args", "ns") }
+            blespamStore[ns] = (m["names"]?.arrayValue?.compactMap(\.stringValue) ?? []).map { String($0.prefix(29)) }
+            ok(id)
 
         case "sh":
             runShell(m.string("line") ?? "", id: id)
@@ -725,6 +737,10 @@ public final class MockPeripheral: LinkTransport {
         case "menunav", "nav", "navigate":
             bruceNav((a.first ?? "").lowercased())
             out("")
+            return
+        case "stop": // v0.6 universal STOP: end the running feature, back to its menu
+            bruceRunning = nil
+            out("ok\n")
             return
         case "ls":
             let p = a.first ?? ""

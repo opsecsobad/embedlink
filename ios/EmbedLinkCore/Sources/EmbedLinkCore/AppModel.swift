@@ -151,6 +151,18 @@ public final class AppModel {
     /// Feature last started on the T-Embed with `runBruce` (label path), until stopped.
     public internal(set) var bruceRun: [String]?
 
+    // MARK: v0.6 remote control (custom portal HTML, custom lists)
+    /// Active Evil Portal template file name under /littlefs/portals ("" = Bruce default).
+    public internal(set) var portalTemplate: String = ""
+    /// Portal template files on the device (from fs.ls of /littlefs/portals).
+    public internal(set) var portalTemplates: [String] = []
+    /// Beacon-SPAM custom SSID list (one per line) staged in the app; uploaded to the device.
+    public var beaconSSIDs: String = ""
+    public internal(set) var beaconListOnDevice = false
+    /// BLE-spam custom names by NVS namespace ("bs_sp", "bs_bn"), as read from the device.
+    public internal(set) var blespamNames: [String: [String]] = [:]
+    public internal(set) var ctrlBusy = false
+
     // MARK: system monitor (task manager)
     public internal(set) var sysSnapshot: SystemSnapshot?
     /// Last ~2 minutes for the charts.

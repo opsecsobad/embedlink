@@ -241,6 +241,14 @@ public enum Outgoing {
         return Message("viz.f", ["b": .string(Data(l).base64EncodedString()), "beat": .bool(beat)])
     }
 
+    // v0.6: BLE-spam custom name lists (NVS namespaces "bs_sp" Swift Pair, "bs_bn" BLE Beacon).
+    public static func blespamNames(id: Int, ns: String) -> Message {
+        Message("blespam.names", id: id, ["ns": .string(ns)])
+    }
+    public static func blespamNamesSet(id: Int, ns: String, names: [String]) -> Message {
+        Message("blespam.names.set", id: id, ["ns": .string(ns), "names": .array(names.map { .string($0) })])
+    }
+
     public static func ok(id: Int, _ extra: [String: JSONValue] = [:]) -> Message { Message("ok", id: id, extra) }
 
     public static func err(id: Int?, code: String, msg: String = "") -> Message {

@@ -91,7 +91,7 @@ Change process: see **Proposed changes** at the bottom.
 
 ## 12. Errors / limits
 
-- Max JSON line: 4096 bytes. Max file via BLE: 1 MB (bigger files: Wi-Fi / Bruce WebUI).
+- Max JSON line: 4096 bytes. Max file via BLE: 1 MB (firm since v0.6.0 — the Bruce WebUI fallback was removed).
 - `err` codes: `unknown_type, bad_args, busy, no_hw, no_file, crc, too_big, denied, timeout`.
 
 ## Proposed changes
@@ -223,3 +223,48 @@ Nothing on the wire changes; when the link drops and comes back is different.
 3. **ANCS removed** (user request): no more notification forwarding. `hello` `caps` no longer contains `"ancs"`;
    the `svc` list no longer has "Notifications". AMS (now playing) and CTS (clock sync) stay. The iPhone menu has
    no Notifications entry. Apps must not rely on `"ancs"` (v0.3/v0.4 apps only display it).
+
+### 2026-12-05 · both · full remote control: WebUI removed, custom portal HTML, custom lists, STOP (v0.6.0)
+
+The iPhone app becomes Bruce's only interface. Everything here is backward compatible: older apps keep working,
+and a v0.6 app degrades gracefully on older firmware (feature-gated on the new `ctrl` cap in `hello`).
+
+1. **WebUI removed.** Bruce's web file-manager / config server is gone (the app is the interface). Nothing on the
+   wire changes, but §12's ">1 MB files: Wi-Fi / Bruce WebUI" fallback no longer exists — BLE's 1 MB cap is firm.
+   The System Monitor `svc` list no longer has a "WebUI" row. Evil Portal's own captive server is unaffected.
+
+2. **`ctrl` capability.** `hello` reply `caps` gains `"ctrl"` so the app knows this firmware has the v0.6
+   remote-control additions (custom portal template, beacon SSID list, BLE-spam custom names, `stop`). Older
+   firmware omits it; the app then hides/greys those controls.
+
+3. **Universal STOP.** `sh` line `stop` (EmbedLink alias) ends whatever feature is on screen and returns to its
+   menu — the same as `menunav esc` but it keeps pressing Back (up to ~9 s) until a menu is live, and answers
+   `ok` / `stop: <why>`. The link stays up throughout for Wi-Fi features and the stack-sharing BLE features
+   (Scan / iBeacon / BLE Spam); for other BLE features the link had already dropped when the feature started, so
+   `stop` is sent as the device reconnects. The app shows a STOP button on every running-feature panel and sends
+   this.
+
+4. **Evil Portal custom HTML + template pick.**
+   - The app imports an HTML file from the phone and uploads it with the existing `fs.put` to
+     `/littlefs/portals/<name>.html` (the app manages this folder: list with `fs.ls`, delete with `fs.rm`).
+   - `cfg.set key:"portal.template" val:"<name>.html"` selects the active template (or `""` for Bruce's built-in
+     default). The firmware persists the choice (small file `/embedlink_portal.txt`) and, when Evil Portal starts
+     with no template chosen in its own menu, auto-loads `/littlefs/portals/<name>.html` if it exists.
+   - `cfg.get` returns `portal.template` in `cfg`. Launching Evil Portal itself is the existing
+     `menurun WiFi|Evil Portal`; STOP as in item 3. Older firmware answers `err bad_args` to the cfg key; the app
+     then explains the template must be picked on the device.
+
+5. **Beacon SPAM custom SSID list.** The app manages a plain-text list (one SSID per line) and uploads it with
+   `fs.put` to `/littlefs/embedlink_ssids.txt`. When Beacon SPAM › Custom SSIDs runs and that file exists, the
+   firmware uses it directly and skips the on-device SD/LittleFS + file picker. Removing the file (`fs.rm`)
+   restores Bruce's normal picker. No new message types; it is just a well-known file the firmware looks for.
+
+6. **BLE Spam custom name lists.** Bruce stores persistent custom names in NVS (namespaces `bs_sp` = Swift Pair,
+   `bs_bn` = BLE Beacon). The app reads and writes them:
+   - P→D `{"t":"blespam.names","id":N,"ns":"bs_sp"|"bs_bn"}` → D→P `{"t":"ok","id":N,"names":["…",…]}`.
+   - P→D `{"t":"blespam.names.set","id":N,"ns":"…","names":["…",…]}` → `ok` (replaces the saved list, max 32
+     names, each ≤ 29 bytes; over-long entries are truncated). The names then appear in Bruce's own BLE Spam menu
+     and are used by the app when it launches a spam variant. Older firmware answers `err unknown_type`.
+
+7. **`cfg.get` additions.** `cfg` now also carries `portal.template` and `beacon.listPresent` (bool, whether
+   `/littlefs/embedlink_ssids.txt` exists). Unknown to older firmware, simply absent there.

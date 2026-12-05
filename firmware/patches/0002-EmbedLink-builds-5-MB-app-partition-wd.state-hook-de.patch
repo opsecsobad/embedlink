@@ -1,7 +1,7 @@
 From 4b2be709662e9bb0d338f79525bdb11d1b1783cf Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 02:59:51 +0100
-Subject: [PATCH 02/14] EmbedLink: builds; 5 MB app partition, wd.state hook,
+Subject: [PATCH 02/15] EmbedLink: builds; 5 MB app partition, wd.state hook,
  device request ids >= 1e6
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -112,5 +112,5 @@ index 33610935..1c83f3de 100644
  
  #endif
 -- 
-2.56.0
+2.56.1
 

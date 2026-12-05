@@ -1,7 +1,7 @@
 From 03b5c7eb626173cd8fc07992bff7e8c7df828d98 Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 20:29:34 +0100
-Subject: [PATCH 14/14] EmbedLink dev: knob / shutter HID reports count as link
+Subject: [PATCH 14/15] EmbedLink dev: knob / shutter HID reports count as link
  activity (15 ms interval while used)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -67,5 +67,5 @@ index 73ebf96c..f27fd7ad 100644
      s_hidIn->setValue(v, 2);
      bool ok = s_hidIn->notify();
 -- 
-2.56.0
+2.56.1
 

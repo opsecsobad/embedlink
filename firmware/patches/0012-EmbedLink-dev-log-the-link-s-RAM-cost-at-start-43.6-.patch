@@ -1,7 +1,7 @@
 From 3fd36c93680d8c37ee03a5e99b8bc0bc3571600f Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 20:07:09 +0100
-Subject: [PATCH 12/14] EmbedLink dev: log the link's RAM cost at start (43.6
+Subject: [PATCH 12/15] EmbedLink dev: log the link's RAM cost at start (43.6
  KB measured), resume threshold 76 KB to match (90 KB with stock placement)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -52,5 +52,5 @@ index 9c3c9b34..886af814 100644
      s_running = true;
      s_wanted = true;
 -- 
-2.56.0
+2.56.1
 

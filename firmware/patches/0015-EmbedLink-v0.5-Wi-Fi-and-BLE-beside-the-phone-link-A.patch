@@ -1,8 +1,8 @@
 From c92341454c43a0c6461cb1b2f9c89d95844f186d Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Sat, 5 Dec 2026 16:43:44 +0100
-Subject: [PATCH] EmbedLink v0.5: Wi-Fi and BLE beside the phone link, ANCS
- removed
+Subject: [PATCH 15/15] EmbedLink v0.5: Wi-Fi and BLE beside the phone link,
+ ANCS removed
 
 - No menu pauses the link; Wi-Fi runs beside it with a low-RAM guard, idle Wi-Fi off on menu exit
 - BLE Scan / iBeacon / BLE Spam share the link's NimBLE stack (--wrap of NimBLEDevice::init/deinit)
@@ -902,5 +902,5 @@ index 6b050d55..2867dbf0 100644
  #define EMBEDLINK_WD_STATE(on, mode, count)
  #define EMBEDLINK_SCREEN_LOCKED() false
 -- 
-2.56.0
+2.56.1
 

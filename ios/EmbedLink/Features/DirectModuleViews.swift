@@ -102,10 +102,36 @@ struct WiFiDirectPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader("Run directly on the T-Embed")
             HStack(spacing: 10) {
-                BigButton(title: "Scan Wi-Fi", systemImage: "wifi") { model.wifiScan() }
-                    .disabled(!model.isConnected || model.directRunning)
+                BigButton(title: model.wifiScanning ? "Scanning…" : "Scan Wi-Fi", systemImage: "wifi") { model.wifiScan() }
+                    .disabled(!model.isConnected || model.wifiScanning)
                 BigButton(title: "Sniffer", systemImage: "waveform.badge.magnifyingglass") { model.wifiSniffer() }
                     .disabled(!model.isConnected || model.directRunning)
+            }
+            if !model.wifiScanResults.isEmpty {
+                SectionHeader("\(model.wifiScanResults.count) networks nearby")
+                Rows {
+                    ForEach(Array(model.wifiScanResults.enumerated()), id: \.element.id) { i, ap in
+                        if i > 0 { RowDivider() }
+                        HStack(spacing: 12) {
+                            HStack(spacing: 2) {
+                                ForEach(0..<4, id: \.self) { b in
+                                    RoundedRectangle(cornerRadius: 1)
+                                        .fill(b < ap.bars ? Color.elAccent : Color.elMute.opacity(0.25))
+                                        .frame(width: 3, height: 5 + CGFloat(b) * 3)
+                                }
+                            }.frame(height: 16, alignment: .bottom)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(ap.ssid.isEmpty ? "‹hidden›" : ap.ssid).lineLimit(1)
+                                Text([ap.security, ap.channel.map { "ch.\($0)" }, ap.rssi.map { "\($0) dBm" }]
+                                    .compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(Color.elMute).lineLimit(1)
+                            }
+                            Spacer(minLength: 8)
+                            if ap.locked { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.elMute) }
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                    }
+                }
             }
             DirectConsole()
             SectionHeader("Targeted attack")

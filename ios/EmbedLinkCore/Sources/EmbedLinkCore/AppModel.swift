@@ -178,6 +178,10 @@ public final class AppModel {
     public internal(set) var wardriveImporting = false
     public internal(set) var wardriveLoaded = false
 
+    // MARK: v0.6 headless Wi-Fi scan (list nearby APs)
+    public internal(set) var wifiScanResults: [ScannedAP] = []
+    public internal(set) var wifiScanning = false
+
     // MARK: system monitor (task manager)
     public internal(set) var sysSnapshot: SystemSnapshot?
     /// Last ~2 minutes for the charts.

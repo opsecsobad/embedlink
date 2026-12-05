@@ -216,6 +216,7 @@ public enum Outgoing {
     }
 
     public static func btScan(id: Int, duration: Int = 4) -> Message { Message("bt.scan", id: id, ["dur": .int(duration)]) }
+    public static func wifiScan(id: Int) -> Message { Message("wifi.scan", id: id) }
     public static func btTrack(id: Int, mac: String) -> Message { Message("bt.track", id: id, ["mac": .string(mac)]) }
     public static func btTrackStop() -> Message { Message("bt.track.stop") }
 

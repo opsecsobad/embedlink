@@ -79,8 +79,33 @@ extension AppModel {
     public func tone(hz: Int, ms: Int) { Task { await runDirect("tone \(hz) \(ms)", title: "Tone \(hz) Hz", timeout: 6) } }
     public func say(_ text: String) { Task { await runDirect("tts \(text)", title: "Say", timeout: 10) } }
 
-    /// Wi-Fi: scan nearby access points (scan hosts needs a join; this is the AP scan via `wifi`).
-    public func wifiScan() { Task { await runDirect("wifi", title: "Wi-Fi scan", timeout: 12) } }
+    /// Wi-Fi: scan nearby access points and list them (firmware `wifi.scan`; Bruce's `wifi` CLI only
+    /// connects, it does not scan). Results land in `wifiScanResults`.
+    public func wifiScan() {
+        guard let link = requireLink() else { return }
+        guard deviceInfo?.has("wifiscan") == true else {
+            showToast("⚠️ This firmware can't scan Wi-Fi headlessly — update the T-Embed firmware")
+            return
+        }
+        wifiScanning = true
+        Task {
+            defer { wifiScanning = false }
+            do {
+                let reply = try await link.request(Outgoing.wifiScan(id: link.makeID()), timeout: 12)
+                let aps = (reply["aps"]?.arrayValue ?? []).enumerated().compactMap { i, v -> ScannedAP? in
+                    guard let bssid = v["bssid"]?.stringValue else { return nil }
+                    let enc = v["enc"]?.stringValue ?? "WPA2"
+                    return ScannedAP(index: i, ssid: v["ssid"]?.stringValue ?? "", rssi: v["rssi"]?.intValue,
+                                     security: enc, channel: v["ch"]?.intValue, locked: enc.uppercased() != "OPEN")
+                }
+                wifiScanResults = aps.sorted { ($0.rssi ?? -100) > ($1.rssi ?? -100) }
+                logActivity("Wi-Fi scan: \(aps.count) networks")
+                if aps.isEmpty { showToast("No Wi-Fi networks found") }
+            } catch {
+                showToast("⚠️ Wi-Fi scan failed: \(error)")
+            }
+        }
+    }
     /// Passive 802.11 sniffer (runs until STOP).
     public func wifiSniffer() { Task { await runDirect("sniffer", title: "Wi-Fi sniffer", timeout: 3600) } }
 }

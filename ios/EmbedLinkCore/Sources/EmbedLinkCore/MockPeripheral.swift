@@ -280,7 +280,7 @@ public final class MockPeripheral: LinkTransport {
             ok(id, [
                 "fw": "Bruce 1.x+embedlink 0.1 (simulated)", "board": "T-Embed CC1101", "proto": 1,
                 "caps": .array((["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ctrl"]
-                    + (legacyFirmware ? [] : ["radioshare"])).map { JSONValue.string($0) }),
+                    + (legacyFirmware ? [] : ["radioshare", "wifiscan"])).map { JSONValue.string($0) }),
                 "fs": ["littlefs": [.int(used), .int(4_194_304)], "sd": .null],
             ])
 
@@ -428,6 +428,16 @@ public final class MockPeripheral: LinkTransport {
         case "fs.rm":
             guard let p = m.string("path"), files.removeValue(forKey: p) != nil else { return err(id, "no_file") }
             ok(id)
+
+        case "wifi.scan":
+            let aps: [[String: JSONValue]] = [
+                ["ssid": "HomeWiFi", "bssid": "AA:BB:CC:00:11:22", "rssi": .int(-48), "ch": .int(6), "enc": "WPA2"],
+                ["ssid": "Office5G", "bssid": "AA:BB:CC:00:11:66", "rssi": .int(-58), "ch": .int(36), "enc": "WPA3"],
+                ["ssid": "Starbucks", "bssid": "AA:BB:CC:00:11:77", "rssi": .int(-71), "ch": .int(1), "enc": "WPA2"],
+                ["ssid": "xfinitywifi", "bssid": "AA:BB:CC:00:11:88", "rssi": .int(-80), "ch": .int(11), "enc": "OPEN"],
+                ["ssid": "", "bssid": "AA:BB:CC:00:11:99", "rssi": .int(-84), "ch": .int(11), "enc": "WPA2"],
+            ]
+            after(1.5) { [weak self] in self?.ok(id, ["aps": .array(aps.map { JSONValue.object($0) })]) }
 
         case "bt.scan":
             trackedMAC = nil

@@ -168,6 +168,12 @@ public final class AppModel {
     public internal(set) var directTitle: String = ""
     public internal(set) var directRunning = false
 
+    // MARK: v0.6 device file manager
+    public internal(set) var fsPath: String = AppModel.fsRoot
+    public internal(set) var fsEntries: [RemoteFileInfo] = []
+    public internal(set) var fsLoading = false
+    public internal(set) var fsError: String?
+
     // MARK: system monitor (task manager)
     public internal(set) var sysSnapshot: SystemSnapshot?
     /// Last ~2 minutes for the charts.

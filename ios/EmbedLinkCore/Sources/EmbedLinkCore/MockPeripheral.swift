@@ -82,6 +82,12 @@ public final class MockPeripheral: LinkTransport {
             }
             files["/littlefs/js/hello.js"] = Data("display.println('hello from Bruce JS');\n".utf8)
             files["/littlefs/badusb/hello_world.txt"] = Data("REM hello\nSTRING hello world\nENTER\n".utf8)
+            // A captured WPA handshake (binary .pcap) — the kind the user wants pulled to the phone.
+            var pcap = Data([0xd4, 0xc3, 0xb2, 0xa1, 0x02, 0x00, 0x04, 0x00]) // pcap magic + version
+            pcap.append(Data(repeating: 0, count: 16))
+            pcap.append(Data("EAPOL-handshake-M1..M4 (simulated)".utf8))
+            files["/littlefs/BrucePCAP/handshakes/HS_A1B2C3_HomeWiFi.pcap"] = pcap
+            files["/littlefs/BrucePCAP/sniffer_001.pcap"] = pcap
         }
     }
 

@@ -320,10 +320,11 @@ public struct DeviceInfo: Equatable, Sendable {
     public func has(_ cap: String) -> Bool { caps.contains(cap) }
 }
 
-public struct RemoteFileInfo: Equatable, Sendable {
+public struct RemoteFileInfo: Equatable, Sendable, Identifiable {
     public var name: String
     public var size: Int
     public var isDir: Bool
+    public var id: String { name }
     public init(name: String, size: Int, isDir: Bool) {
         self.name = name
         self.size = size

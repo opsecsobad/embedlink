@@ -97,6 +97,7 @@ struct RFIDDirectPanel: View {
 
 struct WiFiDirectPanel: View {
     @Environment(AppModel.self) private var model
+    @State private var handshakeURL: ShareURL?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader("Run directly on the T-Embed")
@@ -112,7 +113,11 @@ struct WiFiDirectPanel: View {
                 model.startInteractive(["WiFi", "Wifi Atks"])
             }.disabled(!model.isConnected || model.bruceBusy)
             Footnote("The T-Embed scans, sends the networks back here, and you pick the target and the attack (Deauth, …) on the phone.")
+            BigButton(title: "Pull latest handshake", color: .elGreen, secondary: true, systemImage: "antenna.radiowaves.left.and.right") {
+                Task { if let url = await model.pullLatestHandshake() { handshakeURL = ShareURL(url: url) } }
+            }.disabled(!model.isConnected)
         }
+        .sheet(item: $handshakeURL) { s in ShareSheet(items: [s.url]) }
     }
 }
 

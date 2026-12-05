@@ -2,7 +2,7 @@ import SwiftUI
 import EmbedLinkCore
 
 enum HomeRoute: Hashable {
-    case settings, findPhone, subGhz, nfc, viz, knob, call, system
+    case settings, findPhone, subGhz, nfc, viz, knob, call, system, files
     case bruce(String), appStore
 }
 
@@ -43,6 +43,22 @@ struct HomeView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("System Monitor")
                             Text(systemSubtitle).font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(Color.elMute).font(.footnote.weight(.bold))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                RowDivider()
+                NavigationLink(value: HomeRoute.files) {
+                    HStack(spacing: 12) {
+                        IconSquare(symbol: "folder.fill", color: Color(hex: "#ffb300"))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Device Files")
+                            Text("Browse · view · edit · download · upload").font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
                         }
                         Spacer()
                         Image(systemName: "chevron.right").foregroundStyle(Color.elMute).font(.footnote.weight(.bold))
@@ -99,6 +115,7 @@ struct HomeView: View {
             case .knob: KnobView()
             case .call: FakeCallView()
             case .system: SystemMonitorView()
+            case .files: DeviceFilesView()
             case .bruce(let name): BruceAppView(app: BruceApp.catalog.first { $0.name == name })
             case .appStore: BruceAppView(app: nil, appStore: true)
             }

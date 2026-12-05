@@ -134,3 +134,19 @@ bridge already reaches it from any screen — so these needed NO firmware change
   erase, Wi-Fi scan/sniffer, LED, sound, IR, Sub-GHz, NFC). Interactive attacks with NO CLI entry
   (deauth, beacon-spam run, karma, evil portal, NRF24, FM) still START via one `menurun` (one tap, the
   user never touches the knob) and run as on-device screens — a Bruce-architecture limit, not navigation.
+
+## 2026-12-05 · session 9c · interactive targeted control (branch `dev`)
+User: "when it scans for wifis it should return the wifis to my phone and I select what to do — for
+every function." Bruce builds its selection lists (scan results, target menus) with loopOptions, which
+the firmware already surfaces via `menu`/`menusel`; with the `radioshare` cap Wi-Fi keeps the link. So
+no firmware change — launch the feature, poll `menu`, render each live list as a native phone picker.
+- ScannedAP parsing + BruceMenu.scannedAPs/looksLikeScan; startInteractive(path) via one menurun.
+- menuRows renders scan lists as rich AP rows (signal bars, lock, security·ch); WiFiDirectPanel has a
+  "Scan & pick a target" button → WiFi › Wifi Atks → scan list → tap AP → Deauth/… → runs.
+- Mock simulates the whole flow; default mock now advertises `radioshare` (shipping-firmware faithful);
+  two legacy pause tests use make(legacy:)/makeModel(legacy:). 93 Core tests pass; iOS CI green.
+- General: every loopOptions feature's lists already come back as tappable rows (BLE scan→device,
+  RF, Wardriving targets, Enhanced Deauth target list). Wi-Fi got the premium AP rendering; others use
+  the generic live rows. Add more "Scan & pick" entry points by pointing startInteractive at their path.
+- NOT YET promoted/released — new scope on top of the already-released v0.6.0. Verify on the iPhone,
+  then promote dev→main + cut a release when ready.

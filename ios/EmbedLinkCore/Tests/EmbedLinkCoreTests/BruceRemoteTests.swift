@@ -39,12 +39,13 @@ final class BruceRemoteTests: XCTestCase {
     }
 
     @MainActor
-    func makeModel() async -> (AppModel, URL) {
+    func makeModel(legacy: Bool = false) async -> (AppModel, URL) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("el-bruce-\(UUID().uuidString)")
         let defaults = UserDefaults(suiteName: "el-bruce-\(UUID())")!
         defaults.set(true, forKey: "el.simulator")
         let m = AppModel(services: NullServices(), storeRoot: dir, defaults: defaults, seedSamples: false)
         m.timeScale = 0.01
+        if legacy { let p = MockPeripheral(timeScale: 0.01); p.legacyFirmware = true; m.mock = p }
         m.connect()
         await waitUntil(5) { m.isConnected }
         return (m, dir)
@@ -96,7 +97,7 @@ final class BruceRemoteTests: XCTestCase {
 
     @MainActor
     func testBLEAppPausesLinkWithoutWaiting() async {
-        let (m, dir) = await makeModel()
+        let (m, dir) = await makeModel(legacy: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let ok = await m.openBruceApp("BLE")
         XCTAssertTrue(ok)
@@ -153,12 +154,13 @@ final class ImportTests: XCTestCase {
 
 final class BruceRunTests: XCTestCase {
     @MainActor
-    func make() async -> (AppModel, URL) {
+    func make(legacy: Bool = false) async -> (AppModel, URL) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("el-run-\(UUID().uuidString)")
         let defaults = UserDefaults(suiteName: "el-run-\(UUID())")!
         defaults.set(true, forKey: "el.simulator")
         let m = AppModel(services: NullServices(), storeRoot: dir, defaults: defaults, seedSamples: false)
         m.timeScale = 0.01
+        if legacy { let p = MockPeripheral(timeScale: 0.01); p.legacyFirmware = true; m.mock = p }
         m.connect()
         await waitUntil(5) { m.isConnected }
         return (m, dir)
@@ -192,8 +194,51 @@ final class BruceRunTests: XCTestCase {
     }
 
     @MainActor
-    func testWiFiPausesLinkWithoutWaiting() async {
+    func testInteractiveWifiTargetedFlow() async {
         let (m, dir) = await make()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Real firmware (radioshare): launching Wi-Fi keeps the link, so the phone can drive it.
+        XCTAssertEqual(m.deviceInfo?.has("radioshare"), true)
+
+        // Launch the attack menu; the live list comes to the phone.
+        m.startInteractive(["WiFi", "Wifi Atks"])
+        await waitUntil(5) { m.bruceMenu?.title == "Wifi Atks" && m.bruceMenu?.live == true }
+
+        // Pick "Target Atks" → Bruce scans and sends the networks back as a live list.
+        m.selectBruceOption(m.bruceMenu!.index(of: "Target Atks")!)
+        await waitUntil(5) { (m.bruceMenu?.scannedAPs.count ?? 0) >= 4 }
+        let aps = m.bruceMenu!.scannedAPs
+        XCTAssertTrue(m.bruceMenu!.looksLikeScan)
+        XCTAssertTrue(aps.contains { $0.ssid == "HomeWiFi" && $0.locked && $0.rssi == -42 && $0.channel == 6 })
+        XCTAssertTrue(aps.contains { $0.ssid == "FreePublic" && !$0.locked && $0.security == "Open" })
+
+        // Select a network → its action menu (Deauth / Clear Attack).
+        m.selectBruceOption(aps.first!.index)
+        await waitUntil(5) { m.bruceMenu?.options.contains("Deauth") == true }
+        XCTAssertFalse(m.bruceMenu!.looksLikeScan)
+
+        // Fire the targeted attack.
+        m.selectBruceOption(m.bruceMenu!.index(of: "Deauth")!)
+        await waitUntil(5) { m.mock?.bruceRunning?.hasPrefix("Deauth") == true }
+        m.disconnect()
+    }
+
+    @MainActor
+    func testScannedAPParsing() {
+        let m = BruceMenu(kind: .regular, title: "Select Network",
+                          options: ["#HomeWiFi (-42|WPA2/PSK|ch.6)", "FreePublic (-80|Open|ch.11)", "Main Menu"])
+        let aps = m.scannedAPs
+        XCTAssertEqual(aps.count, 2)
+        XCTAssertEqual(aps[0].ssid, "HomeWiFi"); XCTAssertTrue(aps[0].locked); XCTAssertEqual(aps[0].bars, 4)
+        XCTAssertEqual(aps[1].ssid, "FreePublic"); XCTAssertFalse(aps[1].locked); XCTAssertEqual(aps[1].bars, 2)
+        XCTAssertEqual(aps[1].index, 1) // the menusel index, skipping nothing before it
+        // A plain menu is not a scan list.
+        XCTAssertFalse(BruceMenu(kind: .sub, title: "RF", options: ["Scan/copy", "Spectrum"]).looksLikeScan)
+    }
+
+    @MainActor
+    func testWiFiPausesLinkWithoutWaiting() async {
+        let (m, dir) = await make(legacy: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let ok = await m.runBruce(["WiFi", "Connect to Wifi"])
         XCTAssertTrue(ok)

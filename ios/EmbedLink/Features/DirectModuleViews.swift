@@ -107,6 +107,11 @@ struct WiFiDirectPanel: View {
                     .disabled(!model.isConnected || model.directRunning)
             }
             DirectConsole()
+            SectionHeader("Targeted attack")
+            BigButton(title: "Scan & pick a target", color: .elRed, systemImage: "scope") {
+                model.startInteractive(["WiFi", "Wifi Atks"])
+            }.disabled(!model.isConnected || model.bruceBusy)
+            Footnote("The T-Embed scans, sends the networks back here, and you pick the target and the attack (Deauth, …) on the phone.")
         }
     }
 }

@@ -189,10 +189,45 @@ struct BruceAppView: View {
         }
     }
 
+    /// One scanned Wi-Fi network as a native row: signal bars, lock, SSID, security · channel.
+    @ViewBuilder
+    private func apRow(_ ap: ScannedAP) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 2) {
+                ForEach(0..<4, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(i < ap.bars ? Color.elAccent : Color.elMute.opacity(0.25))
+                        .frame(width: 3, height: 5 + CGFloat(i) * 3)
+                }
+            }.frame(height: 16, alignment: .bottom)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ap.ssid.isEmpty ? "‹hidden›" : ap.ssid).lineLimit(1)
+                Text([ap.security, ap.channel.map { "ch.\($0)" }, ap.rssi.map { "\($0) dBm" }]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(Color.elMute).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if ap.locked { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.elMute) }
+            Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Color.elMute)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .contentShape(Rectangle())
+    }
+
     @ViewBuilder
     private func menuRows(_ m: BruceMenu) -> some View {
         let items = Array(m.options.enumerated()).filter { !BruceMenu.isNavigation($0.element) }
         let nav = Array(m.options.enumerated()).filter { BruceMenu.isNavigation($0.element) }
+        if m.looksLikeScan {
+            Footnote("Scanned on the T-Embed — tap a target to choose what to do with it.")
+            Rows {
+                ForEach(Array(m.scannedAPs.enumerated()), id: \.element.index) { pos, ap in
+                    if pos > 0 { RowDivider() }
+                    Button { model.selectBruceOption(ap.index) } label: { apRow(ap) }
+                        .buttonStyle(.plain).disabled(model.bruceBusy)
+                }
+            }
+        } else {
         Rows {
             if items.isEmpty { RowView(title: "Nothing here").foregroundStyle(Color.elMute) }
             ForEach(Array(items.enumerated()), id: \.offset) { pos, item in
@@ -213,6 +248,7 @@ struct BruceAppView: View {
                 .buttonStyle(.plain)
                 .disabled(model.bruceBusy)
             }
+        }
         }
         if !nav.isEmpty {
             HStack(spacing: 10) {

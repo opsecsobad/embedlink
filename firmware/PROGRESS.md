@@ -146,6 +146,9 @@ Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
   BT controller config (Arduino's is already minimal: 3 activities, 30-entry dup filter), slower advertising
   after 30 s (the iPhone reconnects within 1 s now; saves ~1 % of the device's draw).
 
+- **Promoted to main as v0.4.0 (2026-12-05):** fork `embedlink` fast-forwarded to `03b5c7eb`, `firmware/patches/`
+  re-exported (14 patches, tree verified identical), `test/patches/` emptied.
+
 ### Next (firmware, dev)
 1. Soak test: 45 min heavy-load soak passed (603 rounds, 0 errors, RAM flat; menu pause/resume ×6 no leak).
    Device now runs `03b5c7eb` (lab mode off, iPhone reconnected). The overnight serial log keeps the idle

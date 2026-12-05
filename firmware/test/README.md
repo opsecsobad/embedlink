@@ -1,6 +1,9 @@
 # firmware/test: optimized EmbedLink firmware (dev)
 
-This is a test variant of the EmbedLink firmware. It is meant to replace main's firmware once it has proven itself on
+**Promoted to main in v0.4.0 (2026-12-05):** these changes are now in `firmware/patches/` and `test/patches/` is
+empty. This page keeps the measurements and the test methods for the next round of experiments.
+
+This was a test variant of the EmbedLink firmware, meant to replace main's firmware once it had proven itself on
 hardware. Stock Bruce behaviour is unchanged. Every change is in `src/modules/iphone/` or is an `// EmbedLink:`
 line in the board ini, guarded by `EMBEDLINK`.
 

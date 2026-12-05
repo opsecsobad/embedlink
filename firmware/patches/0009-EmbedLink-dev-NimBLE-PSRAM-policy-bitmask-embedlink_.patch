@@ -1,7 +1,7 @@
 From 18fd462319b1f0528e30a21ced6d2cce7cd8aa90 Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 18:52:21 +0100
-Subject: [PATCH 2/7] EmbedLink dev: NimBLE PSRAM policy (bitmask,
+Subject: [PATCH 09/14] EmbedLink dev: NimBLE PSRAM policy (bitmask,
  /embedlink_mem.txt override, default all), reliable wd.stop, live wardriving
  count
 

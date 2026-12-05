@@ -73,20 +73,21 @@ no serial, no BLE tests. Build and test what you can, and mark the rest as "veri
   main, notes from `release-notes/vX.Y.Z.md`. No files needed: both workflows run on `release: published` and
   attach the `.ipa` and the merged firmware bin themselves. (Actions artifact downloads are blocked by the cloud
   proxy too.)
-- **`dev` branch = optimized test firmware + System Monitor** (not on main yet). Promote to main only once it has
-  proven fast and stable on hardware:
-  - Fork branch `embedlink-dev` (on top of `embedlink`), exported to `firmware/test/patches/` (apply *after*
-    `firmware/patches/`). `firmware/test/build.sh [--export] [--no-build]` builds into `firmware/test/webflasher/`
-    (merged bin at 0x0 + app-only bin at 0x10000 that keeps Bluetooth pairings). On `dev`, CI builds this variant
-    (artifact `EmbedLink-firmware-dev`). Details and measurements: `firmware/test/README.md`.
-  - Promote = append the test patches to `firmware/patches/` (renumbered), fast-forward fork `embedlink`, merge
-    `dev` into main.
-  - New protocol message `sys` and shell command `top` (System Monitor). The app falls back to `sh meminfo` on
-    older firmware (`unknown_type`), and v0.3.0 apps ignore both, so each side stays backward compatible.
-- **Where things stand / next steps:** `firmware/PROGRESS.md` (Session 4, "Next") and `ios/PROGRESS.md`.
-  v0.3.0 (one-command `menurun`, killswitch, dim fix, Wi-Fi pause, Find Phone 100 % volume, custom sounds,
-  phone-started wardriving) builds green on CI (ipa + firmware, 89 %); the user still has to merge to main and
-  publish the release. Not flashed / not tried on the iPhone yet.
+- **`dev` branch = staging for firmware experiments.** v0.4.0 promoted the optimized firmware + System Monitor to
+  main (2026-12-05); `firmware/test/patches/` is empty again.
+  - New experiments: fork branch `embedlink-dev` (on top of `embedlink`), exported to `firmware/test/patches/`
+    (applied *after* `firmware/patches/`). `firmware/test/build.sh [--export] [--no-build]` builds into
+    `firmware/test/webflasher/`. On `dev`, CI builds this variant (artifact `EmbedLink-firmware-dev`). How it was
+    measured (soak, lab mode, serial `nav`): `firmware/test/README.md`.
+  - Promote = fast-forward fork `embedlink` to `embedlink-dev`, re-export `firmware/patches/` from 2b6ba4d4, empty
+    `firmware/test/patches/`, merge `dev` into main.
+  - Every build (`tools/build.sh`) makes the merged bin (0x0, wipes Bluetooth bonds), an app-only bin (0x10000,
+    keeps them) and a 3-part web-flasher manifest that never touches NVS.
+  - Protocol `sys` / shell `top` (System Monitor): the app falls back to `sh meminfo` on older firmware.
+- **Where things stand / next steps:** `firmware/PROGRESS.md` (Session 7) and `ios/PROGRESS.md`. v0.4.0 = optimized
+  firmware (NimBLE in PSRAM, 15 ms link, early boot, packed transfers) + System Monitor. Firmware ran 16.6 h with the
+  iPhone without a crash; the new app screens are untested on the iPhone. Open: a ~1 s link drop every ~108 min
+  overnight (supervision timeout; the app now logs the drop reason).
 - **Design facts learned the hard way:**
   - Bruce menus run on the UI thread. Never read Bruce's `options` from EmbedLink tasks; use the heartbeat hook
     (`EMBEDLINK_MENU_TICK(options, menuType, subText, index)`).

@@ -1,8 +1,8 @@
-From 0bdd8766d286b42c2d6d244ed148cea8fa4a58eb Mon Sep 17 00:00:00 2001
+From a2914ca7d35f0875e62c6316b32f858aaea8dbb4 Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 06:01:00 +0000
-Subject: [PATCH 7/7] EmbedLink: phone wd.start/wd.stop drive GPS > Wardriving
- via menurun; key/value killswitch match
+Subject: [PATCH 07/14] EmbedLink: phone wd.start/wd.stop drive GPS >
+ Wardriving via menurun; key/value killswitch match
 
 ---
  src/modules/iphone/el_link.cpp  | 18 ++++++++++++++++--
@@ -156,5 +156,5 @@ index 1b0b85e9..66cb3277 100644
  void screenTick();      // keeps the backlight fully off in dim mode (worker loop)
  String memReport();     // `meminfo`
 -- 
-2.43.0
+2.56.0
 

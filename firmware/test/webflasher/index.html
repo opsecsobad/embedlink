@@ -69,7 +69,7 @@
       <li>Plug the T-Embed into this computer with a USB-C <b>data</b> cable.</li>
       <li>Click <b>Connect &amp; install</b> and pick the port (usually <code>USB JTAG/serial debug unit</code> or <code>ttyACM0</code>).</li>
       <li>If no port shows up: hold the knob button (BOOT) while plugging in or pressing RST, then try again.</li>
-      <li><b>Coming from stock Bruce (or anything else): tick “erase”.</b> EmbedLink uses a bigger app partition, so LittleFS moves and its old contents (captures, settings) are lost anyway. Back up what you need first. Updating an existing EmbedLink install: leave erase unchecked to keep LittleFS <b>and your iPhone pairing</b> (this dev page writes bootloader, partition table and app separately and never touches NVS).</li>
+      <li><b>Coming from stock Bruce (or anything else): tick “erase”.</b> EmbedLink uses a bigger app partition, so LittleFS moves and its old contents (captures, settings) are lost anyway. Back up what you need first. Updating an existing EmbedLink install: leave erase unchecked to keep LittleFS <b>and your iPhone pairing</b> (this page writes bootloader, partition table and app separately and never touches the Bluetooth pairing store).</li>
       <li>When it finishes, press RST. Bruce boots with a new <span class="ip">iPhone</span> entry just before Config.</li>
     </ol>
   </div>

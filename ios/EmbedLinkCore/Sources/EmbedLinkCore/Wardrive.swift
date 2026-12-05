@@ -152,6 +152,36 @@ public struct WardriveSession: Equatable, Sendable {
         trail.append(f)
         if trail.count > 2000 { trail.removeFirst(trail.count - 2000) }
     }
+
+    /// Merge loaded networks (dedup by BSSID, keep strongest RSSI). Returns how many were new.
+    /// Does not touch XP/achievements, so re-importing a saved drive is idempotent.
+    @discardableResult
+    public mutating func merge(_ ns: [WardriveNetwork]) -> Int {
+        var added = 0
+        for n in ns {
+            if let i = networks.firstIndex(where: { $0.bssid == n.bssid }) {
+                if n.rssi > networks[i].rssi { networks[i] = n }
+            } else {
+                networks.append(n)
+                added += 1
+            }
+        }
+        return added
+    }
+
+    /// Bounding box of all located networks, for fitting the map.
+    public var bounds: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)? {
+        var out: (Double, Double, Double, Double)?
+        for n in networks {
+            guard let la = n.lat, let lo = n.lon else { continue }
+            if var r = out {
+                r.0 = min(r.0, la); r.1 = max(r.1, la); r.2 = min(r.2, lo); r.3 = max(r.3, lo); out = r
+            } else {
+                out = (la, la, lo, lo)
+            }
+        }
+        return out.map { ($0.0, $0.1, $0.2, $0.3) }
+    }
 }
 
 /// WiGLE CSV (format 1.4), accepted by wigle.net uploads.
@@ -187,6 +217,61 @@ public enum WigleCSV {
             ]
             out += row.joined(separator: ",") + "\n"
         }
+        return out
+    }
+
+    /// Parse a WiGLE CSV (ours or Bruce's) into networks. Skips the two header lines and any row
+    /// without a MAC + lat/lon. Lenient about the AuthMode syntax.
+    public static func parse(_ text: String) -> [WardriveNetwork] {
+        var out: [WardriveNetwork] = []
+        for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+            let line = String(raw)
+            if line.hasPrefix("WigleWifi") || line.hasPrefix("MAC,") || line.isEmpty { continue }
+            let f = fields(line)
+            guard f.count >= 8 else { continue }
+            let mac = f[0].trimmingCharacters(in: .whitespaces)
+            guard mac.contains(":"), let lat = Double(f[6]), let lon = Double(f[7]) else { continue }
+            out.append(WardriveNetwork(
+                bssid: mac.uppercased(), ssid: f[1], security: authToSecurity(f[2]),
+                channel: Int(f[4]) ?? 0, rssi: Int(Double(f[5]) ?? -100), lat: lat, lon: lon,
+                seen: dateFormatter.date(from: f[3]) ?? Date()))
+        }
+        return out
+    }
+
+    /// Map a WiGLE AuthMode string to a security bucket token `WardriveNetwork.bucket` understands.
+    static func authToSecurity(_ a: String) -> String {
+        let s = a.uppercased()
+        if s.contains("WPA3") || s.contains("SAE") { return "WPA3" }
+        if s.contains("WEP") { return "WEP" }
+        if s.contains("WPA2") || s.contains("RSN") { return "WPA2" }
+        if s.contains("WPA") { return "WPA" }
+        return "OPEN"
+    }
+
+    /// Split one CSV line into fields, honouring quotes and "" escapes.
+    static func fields(_ line: String) -> [String] {
+        var out: [String] = []
+        var cur = ""
+        var inQuote = false
+        let chars = Array(line)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if inQuote {
+                if c == "\"" {
+                    if i + 1 < chars.count, chars[i + 1] == "\"" { cur.append("\""); i += 2; continue }
+                    inQuote = false; i += 1
+                } else { cur.append(c); i += 1 }
+            } else if c == "\"" {
+                inQuote = true; i += 1
+            } else if c == "," {
+                out.append(cur); cur = ""; i += 1
+            } else {
+                cur.append(c); i += 1
+            }
+        }
+        out.append(cur)
         return out
     }
 

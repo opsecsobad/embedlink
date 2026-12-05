@@ -7,6 +7,15 @@ struct WardriveView: View {
     @Environment(AppModel.self) private var model
     @State private var camera: MapCameraPosition = .userLocation(fallback: .automatic)
     @State private var shareItem: ShareFile?
+    @State private var picking = false
+
+    private func fitToNetworks() {
+        guard let b = model.wardrive.bounds else { return }
+        let center = CLLocationCoordinate2D(latitude: (b.minLat + b.maxLat) / 2, longitude: (b.minLon + b.maxLon) / 2)
+        let span = MKCoordinateSpan(latitudeDelta: max(0.004, (b.maxLat - b.minLat) * 1.4),
+                                    longitudeDelta: max(0.004, (b.maxLon - b.minLon) * 1.4))
+        camera = .region(MKCoordinateRegion(center: center, span: span))
+    }
 
     var body: some View {
         let w = model.wardrive
@@ -83,6 +92,17 @@ struct WardriveView: View {
             BigButton(title: w.running ? "Stop wardriving" : "Start wardriving", color: w.running ? .elRed : .elBlue) {
                 model.toggleWardrive()
             }
+            SectionHeader("Past drives")
+            HStack(spacing: 10) {
+                BigButton(title: model.wardriveImporting ? "Loading…" : "Load from device", systemImage: "square.and.arrow.down") {
+                    model.importWardriveFromDevice()
+                }.disabled(!model.isConnected || model.wardriveImporting)
+                BigButton(title: "Import CSV", secondary: true, systemImage: "doc") { picking = true }
+            }
+            if !w.networks.isEmpty && !w.running {
+                BigButton(title: "Clear map", color: .elRed, secondary: true, systemImage: "trash") { model.clearWardriveMap() }
+            }
+            Footnote("Wardrove on the T-Embed by itself? The networks are saved there as a WiGLE CSV (BruceWardriving). Load from device pulls them onto the map. Import CSV reads a WiGLE file from your iPhone.")
             HStack(spacing: 10) {
                 BigButton(title: "Upload to WiGLE", secondary: true) { model.uploadToWigle() }
                 BigButton(title: "Share CSV", secondary: true, systemImage: "square.and.arrow.up") {
@@ -93,7 +113,19 @@ struct WardriveView: View {
                     }
                 }
             }
-            Footnote("Runs Bruce's own GPS › Wardriving with the iPhone as the GPS source (GPS › Config). The phone sends GPS every second. The T-Embed does a normal Wi-Fi scan (no sniffing). Logs save as WiGLE CSV to \(model.storageDefault.defaultLabel).")
+            Footnote("Start wardriving runs Bruce's own GPS › Wardriving with the iPhone as the GPS source (GPS › Config). The phone sends GPS every second. The T-Embed does a normal Wi-Fi scan (no sniffing). Logs save as WiGLE CSV to \(model.storageDefault.defaultLabel).")
+        }
+        .onChange(of: model.wardrive.networks.count) { _, _ in
+            if !model.wardrive.running, model.wardriveLoaded { fitToNetworks() }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.commaSeparatedText, .text, .item], allowsMultipleSelection: false) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url) {
+                let n = model.importWardriveCSV(data)
+                model.showToast(n > 0 ? "📍 Loaded \(n) networks" : "No new networks in that file")
+            }
         }
         .sheet(item: $shareItem) { item in ShareSheet(items: [item.url]) }
     }

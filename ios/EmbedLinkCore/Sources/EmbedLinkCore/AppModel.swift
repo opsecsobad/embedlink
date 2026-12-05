@@ -174,6 +174,10 @@ public final class AppModel {
     public internal(set) var fsLoading = false
     public internal(set) var fsError: String?
 
+    // MARK: v0.6 wardrive import (plot past/local drives)
+    public internal(set) var wardriveImporting = false
+    public internal(set) var wardriveLoaded = false
+
     // MARK: system monitor (task manager)
     public internal(set) var sysSnapshot: SystemSnapshot?
     /// Last ~2 minutes for the charts.

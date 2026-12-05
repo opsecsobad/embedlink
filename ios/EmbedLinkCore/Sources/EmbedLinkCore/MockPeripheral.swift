@@ -88,6 +88,12 @@ public final class MockPeripheral: LinkTransport {
             pcap.append(Data("EAPOL-handshake-M1..M4 (simulated)".utf8))
             files["/littlefs/BrucePCAP/handshakes/HS_A1B2C3_HomeWiFi.pcap"] = pcap
             files["/littlefs/BrucePCAP/sniffer_001.pcap"] = pcap
+            // A wardrive log saved on the device (WiGLE CSV) — what a local drive leaves behind.
+            files["/littlefs/BruceWardriving/20261204_wardriving.csv"] = Data((WigleCSV.header()
+                + "aa:bb:cc:00:11:22,HomeWiFi,[WPA2-PSK-CCMP][ESS],2026-12-04 18:00:00,6,-52,37.774900,-122.419400,10,5,WIFI\n"
+                + "aa:bb:cc:00:11:33,CoffeeOpen,[ESS],2026-12-04 18:01:00,1,-70,37.775200,-122.418900,10,5,WIFI\n"
+                + "aa:bb:cc:00:11:44,OldRouter,[WEP][ESS],2026-12-04 18:02:00,11,-80,37.775500,-122.418500,10,5,WIFI\n"
+                + "aa:bb:cc:00:11:55,Secure3,[WPA3-SAE-CCMP][ESS],2026-12-04 18:03:00,36,-60,37.775800,-122.418000,10,5,WIFI\n").utf8)
         }
     }
 

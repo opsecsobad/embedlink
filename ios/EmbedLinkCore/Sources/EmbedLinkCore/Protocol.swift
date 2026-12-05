@@ -217,6 +217,12 @@ public enum Outgoing {
 
     public static func btScan(id: Int, duration: Int = 4) -> Message { Message("bt.scan", id: id, ["dur": .int(duration)]) }
     public static func wifiScan(id: Int) -> Message { Message("wifi.scan", id: id) }
+    public static func portalStart(id: Int, ssid: String, template: String? = nil) -> Message {
+        var fields: [String: JSONValue] = ["ssid": .string(ssid)]
+        if let template, !template.isEmpty { fields["template"] = .string(template) }
+        return Message("portal.start", id: id, fields)
+    }
+    public static func portalStop(id: Int) -> Message { Message("portal.stop", id: id) }
     public static func btTrack(id: Int, mac: String) -> Message { Message("bt.track", id: id, ["mac": .string(mac)]) }
     public static func btTrackStop() -> Message { Message("bt.track.stop") }
 
@@ -407,6 +413,8 @@ public enum DeviceEvent: Equatable, Sendable {
     case gpsWant(on: Bool)
     case wdNet(WardriveNetwork)
     case wdState(on: Bool, mode: String?, count: Int?)
+    case portalCred(PortalCred)
+    case portalState(on: Bool, ssid: String, ip: String, file: String?)
     case cfg(key: String, value: JSONValue)
     case other(Message)
 
@@ -434,6 +442,11 @@ public enum DeviceEvent: Equatable, Sendable {
             return .wdNet(WardriveNetwork(message: m))
         case "wd.state":
             return .wdState(on: m.bool("on") ?? false, mode: m.string("mode"), count: m.int("count"))
+        case "portal.cred":
+            return .portalCred(PortalCred(text: m.string("text") ?? "", ssid: m.string("ssid") ?? ""))
+        case "portal.state":
+            return .portalState(on: m.bool("on") ?? false, ssid: m.string("ssid") ?? "",
+                                ip: m.string("ip") ?? "", file: m.string("file"))
         case "cfg":
             // Not in v0.1; tolerated (see Proposed changes: device→phone cfg echo).
             return .cfg(key: m.string("key") ?? "", value: m["val"] ?? .null)

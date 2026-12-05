@@ -139,6 +139,19 @@ struct WiFiDirectPanel: View {
                 model.startInteractive(["WiFi", "Wifi Atks"])
             }.disabled(!model.isConnected || model.bruceBusy)
             Footnote("The T-Embed scans, sends the networks back here, and you pick the target and the attack (Deauth, …) on the phone.")
+            NavigationLink(value: HomeRoute.evilPortal) {
+                HStack(spacing: 6) {
+                    Image(systemName: "wifi.router")
+                    Text("Evil Portal — capture creds")
+                }
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .foregroundStyle(Color.white)
+                .background(Color.elRed, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(!model.isConnected)
             BigButton(title: "Pull latest handshake", color: .elGreen, secondary: true, systemImage: "antenna.radiowaves.left.and.right") {
                 Task { if let url = await model.pullLatestHandshake() { handshakeURL = ShareURL(url: url) } }
             }.disabled(!model.isConnected)

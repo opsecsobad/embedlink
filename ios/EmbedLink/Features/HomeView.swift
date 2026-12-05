@@ -2,7 +2,7 @@ import SwiftUI
 import EmbedLinkCore
 
 enum HomeRoute: Hashable {
-    case settings, findPhone, subGhz, nfc, viz, knob, call, system, files
+    case settings, findPhone, subGhz, nfc, viz, knob, call, system, files, evilPortal
     case bruce(String), appStore
 }
 
@@ -21,6 +21,7 @@ struct HomeView: View {
                 tile(.viz, "Visualizer", "LED ring + strips", "#a845d8", "waveform")
                 tile(.knob, "Knob", "Volume · shutter", "#0a84ff", "dial.medium")
                 tile(.call, "Fake Call", "Escape button", "#2fa84f", "phone.fill")
+                tile(.evilPortal, "Evil Portal", "Capture creds", "#ff453a", "wifi.router")
             }
             SectionHeader("T-Embed · Bruce")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -116,6 +117,7 @@ struct HomeView: View {
             case .call: FakeCallView()
             case .system: SystemMonitorView()
             case .files: DeviceFilesView()
+            case .evilPortal: EvilPortalView()
             case .bruce(let name): BruceAppView(app: BruceApp.catalog.first { $0.name == name })
             case .appStore: BruceAppView(app: nil, appStore: true)
             }

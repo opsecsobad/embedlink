@@ -1,7 +1,7 @@
 From 358df5d6a14aa84696c5a9107aed996eb1878bab Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 20:16:39 +0100
-Subject: [PATCH 13/18] EmbedLink dev: notification retry budget 160 ms (three
+Subject: [PATCH 13/19] EmbedLink dev: notification retry budget 160 ms (three
  45 ms idle connection events)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

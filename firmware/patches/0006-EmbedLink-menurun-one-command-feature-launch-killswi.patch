@@ -1,7 +1,7 @@
 From 07349817af5f8eec79d4fa8f5f179e1ae98cb34e Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 06:41:14 +0100
-Subject: [PATCH 06/18] EmbedLink: menurun (one-command feature launch),
+Subject: [PATCH 06/19] EmbedLink: menurun (one-command feature launch),
  killswitch, real screen-off, meminfo, thread-safe menu snapshot from the
  on-screen list, link pauses for WiFi with measured resume, smaller task
  stacks, spaced Find Phone volume-up

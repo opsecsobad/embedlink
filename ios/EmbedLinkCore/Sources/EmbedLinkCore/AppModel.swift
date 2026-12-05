@@ -182,6 +182,14 @@ public final class AppModel {
     public internal(set) var wifiScanResults: [ScannedAP] = []
     public internal(set) var wifiScanning = false
 
+    // MARK: v0.6.6 Evil Portal (set AP name from phone, see captured creds live)
+    public internal(set) var portalOn = false
+    public internal(set) var portalStarting = false
+    public internal(set) var portalSSID = ""
+    public internal(set) var portalIP = ""
+    public internal(set) var portalCredsFile: String?
+    public internal(set) var portalCreds: [PortalCred] = []
+
     // MARK: system monitor (task manager)
     public internal(set) var sysSnapshot: SystemSnapshot?
     /// Last ~2 minutes for the charts.
@@ -571,6 +579,10 @@ public final class AppModel {
             } else if !on && wardrive.running {
                 finishWardrive()
             }
+        case .portalCred(let c):
+            onPortalCred(c)
+        case .portalState(let on, let ssid, let ip, let file):
+            onPortalState(on: on, ssid: ssid, ip: ip, file: file)
         case .cfg(let key, let value):
             if key == "storage.default", let s = value.stringValue.flatMap(StorageLocation.init(rawValue:)) {
                 storageDefault = s

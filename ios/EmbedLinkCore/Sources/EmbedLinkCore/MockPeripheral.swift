@@ -280,7 +280,7 @@ public final class MockPeripheral: LinkTransport {
             ok(id, [
                 "fw": "Bruce 1.x+embedlink 0.1 (simulated)", "board": "T-Embed CC1101", "proto": 1,
                 "caps": .array((["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ctrl"]
-                    + (legacyFirmware ? [] : ["radioshare", "wifiscan"])).map { JSONValue.string($0) }),
+                    + (legacyFirmware ? [] : ["radioshare", "wifiscan", "portal"])).map { JSONValue.string($0) }),
                 "fs": ["littlefs": [.int(used), .int(4_194_304)], "sd": .null],
             ])
 
@@ -438,6 +438,29 @@ public final class MockPeripheral: LinkTransport {
                 ["ssid": "", "bssid": "AA:BB:CC:00:11:99", "rssi": .int(-84), "ch": .int(11), "enc": "WPA2"],
             ]
             after(1.5) { [weak self] in self?.ok(id, ["aps": .array(aps.map { JSONValue.object($0) })]) }
+
+        case "portal.start":
+            guard let ssid = m.string("ssid"), !ssid.isEmpty else { return err(id, "bad_args", "ssid") }
+            let credsPath = "/littlefs/BruceEvilCreds/\(ssid)_creds.csv"
+            ok(id)
+            after(0.3) { [weak self] in
+                self?.emit(Message("portal.state", ["on": true, "ssid": .string(ssid), "ip": "172.0.0.1",
+                                                     "file": .string(credsPath)]))
+            }
+            // Simulate two victims submitting the captive-portal form.
+            let victims = ["email: victim@example.com, password: hunter2",
+                           "email: another@mail.com, password: p@ssw0rd!"]
+            for (i, line) in victims.enumerated() {
+                after(1.2 + Double(i) * 1.1) { [weak self] in
+                    guard let self else { return }
+                    self.files[credsPath, default: Data()].append(Data((line + "\n").utf8))
+                    self.emit(Message("portal.cred", ["text": .string(line), "ssid": .string(ssid)]))
+                }
+            }
+
+        case "portal.stop":
+            ok(id)
+            after(0.2) { [weak self] in self?.emit(Message("portal.state", ["on": false, "ssid": "", "ip": ""])) }
 
         case "bt.scan":
             trackedMAC = nil

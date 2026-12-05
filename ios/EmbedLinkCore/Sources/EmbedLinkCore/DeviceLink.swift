@@ -12,6 +12,10 @@ public enum TransportState: Equatable, Sendable {
     public var isReady: Bool { self == .ready }
 }
 
+extension LinkTransport {
+    public var lastDropReason: String? { nil }
+}
+
 /// A byte pipe to the T-Embed. `BLETransport` (CoreBluetooth, app target) and
 /// `MockPeripheral` (simulated device, this package) implement it.
 /// All calls and callbacks happen on the main actor.
@@ -26,6 +30,8 @@ public protocol LinkTransport: AnyObject {
     func start()
     /// Disconnect and stop reconnecting.
     func stop()
+    /// Why the last connection dropped (CoreBluetooth's error, e.g. "connection timed out"), if known.
+    var lastDropReason: String? { get }
     /// Queue bytes for the device (the transport splits into ATT-sized writes).
     func write(_ data: Data)
 }

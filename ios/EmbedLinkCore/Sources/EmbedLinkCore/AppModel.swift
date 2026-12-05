@@ -420,7 +420,9 @@ public final class AppModel {
             }
         }
         if !s.isReady && wasConnected {
-            logActivity("Link lost — reconnecting…")
+            // The reason tells which side gave up: "timed out" = the phone stopped hearing the device.
+            if let why = link?.transport.lastDropReason { logActivity("Link lost (\(why)) — reconnecting…") }
+            else { logActivity("Link lost — reconnecting…") }
             resetLinkScopedState()
         }
     }

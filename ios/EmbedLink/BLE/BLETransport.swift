@@ -12,6 +12,7 @@ import EmbedLinkCore
 final class BLETransport: NSObject, LinkTransport {
     var onReceive: ((Data) -> Void)?
     var onState: ((TransportState) -> Void)?
+    private(set) var lastDropReason: String?
     private(set) var state: TransportState = .idle {
         didSet { if state != oldValue { onState?(state) } }
     }
@@ -187,6 +188,8 @@ extension BLETransport: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
             guard self.peripheral == nil || self.peripheral?.identifier == peripheral.identifier else { return }
+            if let e = error as? CBError { lastDropReason = "\(e.localizedDescription) [\(e.code.rawValue)]" }
+            else { lastDropReason = error?.localizedDescription }
             linkLost()
         }
     }

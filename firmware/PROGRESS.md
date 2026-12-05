@@ -232,3 +232,40 @@ None.
   sha256 `3cd46918896f8c33e7693ed536f6b59054ee4683687b7adc3f4abd490c82aa74`.
   Verified: bootloader + app checksums/hashes valid (esptool image-info), partition table in the image is the
   EmbedLink one, app bytes in the merged image == firmware.bin.
+
+## Session 9 (2026-12-05, local, hardware): v0.6 full remote control + WebUI removed (dev)
+User request: every Bruce option runnable from the app with no device navigation; keep the BLE link
+alive during Wi-Fi/BLE ops with an explicit STOP; import custom Evil Portal HTML + pick template;
+import/manage custom BLE lists; remove the WebUI entirely. Decision: build it all on dev, ONE release
+at the end; remove the WebUI fully.
+
+Done (fork `embedlink-dev`, exported to `firmware/test/patches/`, 2 patches):
+- **WebUI removed entirely** (patch 0001). Deleted `src/core/wifi/webInterface.cpp`; `webInterface.h` is now
+  a stub with a no-op `cleanlyStopWebUiForWiFiFeature()`. Removed every entry point: Files › WebUI, the WebUI
+  startup app, the `webui` serial command, `set webUI` creds, the status-bar WebUI icon, `isWebUIActive`
+  (globals.h), the System Monitor "WebUI" svc row, the boot-banner "Connect to the WebUI" tip. Evil Portal's
+  own captive server is untouched. Vestigial BruceConfig webUI creds/session storage left in place to keep the
+  config-file format stable. Frees ~41 KB flash + ~1.5 KB RAM.
+- **Full remote control** (patch 0002), all behind the new `ctrl` hello cap, backward compatible:
+  - `sh stop` = universal STOP (menuEscape; keeps the link for Wi-Fi + stack-sharing BLE).
+  - Evil Portal custom template: cfg `portal.template` (file under /portals, persisted in /embedlink.json);
+    `EvilPortal::setup()` auto-loads /portals/<name> via `EMBEDLINK_PORTAL_TEMPLATE()` and skips the picker.
+  - Beacon SPAM custom SSIDs: BeaconMode 3 uses /embedlink_ssids.txt if present, skipping the picker.
+  - BLE-spam names: `blespam.names` / `blespam.names.set` read/write Bruce NVS (bs_sp, bs_bn) via EL wrappers
+    in ble_spam.cpp (max 32, <=29 B).
+  - `cfg.get` returns `portal.template` + `beacon.listPresent`.
+
+Build: SUCCESS, image 4,631,679 B (88% of the 5 MB app partition), RAM 129,448 B.
+Flashed app-only (0x10000, bonds kept) and verified on hardware: boots; stock menus intact with iPhone
+before Config; WebUI gone from `loader list` and `help`.
+
+Touched upstream files this session: src/core/wifi/webInterface.{cpp(deleted),h}, src/core/menu_items/FileMenu.cpp,
+src/core/startup_app.cpp, src/core/serial_commands/{wifi,util,settings}_commands.cpp, src/core/display.cpp,
+src/main.cpp, include/globals.h, src/modules/wifi/evil_portal.cpp, src/modules/wifi/wifi_atks.cpp,
+src/modules/ble/ble_spam.cpp, src/modules/iphone/embedlink_hooks.h.
+
+### Next (firmware, Session 9)
+1. Verify the new BLE features end-to-end with the iOS app: `stop`, portal.template + custom HTML, beacon
+   SSID list, blespam.names get/set. (Firmware side compiles + flashes; app UI built by CI.)
+2. At the end (one release): promote embedlink-dev → embedlink, re-export firmware/patches/ from 2b6ba4d4,
+   empty test/patches/, merge dev → main, release v0.6.0.

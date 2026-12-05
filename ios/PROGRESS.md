@@ -106,3 +106,17 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
   bytes and splits on `\n`, so this works with v0.3.0 too. Verified from the laptop: fully packed uploads to the dev
   firmware, CRC ok; not yet on the iPhone.
 - 84 Core tests pass on Linux (6 new in `WritePackerTests`).
+
+## 2026-12-05 · session 9 · v0.6 full remote control (branch `dev`, app 0.6.0 build 6)
+User asked for every Bruce option to be runnable from the app, custom Evil Portal HTML + template pick,
+custom BLE lists, and a link-alive STOP. Firmware adds the `ctrl` cap (v0.6).
+- Core (`AppModel+RemoteControl.swift`, tested): portal template import/select/delete (`portal.template`
+  cfg + fs.put to /littlefs/portals), beacon SSID list upload/clear (/littlefs/embedlink_ssids.txt),
+  BLE-spam custom name get/set (`blespam.names`/`.set`), universal `stopFeature()` (`sh stop`).
+  `Outgoing.blespamNames/Set`; `AppModel.hasRemoteControl` gates on the `ctrl` cap.
+- Mock: `ctrl` cap, blespam NVS store, portal.template, beacon.listPresent, `stop`.
+- UI (`RemoteControlViews.swift`): PortalControlPanel / BeaconSSIDPanel / BlespamNamesPanel shown inside
+  BruceAppView for those features; running-feature Stop now uses the universal STOP.
+- 90 Core tests pass on Linux (6 new in RemoteControlTests). SwiftUI compiled by CI (dev run).
+- Version bumped to 0.6.0 (build 6) in project.yml.
+- Unverified: the new panels on the iPhone against the v0.6 firmware (flashed, awaiting app install).

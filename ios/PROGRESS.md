@@ -163,3 +163,14 @@ User: pull a captured handshake to the phone, and make the file explorer a real 
 - No firmware change. Handshakes save on-device to /littlefs/BrucePCAP/handshakes/HS_<mac>_<ssid>.pcap
   (karma_attack.cpp); the manager/pull reach them over BLE (≤1 MB fs cap).
 - NOT YET promoted/released — ready on dev on top of v0.6.1. Promote+release as v0.6.2 on the user's word.
+
+## 2026-12-05 · session 9e · wardrive map shows past/local drives (branch `dev`)
+User wardrove on the T-Embed standalone and saw no networks on the map. Cause: a local drive saves a
+WiGLE CSV to /littlefs/BruceWardriving/<ts>_wardriving.csv and never streams to the phone; the map only
+plotted live wd.net events (that path works: wd.net → addNetwork → map).
+- WigleCSV.parse (quoted fields, AuthMode → bucket), Wardrive.merge (dedup by BSSID, idempotent, no XP
+  double-count), Wardrive.bounds. AppModel+WardriveImport: importWardriveCSV / importWardriveFromDevice
+  (pulls every BruceWardriving CSV over fs.get) / clearWardriveMap.
+- WardriveView: "Load from device" + "Import CSV" (iPhone WiGLE file) + "Clear map"; map auto-fits.
+- Mock seeds BruceWardriving/*.csv; 98 Core tests pass; iOS CI green. No firmware change.
+- NOT YET promoted/released — ready on dev on top of v0.6.2. Promote+release as v0.6.3 on the user's word.

@@ -220,21 +220,37 @@ public enum WigleCSV {
         return out
     }
 
-    /// Parse a WiGLE CSV (ours or Bruce's) into networks. Skips the two header lines and any row
-    /// without a MAC + lat/lon. Lenient about the AuthMode syntax.
+    /// Parse a WiGLE CSV into networks. Columns are mapped by the header row's names, so this handles
+    /// both WiGLE 1.4 (our export) and WiGLE 1.6 (Bruce's, which inserts a Frequency column, pushing
+    /// RSSI/lat/lon over by one). Falls back to 1.4 indices only if there is no column header.
     public static func parse(_ text: String) -> [WardriveNetwork] {
         var out: [WardriveNetwork] = []
+        var col: [String: Int] = [:]
         for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
             let line = String(raw)
-            if line.hasPrefix("WigleWifi") || line.hasPrefix("MAC,") || line.isEmpty { continue }
+            if line.hasPrefix("WigleWifi") || line.isEmpty { continue }
             let f = fields(line)
-            guard f.count >= 8 else { continue }
-            let mac = f[0].trimmingCharacters(in: .whitespaces)
-            guard mac.contains(":"), let lat = Double(f[6]), let lon = Double(f[7]) else { continue }
+            // The column header row (contains "MAC") defines where each field lives.
+            if col.isEmpty, f.contains(where: { $0.trimmingCharacters(in: .whitespaces).lowercased() == "mac" }) {
+                for (i, name) in f.enumerated() { col[name.trimmingCharacters(in: .whitespaces).lowercased()] = i }
+                continue
+            }
+            func field(_ names: [String], _ fallback: Int) -> String? {
+                for n in names { if let i = col[n], i >= 0, i < f.count { return f[i] } }
+                return fallback >= 0 && fallback < f.count ? f[fallback] : nil
+            }
+            let mac = (field(["mac"], 0) ?? "").trimmingCharacters(in: .whitespaces)
+            guard mac.contains(":"),
+                  let latS = field(["currentlatitude", "latitude", "lat"], 6), let lat = Double(latS),
+                  let lonS = field(["currentlongitude", "longitude", "lon"], 7), let lon = Double(lonS),
+                  lat != 0 || lon != 0 else { continue }
             out.append(WardriveNetwork(
-                bssid: mac.uppercased(), ssid: f[1], security: authToSecurity(f[2]),
-                channel: Int(f[4]) ?? 0, rssi: Int(Double(f[5]) ?? -100), lat: lat, lon: lon,
-                seen: dateFormatter.date(from: f[3]) ?? Date()))
+                bssid: mac.uppercased(), ssid: field(["ssid"], 1) ?? "",
+                security: authToSecurity(field(["authmode", "auth"], 2) ?? ""),
+                channel: Int(field(["channel"], 4) ?? "") ?? 0,
+                rssi: Int(Double(field(["rssi", "signal"], 5) ?? "-100") ?? -100),
+                lat: lat, lon: lon,
+                seen: dateFormatter.date(from: field(["firstseen", "seen"], 3) ?? "") ?? Date()))
         }
         return out
     }

@@ -11,10 +11,10 @@ Change process: see **Proposed changes** at the bottom.
   - RX `6E400002-…` (phone → device, Write / Write Without Response)
   - TX `6E400003-…` (device → phone, Notify)
 - Request MTU 247 and 2M PHY when available.
-- **Bonding + encryption are required.** iOS only exposes ANCS/AMS to bonded peers.
+- **Bonding + encryption are required.** iOS only exposes AMS/CTS to bonded peers.
 - Also on the same connection:
   - **HID over GATT, Consumer Control only** (Volume Up/Down, Play/Pause, Next, Previous). No keyboard report, so iOS doesn't hide the on-screen keyboard.
-  - The device acts as a **GATT client** to the iPhone's **ANCS** (notifications) and **AMS** (now playing), plus **CTS** (time).
+  - The device acts as a **GATT client** to the iPhone's **AMS** (now playing) and **CTS** (time). (ANCS notifications: removed in v0.5.0.)
 
 ## 2. Framing
 
@@ -87,7 +87,7 @@ Change process: see **Proposed changes** at the bottom.
 - **Fake call:** D→P `{"t":"fakecall","name":"Mom","delay":3}` → the phone shows a CallKit incoming call.
 - **Visualizer:** D→P `{"t":"viz","on":true}` asks the phone to start the mic. The phone streams `{"t":"viz.f","b":"<8 bytes base64: LED levels 0-255>","beat":true}` at ~20 Hz, and `{"t":"viz","on":false}` to stop. Modes: P→D `cfg.set` `viz.mode` = `pulse|rainbow|spectrum`. Fallback without a phone: the T-Embed's own mic.
 - **Volume knob / camera shutter:** pure HID consumer reports, no JSON.
-- **Notifications:** the device reads ANCS directly. Dismiss uses ANCS "perform negative action".
+- **Notifications:** removed in v0.5.0 (the device no longer reads ANCS; `caps` no longer lists `"ancs"`). AMS (now playing) and CTS (clock) stay.
 
 ## 12. Errors / limits
 
@@ -110,7 +110,7 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
 8. **`status`** is sent on battery/screen change, or every 30 s (heap alone does not trigger it, to save airtime).
 9. **Extra `cfg` keys:** `alarm.sound` (`siren|voice|horn`), `fakecall.name`, `autostart` (bool, start the link at boot). `cfg.get` also returns `ble.name` (read-only).
 10. **`wd.start` / `wd.stop` from the phone**: superseded, see the v0.3.0 entry below (older firmware answers `err denied`). `wd.state`/`wd.net` are sent as specified while it runs.
-11. **Pause:** while a stock BLE feature runs (BLE menu, Toggle BLE API) the device drops the link and stops advertising; it comes back when the user leaves that menu. Phones should simply auto-reconnect.
+11. **Pause:** while a stock BLE feature that needs the stack to itself runs (Bad BLE, BLE Keyboard, Media Cmds, BLE Suite, Toggle BLE API, …) the device drops the link and stops advertising; it comes back when the user leaves that menu. Since v0.5.0 Wi-Fi, BLE Scan, iBeacon and BLE Spam keep the link (see Proposed changes, 2026-12-05). Phones should simply auto-reconnect.
 
 ### 2026-12-04 · iOS · implementation notes + small additions (all backward compatible)
 
@@ -203,3 +203,23 @@ _(Add proposals here: date, side, message, reason, backward-compat plan.)_
    waiting write. A line that fits in one write is never split, so the device's per-write killswitch match
    (`{"t":"reboot","force":true}`) keeps working. Every firmware buffers RX bytes and splits on `\n` (§2), v0.3.0
    included, so nothing changes on the device side.
+
+### 2026-12-05 · firmware · Wi-Fi and BLE beside the link, ANCS removed (v0.5.0, backward compatible)
+
+Nothing on the wire changes; when the link drops and comes back is different.
+1. **Opening the WiFi or BLE menu no longer pauses the link** (supersedes item 4 of "one-command features" and the
+   menu part of §11 item 11).
+   - Wi-Fi features run with the phone linked: with NimBLE's pools in PSRAM (v0.4.0) there is room. If internal RAM
+     drops below 9 KB free (or a 3 KB block) while Wi-Fi is on, the device pauses the link (Evil Portal does this:
+     its AP and web server leave ~9 KB) and resumes it when the user leaves the menu. Wi-Fi a feature left idle is
+     switched off when the user goes back to the main menu; a joined network or a running AP is kept.
+   - BLE Scan, iBeacon and BLE Spam (and Wardriving's BLE scan, as before) run on the link's own NimBLE stack. The
+     link stays connected; afterwards the device restores its advertising, scan settings, public address and
+     Bluetooth MAC. While the stack is shared the device refuses any second central.
+   - Every other BLE feature still pauses the link, now when it starts the stack (not when the menu opens), and the
+     link comes back when the user leaves the menu.
+2. The device's Bluetooth MAC is restored before the link starts: iBeacon / BLE Spam changed it until reboot, and
+   the bonded iPhone then didn't find the T-Embed under its usual address.
+3. **ANCS removed** (user request): no more notification forwarding. `hello` `caps` no longer contains `"ancs"`;
+   the `svc` list no longer has "Notifications". AMS (now playing) and CTS (clock sync) stay. The iPhone menu has
+   no Notifications entry. Apps must not rely on `"ancs"` (v0.3/v0.4 apps only display it).

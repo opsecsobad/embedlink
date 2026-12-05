@@ -44,7 +44,7 @@ public struct SystemSnapshot: Equatable, Sendable {
             "loopTask": "Bruce UI + menus",
             "embedlink": "Phone link worker",
             "embedlinkJob": "Phone commands",
-            "embedlinkAncs": "iPhone notifications",
+            "embedlinkAncs": "Now playing + clock sync",
             "nimble_host": "Bluetooth host",
             "btController": "Bluetooth radio",
             "wifi": "Wi-Fi driver",

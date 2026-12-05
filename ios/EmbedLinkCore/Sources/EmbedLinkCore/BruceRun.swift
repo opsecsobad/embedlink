@@ -41,8 +41,8 @@ extension AppModel {
             return true
         }
         let line = "menurun " + path.joined(separator: "|")
-        if let first = path.first, BruceApp.linkPausing.contains(first) {
-            // BLE apps take the radio, Wi-Fi apps the RAM: the device drops the link right after it gets this.
+        if let first = path.first, BruceApp.pausesLink(path, radioShare: deviceInfo?.has("radioshare") == true) {
+            // This feature takes the radio (or, before v0.5, the RAM): the device drops the link right after it.
             Task { _ = await self.bruceShell(line, timeout: 3) }
             bruceRun = path
             bruceMenu = nil

@@ -28,6 +28,15 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
 - `project.yml` (XcodeGen, app target Swift 5 mode), generated app icon, `.github/workflows/ios.yml`, `BUILD.md`.
 - Pushed to the private repo; CI builds the unsigned `.ipa`.
 
+## Done (2026-12-05, firmware v0.5.0 candidate on dev)
+- Notifications (ANCS) removed with the firmware: no Notifications item in the Bruce iPhone menu tree, mock hello
+  without `ancs`, System Monitor labels `embedlinkAncs` as "Now playing + clock sync".
+- `radioshare` cap (firmware v0.5): `BruceApp.pausesLink(path, radioShare:)` decides whether a Bruce feature drops
+  the link. With it, Wi-Fi features and BLE Scan / iBeacon / BLE Spam keep the link (normal `menurun` reply and
+  live menu); other BLE features still use the fire-and-forget "link paused" path. Older firmware: unchanged.
+  Test `testWhichPathsPauseTheLink`. Core tests on Linux: 85 passed.
+- Unverified on the iPhone: the new toasts/menu flow with v0.5 firmware.
+
 ## In progress
 - Nothing half-written.
 

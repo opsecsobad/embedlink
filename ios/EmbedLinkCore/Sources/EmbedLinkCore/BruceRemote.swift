@@ -120,6 +120,17 @@ public struct BruceApp: Identifiable, Equatable, Sendable {
     /// so the device drops the phone link while those menus are open and the phone reconnects afterwards.
     public var pausesLink: Bool { Self.linkPausing.contains(name) }
     public static let linkPausing: Set<String> = ["BLE", "WiFi"]
+    /// BLE features that run on the link's own stack with firmware v0.5+ (`radioshare` cap): the link stays up.
+    public static let bleSharing: Set<String> = ["BLE Scan", "iBeacon", "BLE Spam"]
+
+    /// Does running this label path from the main menu drop the link? Firmware before v0.5 drops it as soon as the
+    /// WiFi or BLE menu opens. With `radioshare` Wi-Fi keeps it, and so do BLE Scan / iBeacon / BLE Spam; other
+    /// BLE features drop it when they start.
+    public static func pausesLink(_ path: [String], radioShare: Bool) -> Bool {
+        guard let first = path.first else { return false }
+        guard radioShare else { return linkPausing.contains(first) }
+        return first == "BLE" && path.count > 1 && !bleSharing.contains(path[1]) && path[1] != "Main Menu"
+    }
 
     /// Bruce's main menu (lilygo-t-embed-cc1101, non-LITE) in device order. iPhone has its own tiles above.
     public static let catalog: [BruceApp] = {
@@ -257,7 +268,7 @@ extension AppModel {
             showToast("\(name) isn't in this firmware's main menu")
             return false
         }
-        if BruceApp.catalog.first(where: { $0.name == name })?.pausesLink == true {
+        if deviceInfo?.has("radioshare") != true, BruceApp.catalog.first(where: { $0.name == name })?.pausesLink == true {
             // No reply is coming: the device drops the link to free its radio.
             _ = await bruceShell("menusel \(i)")
             bruceMenu = nil

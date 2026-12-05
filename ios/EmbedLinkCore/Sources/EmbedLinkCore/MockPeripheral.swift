@@ -260,7 +260,7 @@ public final class MockPeripheral: LinkTransport {
             let used = files.values.reduce(0) { $0 + $1.count } + 1_100_000
             ok(id, [
                 "fw": "Bruce 1.x+embedlink 0.1 (simulated)", "board": "T-Embed CC1101", "proto": 1,
-                "caps": ["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ancs"],
+                "caps": ["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid"],
                 "fs": ["littlefs": [.int(used), .int(4_194_304)], "sd": .null],
             ])
 
@@ -865,7 +865,6 @@ public final class MockPeripheral: LinkTransport {
             ],
             "svc": [
                 ["n": "Phone link", "on": true, "d": "encrypted"],
-                ["n": "Notifications", "on": true, "d": "3 on device"],
                 ["n": "Phone GPS", "on": .bool(gpsWanted)],
                 ["n": "Wardriving", "on": .bool(wdRunning), "d": .string(wdRunning ? "WiFi, \(wdCount) found" : "")],
                 ["n": "BT finder", "on": .bool(trackedMAC != nil)],

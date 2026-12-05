@@ -25,7 +25,7 @@ Each sub-project keeps a `PROGRESS.md` (done / in progress / next / blockers) so
 
 - Every stock Bruce menu, label, order and behavior stays identical. The emulator mirrors Bruce's real menu tree from `src/core/menu_items/*`.
 - Allowed changes are **only iPhone-related**:
-  1. New main-menu entry **iPhone** (just before **Config**): Find Phone, Find Devices (hot/cold BLE finder), Volume Knob, Camera Shutter, Visualizer, Notifications, Fake Call, Phone Link.
+  1. New main-menu entry **iPhone** (just before **Config**): Find Phone, Find Devices (hot/cold BLE finder), Volume Knob, Camera Shutter, Visualizer, Fake Call, Phone Link. (Notifications / ANCS was removed in v0.5.0 at the user's request.)
   2. **Save dialogs** (IR Read, RF Scan/copy, Record RAW, RFID Read tag, …) get extra options **iPhone** and **LittleFS + iPhone** (SD Card stays when present).
   3. **File pickers** (Custom IR, Custom SubGhz, RFID Load file, BadUSB, Bad BLE, JS Load…) get an **iPhone** source. For IR, only the single chosen signal is fetched.
   4. **Files** menu gets an **iPhone** entry (browse phone storage).
@@ -91,8 +91,11 @@ no serial, no BLE tests. Build and test what you can, and mark the rest as "veri
 - **Design facts learned the hard way:**
   - Bruce menus run on the UI thread. Never read Bruce's `options` from EmbedLink tasks; use the heartbeat hook
     (`EMBEDLINK_MENU_TICK(options, menuType, subText, index)`).
-  - Internal RAM is the limit: the phone link's Bluetooth stack costs ~60 KB; Wi-Fi can't run beside it, so BLE and
-    WiFi menus pause the link. Check with `meminfo`.
+  - Internal RAM is the limit: the phone link's Bluetooth stack costs ~44 KB (pools in PSRAM). Since v0.5.0 Wi-Fi
+    runs beside it (a low-RAM guard pauses the link below 9 KB free, e.g. Evil Portal), and BLE Scan / iBeacon /
+    BLE Spam share the link's NimBLE stack (linker `--wrap` of `NimBLEDevice::init/deinit`, `el_share.cpp`;
+    features mark themselves with `EMBEDLINK_BLE_SHARE()`). Other BLE features pause the link when they start
+    the stack. Wi-Fi's first start costs ~19 KB internal for good (netif, coex). Check with `meminfo`.
   - Crash dumps: the `coredump` partition (0xFF0000) decodes with `esp-coredump` + `firmware.elf`.
   - NimBLE memory placement comes from the framework's precompiled `sdkconfig.h` (`..._MEM_ALLOC_MODE_INTERNAL`),
     so `-D` flags do nothing. The dev build moves it to PSRAM with linker `--wrap` (`el_mem.cpp`), which gives

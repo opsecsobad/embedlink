@@ -203,6 +203,21 @@ final class BruceRunTests: XCTestCase {
         m.disconnect()
     }
 
+    func testWhichPathsPauseTheLink() {
+        // Firmware before v0.5: opening WiFi or BLE drops the link.
+        XCTAssertTrue(BruceApp.pausesLink(["WiFi", "Evil Portal"], radioShare: false))
+        XCTAssertTrue(BruceApp.pausesLink(["BLE", "BLE Scan"], radioShare: false))
+        XCTAssertFalse(BruceApp.pausesLink(["RF", "Spectrum"], radioShare: false))
+        // v0.5 (`radioshare`): Wi-Fi and the stack-sharing BLE features keep it, other BLE features don't.
+        XCTAssertFalse(BruceApp.pausesLink(["WiFi", "Evil Portal"], radioShare: true))
+        XCTAssertFalse(BruceApp.pausesLink(["BLE"], radioShare: true))
+        XCTAssertFalse(BruceApp.pausesLink(["BLE", "BLE Scan"], radioShare: true))
+        XCTAssertFalse(BruceApp.pausesLink(["BLE", "BLE Spam"], radioShare: true))
+        XCTAssertFalse(BruceApp.pausesLink(["BLE", "iBeacon"], radioShare: true))
+        XCTAssertTrue(BruceApp.pausesLink(["BLE", "Bad BLE"], radioShare: true))
+        XCTAssertTrue(BruceApp.pausesLink(["BLE", "Media Cmds"], radioShare: true))
+    }
+
     @MainActor
     func testKillswitch() async {
         let (m, dir) = await make()

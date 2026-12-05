@@ -479,7 +479,7 @@ const TREE=L('Main Menu',[
  L('Others',[X('QRCodes','qr'),RUN('Megalodon','Shark game','fish',{rate:.7}),L('Microphone',[SPEC('Spectrum','#ff9f0a','T-Embed mic'),RUN('Record','Recording /rec.wav','s'),BK]),
   L('BadUSB & HID',[X('BadUSB','fs',{t:'txt'}),X('USB Keyboard','stub'),X('USB Clicker','stub'),X('USB U2F','stub'),BK]),RUN('iButton','Touch iButton to reader','s'),MM]),
  L('Wire Tools',[RUN('UART Terminal','115200 8N1','bytes',{rate:9}),SCAN('I2C Bus','i2c'),X('SPI Bus','stub'),RUN('JTAG Scanner','Scanning pin combos','combos',{rate:12}),X('Multimeter','stub'),MM]),
- L('iPhone',[X('Find Phone','findphone',{ip:1}),X('Find Devices','finder',{ip:1}),X('Volume Knob','knob',{ip:1}),X('Camera Shutter','knob',{cam:1,ip:1}),X('Visualizer','viz',{ip:1}),X('Notifications','notifs',{ip:1}),X('Fake Call','call',{ip:1}),X('Phone Link','link',{ip:1}),MM],{ip:1}),
+ L('iPhone',[X('Find Phone','findphone',{ip:1}),X('Find Devices','finder',{ip:1}),X('Volume Knob','knob',{ip:1}),X('Camera Shutter','knob',{cam:1,ip:1}),X('Visualizer','viz',{ip:1}),X('Fake Call','call',{ip:1}),X('Phone Link','link',{ip:1}),MM],{ip:1}),
  L('Config',[
   L('Display & UI',[PICK('Brightness','bri',[100,75,50,25]),PICK('Dim Time','dim',['10s','30s','60s','Never']),X('Orientation','orient'),PICK('Menu Layout','layout',['Carousel','Grid']),PICK('UI Color','uicolor',Object.keys(COLORS)),PICK('UI Theme','theme',['Default']),BK]),
   L('LED Config',[PICK('LED Color','ledcolor',Object.keys(COLORS)),PICK('LED Effect','ledfx',['Solid','Breathe','Rainbow','Chase','Off']),PICK('LED Brightness','ledbri',[100,75,50,25,10]),BK]),
@@ -1024,7 +1024,7 @@ function renderSim(){
  <label><span>📱 Phone ↔ T-Embed distance</span><b id="pdv">${S.phoneDist.toFixed(1)} m</b></label><input type="range" id="pd" min="0.3" max="32" step="0.1" value="${S.phoneDist}">
  <label><span>🎧 Distance to tracked device</span><b id="tdv">${F.target?F.dist.toFixed(1)+' m':'not tracking'}</b></label><input type="range" id="td" min="0.1" max="20" step="0.1" value="${F.dist}" ${F.target?'':'disabled'}>
  <div class="sb"><button class="${S.autoWalk?'on':''}" data-act="autowalk">🚶 Auto-walk to target</button><button data-act="walkoff">🏃 Friend runs off with phone</button></div>
- <div class="sb"><span style="color:var(--mute);width:100%">Push a notification to the T-Embed:</span><button data-act="notif" data-arg="whatsapp">WhatsApp</button><button data-act="notif" data-arg="instagram">Instagram</button><button data-act="notif" data-arg="messages">Messages</button><button data-act="notif" data-arg="call">Call</button></div>
+ 
  <div class="sb"><button class="${S.sound?'on':''}" data-act="sound">${S.sound?'🔊 Sound on':'🔇 Sound off'}</button><button data-act="reboot">↻ Reboot T-Embed</button><button class="${S.sd?'on':''}" data-act="sdToggle">💾 ${S.sd?'SD card inserted':'No SD card'}</button></div>`;
 }
 function syncSim(){const a=$('#pd'),b=$('#td');if(a){a.value=S.phoneDist;$('#pdv').textContent=S.phoneDist.toFixed(1)+' m'}if(b){b.value=S.finder.dist;b.disabled=!S.finder.target;$('#tdv').textContent=S.finder.target?S.finder.dist.toFixed(1)+' m':'not tracking'}}
@@ -1180,7 +1180,7 @@ function loop(t){
 /* ================= boot ================= */
 initLeds();
 tp('EmbedLink terminal · connected to bruce@t-embed over BLE','dim');tp("type 'help' — or tap a chip above",'dim');
-pkt('e2p','link connected · MTU 247 · 2M PHY');pkt('p2e','sync time + subscribe ANCS/AMS');
+pkt('e2p','link connected · MTU 247 · 2M PHY');pkt('p2e','sync time + subscribe AMS');
 logAct('Connected to T-Embed');
 renderAll();
 requestAnimationFrame(loop);

@@ -1,0 +1,906 @@
+From c92341454c43a0c6461cb1b2f9c89d95844f186d Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Sat, 5 Dec 2026 16:43:44 +0100
+Subject: [PATCH] EmbedLink v0.5: Wi-Fi and BLE beside the phone link, ANCS
+ removed
+
+- No menu pauses the link; Wi-Fi runs beside it with a low-RAM guard, idle Wi-Fi off on menu exit
+- BLE Scan / iBeacon / BLE Spam share the link's NimBLE stack (--wrap of NimBLEDevice::init/deinit)
+- Other BLE features pause the link when they start the stack; PSRAM-aware radioHasMemForBle gate
+- Factory BT MAC restored after iBeacon/spam; second central refused
+- ANCS (phone notifications) removed; AMS + CTS kept; hello cap radioshare
+---
+ .../lilygo-t-embed-cc1101.ini                 |   3 +
+ src/core/menu_items/IPhoneMenu.cpp            |   1 -
+ src/core/radio_mem.h                          |   2 +
+ src/modules/ble/ble_common.cpp                |   2 +
+ src/modules/ble/ble_spam.cpp                  |   3 +
+ src/modules/iphone/el_ancs.cpp                | 172 +-----------------
+ src/modules/iphone/el_apps.cpp                |  61 -------
+ src/modules/iphone/el_apps.h                  |   1 -
+ src/modules/iphone/el_hooks.cpp               |  43 +++--
+ src/modules/iphone/el_internal.h              |  11 +-
+ src/modules/iphone/el_link.cpp                | 163 +++++++++++++++--
+ src/modules/iphone/el_proto.cpp               |   2 +-
+ src/modules/iphone/el_share.cpp               |  28 +++
+ src/modules/iphone/el_sys.cpp                 |   1 -
+ src/modules/iphone/embedlink.h                |  17 +-
+ src/modules/iphone/embedlink_hooks.h          |   4 +
+ 16 files changed, 238 insertions(+), 276 deletions(-)
+ create mode 100644 src/modules/iphone/el_share.cpp
+
+diff --git a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+index 12a62c92..6643a219 100644
+--- a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
++++ b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+@@ -35,6 +35,9 @@ build_flags =
+ 	-Wl,--wrap=nimble_platform_mem_calloc
+ 	-Wl,--wrap=ble_buf_alloc
+ 	-Wl,--wrap=os_msys_init
++	; EmbedLink: stock BLE features share the phone link's stack (src/modules/iphone/el_share.cpp)
++	-Wl,--wrap=_ZN12NimBLEDevice4initERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE
++	-Wl,--wrap=_ZN12NimBLEDevice6deinitEb
+ 
+ 	; ==================== Library Flags ====================
+ 
+diff --git a/src/core/menu_items/IPhoneMenu.cpp b/src/core/menu_items/IPhoneMenu.cpp
+index ae344603..a5637430 100644
+--- a/src/core/menu_items/IPhoneMenu.cpp
++++ b/src/core/menu_items/IPhoneMenu.cpp
+@@ -21,7 +21,6 @@ void IPhoneMenu::optionsMenu() {
+         ipOption("Volume Knob", []() { EL::appVolumeKnob(); }),
+         ipOption("Camera Shutter", []() { EL::appCameraShutter(); }),
+         ipOption("Visualizer", []() { EL::appVisualizer(); }),
+-        ipOption("Notifications", []() { EL::appNotifications(); }),
+         ipOption("Fake Call", []() { EL::appFakeCall(); }),
+         ipOption("Phone Link", []() { EL::appPhoneLink(); }),
+     };
+diff --git a/src/core/radio_mem.h b/src/core/radio_mem.h
+index 0d88860f..f6c3f8b8 100644
+--- a/src/core/radio_mem.h
++++ b/src/core/radio_mem.h
+@@ -19,6 +19,7 @@
+ #include <stddef.h>
+ #include "core/wifi/wifi_common.h"
+ #include <WiFi.h>
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ 
+ // Largest contiguous DMA-capable internal block, in bytes. This is the number
+ // that gates Wi-Fi/BLE controller init.
+@@ -57,6 +58,7 @@ static inline bool radioHasMemForWifi() {
+ }
+ 
+ static inline bool radioHasMemForBle() {
++    if (EMBEDLINK_BLE_GATE()) return true; // EmbedLink: runs on the phone link's stack (or the link just paused)
+     // return true; // uncomment to disable it
+     if (radioLargestDmaBlock() >= RADIO_BLE_MIN_DMA_BLOCK) return true;
+ 
+diff --git a/src/modules/ble/ble_common.cpp b/src/modules/ble/ble_common.cpp
+index 5494bfba..208f8a91 100644
+--- a/src/modules/ble/ble_common.cpp
++++ b/src/modules/ble/ble_common.cpp
+@@ -1,3 +1,4 @@
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #include "ble_common.h"
+ #include "core/mykeyboard.h"
+ #include "core/radio_mem.h"
+@@ -190,6 +191,7 @@ void ble_scan() {
+         bleWasActiveBefore || BLEStateManager::isBLEActive() || BLEStateManager::getActiveClientCount() > 0;
+ #endif
+ 
++    EMBEDLINK_BLE_SHARE(); // EmbedLink: BLE Scan runs beside the phone link
+     if (!ble_scan_setup() || pBLEScan == nullptr) {
+         displayError("Failed to init BLE scan");
+         return;
+diff --git a/src/modules/ble/ble_spam.cpp b/src/modules/ble/ble_spam.cpp
+index a702b848..31119559 100644
+--- a/src/modules/ble/ble_spam.cpp
++++ b/src/modules/ble/ble_spam.cpp
+@@ -46,6 +46,7 @@
+ #endif
+ #include "esp_task_wdt.h"
+ #include <globals.h>
++#include "modules/iphone/embedlink_hooks.h" // EmbedLink: iPhone add-on hooks
+ #if __has_include(<Preferences.h>)
+ #include <Preferences.h>
+ #define BLE_SPAM_HAS_PREFERENCES 1
+@@ -486,6 +487,7 @@ BLEAdvertisementData GetUniversalAdvertisementData(EBLEPayloadType Type, const S
+ // ============================================================================
+ 
+ void ibeacon(const char *DeviceName, const char *BEACON_UUID, int ManufacturerId) {
++    EMBEDLINK_BLE_SHARE(); // EmbedLink: iBeacon runs beside the phone link
+     // CRITICAL: Clear any pending button presses before starting
+     delay(50);
+     while (check(AnyKeyPress)) { vTaskDelay(10 / portTICK_PERIOD_MS); }
+@@ -1546,6 +1548,7 @@ bleSpamSelectAdvertisement(BleSpamRunState &state, BleSpamAttackType attackType,
+ static bool bleSpamInitAdvertiser(
+     BleSpamRunState &state, const BleSpamConfig &config, const uint8_t *mac, bool resetStats
+ ) {
++    EMBEDLINK_BLE_SHARE(); // EmbedLink: BLE Spam runs beside the phone link
+     // BLE controller init mallocs a big contiguous DMA block; on low-memory
+     // boards (e.g. after Wi-Fi/SD churn) it fails half-initialized and the
+     // first advertisement call crashes. Same guard as BLE_Suite/ble_common.
+diff --git a/src/modules/iphone/el_ancs.cpp b/src/modules/iphone/el_ancs.cpp
+index e747213a..cdc09d45 100644
+--- a/src/modules/iphone/el_ancs.cpp
++++ b/src/modules/iphone/el_ancs.cpp
+@@ -1,8 +1,8 @@
+ // EmbedLink: GATT client on the phone's side of the same (bonded, encrypted) link:
+-//  - ANCS: notification list + dismiss (negative action)
+-//  - AMS:  now playing (artist / title)
++//  - AMS:  now playing (artist / title), shown by Volume Knob and Visualizer
+ //  - CTS:  clock sync
+ // iOS only exposes these to bonded peers, so discovery starts after encryption.
++// (Phone notifications / ANCS were removed in v0.5: they woke the link for every notification on the phone.)
+ #ifdef EMBEDLINK
+ #pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
+ #include "el_internal.h"
+@@ -13,120 +13,22 @@
+ 
+ namespace EL {
+ 
+-static const char *ANCS_SVC = "7905F431-B5CE-4E99-A40F-4B1E122D00D0";
+-static const char *ANCS_NS = "9FBF120D-6301-42D9-8C58-25E699A21DBD";
+-static const char *ANCS_CP = "69D1D8F3-45E1-49A8-9821-9BBDFDAAD9D9";
+-static const char *ANCS_DS = "22EAC6E9-24D6-4BB5-BE44-B36ACE7C7BFB";
+ static const char *AMS_SVC = "89D3502B-0F36-433A-8EF4-C502AD55F8DC";
+ static const char *AMS_EU = "2F7CABCE-808D-411F-9A0C-BB92BA96C102";
+ 
+ static TaskHandle_t s_task = nullptr;    // persistent worker (EmbedLink dev: stack in PSRAM)
+ static volatile bool s_active = false;    // a session runs on the current connection
+ static volatile bool s_stop = false;
+-static QueueHandle_t s_q = nullptr; // uint32 UIDs to fetch; 0xFFFFFFFF.. = control
+ static SemaphoreHandle_t s_mtx = nullptr;
+-static std::vector<Notif> s_list; // newest first
+-static std::vector<uint8_t> s_ds;  // data source reassembly
+ static String s_artist, s_title;
+-static NimBLERemoteCharacteristic *s_cp = nullptr;
+ static volatile bool s_ctsPending = false;
+ 
+-struct CpCmd {
+-    uint32_t uid;
+-    uint8_t action; // 0 = fetch attributes, 1 = negative action
+-};
+-
+ static void lock() {
+     if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
+     xSemaphoreTake(s_mtx, portMAX_DELAY);
+ }
+ static void unlock() { xSemaphoreGive(s_mtx); }
+ 
+-static String appName(const String &bundle) {
+-    static const struct {
+-        const char *id, *name;
+-    } known[] = {
+-        {"com.apple.MobileSMS",           "Messages" },
+-        {"com.apple.mobilephone",         "Phone"    },
+-        {"com.apple.mobilemail",          "Mail"     },
+-        {"com.apple.mobilecal",           "Calendar" },
+-        {"com.apple.reminders",           "Reminders"},
+-        {"net.whatsapp.WhatsApp",         "WhatsApp" },
+-        {"ph.telegra.Telegraph",          "Telegram" },
+-        {"com.burbn.instagram",           "Instagram"},
+-        {"com.hammerandchisel.discord",   "Discord"  },
+-        {"org.whispersystems.signal",     "Signal"   },
+-        {"com.facebook.Messenger",        "Messenger"},
+-        {"com.google.Gmail",              "Gmail"    },
+-    };
+-    for (auto &k : known)
+-        if (bundle == k.id) return k.name;
+-    String n = bundle.substring(bundle.lastIndexOf('.') + 1);
+-    return n.length() ? n : bundle;
+-}
+-
+-// Data Source: [cmd 0][uid 4][(attrId 1)(len 2)(data len)]*
+-static void parseDs() {
+-    if (s_ds.size() < 5 || s_ds[0] != 0) {
+-        s_ds.clear();
+-        return;
+-    }
+-    uint32_t uid = s_ds[1] | (s_ds[2] << 8) | (s_ds[3] << 16) | ((uint32_t)s_ds[4] << 24);
+-    size_t p = 5;
+-    String app, title, msg;
+-    int found = 0;
+-    while (p + 3 <= s_ds.size()) {
+-        uint8_t id = s_ds[p];
+-        uint16_t len = s_ds[p + 1] | (s_ds[p + 2] << 8);
+-        if (p + 3 + len > s_ds.size()) return; // wait for more fragments
+-        String v;
+-        for (size_t i = 0; i < len; i++) v += (char)s_ds[p + 3 + i];
+-        if (id == 0) app = v;
+-        else if (id == 1) title = v;
+-        else if (id == 3) msg = v;
+-        found++;
+-        p += 3 + len;
+-    }
+-    if (found < 3) return;
+-    s_ds.clear();
+-    lock();
+-    for (auto &n : s_list)
+-        if (n.uid == uid) {
+-            n.app = appName(app);
+-            n.title = title;
+-            n.msg = msg.length() ? msg : title;
+-            unlock();
+-            return;
+-        }
+-    s_list.insert(s_list.begin(), {uid, appName(app), title, msg.length() ? msg : title});
+-    if (s_list.size() > 20) s_list.pop_back();
+-    unlock();
+-}
+-
+-static void onNs(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
+-    if (n < 8) return;
+-    uint8_t ev = d[0];
+-    uint32_t uid = d[4] | (d[5] << 8) | (d[6] << 16) | ((uint32_t)d[7] << 24);
+-    if (ev == 2) { // removed
+-        lock();
+-        for (size_t i = 0; i < s_list.size(); i++)
+-            if (s_list[i].uid == uid) {
+-                s_list.erase(s_list.begin() + i);
+-                break;
+-            }
+-        unlock();
+-        return;
+-    }
+-    CpCmd c{uid, 0};
+-    if (s_q) xQueueSend(s_q, &c, 0); // drops when full (lots of pre-existing notifications)
+-}
+-
+-static void onDs(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
+-    s_ds.insert(s_ds.end(), d, d + n);
+-    if (s_ds.size() > 2048) s_ds.clear();
+-    parseDs();
+-}
+-
+ static void onAms(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
+     if (n < 3 || d[0] != 2) return; // EntityIDTrack
+     String v;
+@@ -183,46 +85,14 @@ static void ancsSession() {
+                 eu->writeValue(sub, sizeof(sub), true);
+             }
+         }
+-
+-        NimBLERemoteService *ancs = s_stop ? nullptr : cl->getService(ANCS_SVC);
+-        if (ancs) {
+-            s_cp = ancs->getCharacteristic(ANCS_CP);
+-            NimBLERemoteCharacteristic *ds = ancs->getCharacteristic(ANCS_DS);
+-            NimBLERemoteCharacteristic *ns = ancs->getCharacteristic(ANCS_NS);
+-            if (s_cp && ds && ns) {
+-                ds->subscribe(true, onDs);
+-                ns->subscribe(true, onNs);
+-            }
+-        }
+     }
+-    CpCmd c;
+     while (!s_stop) {
+         if (s_ctsPending && cl) {
+             s_ctsPending = false;
+             applyCts(cl->getService(NimBLEUUID((uint16_t)0x1805)));
+         }
+-        if (xQueueReceive(s_q, &c, pdMS_TO_TICKS(200)) != pdTRUE) continue;
+-        if (!s_cp || s_stop) continue;
+-        uint8_t b[12];
+-        b[0] = c.action ? 2 : 0;
+-        b[1] = c.uid & 0xFF;
+-        b[2] = (c.uid >> 8) & 0xFF;
+-        b[3] = (c.uid >> 16) & 0xFF;
+-        b[4] = (c.uid >> 24) & 0xFF;
+-        size_t n;
+-        if (c.action) {
+-            b[5] = 1; // ActionIDNegative
+-            n = 6;
+-        } else {
+-            b[5] = 0;                  // AppIdentifier
+-            b[6] = 1, b[7] = 48, b[8] = 0;  // Title, max 48
+-            b[9] = 3, b[10] = 96, b[11] = 0; // Message, max 96
+-            n = 12;
+-        }
+-        s_cp->writeValue(b, n, true);
+-        vTaskDelay(pdMS_TO_TICKS(30));
++        vTaskDelay(pdMS_TO_TICKS(200));
+     }
+-    s_cp = nullptr;
+ }
+ 
+ // One task for the whole uptime: no flash access in here, so its stack can live in PSRAM, and it is
+@@ -243,13 +113,7 @@ void ancsPoll() {
+     if (s_active && !connected()) s_stop = true;
+     if (!s_startReq || s_active || !connected()) return;
+     s_startReq = false;
+-    if (!s_q) s_q = xQueueCreate(24, sizeof(CpCmd));
+-    xQueueReset(s_q);
+     s_stop = false;
+-    lock();
+-    s_list.clear();
+-    s_ds.clear();
+-    unlock();
+     if (!s_task &&
+         xTaskCreatePinnedToCoreWithCaps(ancsTask, "embedlinkAncs", 4096, nullptr, 1, &s_task, 0,
+                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+@@ -267,36 +131,6 @@ void ancsStop() {
+ 
+ void ctsSyncNow() { s_ctsPending = true; }
+ 
+-bool ancsActive() { return s_active && s_cp != nullptr; }
+-int ancsCount() {
+-    lock();
+-    int n = s_list.size();
+-    unlock();
+-    return n;
+-}
+-
+-std::vector<Notif> notifications() {
+-    lock();
+-    std::vector<Notif> v;
+-    for (auto &n : s_list)
+-        if (n.app.length()) v.push_back(n);
+-    unlock();
+-    return v;
+-}
+-
+-bool dismissNotification(uint32_t uid) {
+-    if (!s_q || !s_active) return false;
+-    CpCmd c{uid, 1};
+-    lock();
+-    for (size_t i = 0; i < s_list.size(); i++)
+-        if (s_list[i].uid == uid) {
+-            s_list.erase(s_list.begin() + i);
+-            break;
+-        }
+-    unlock();
+-    return xQueueSend(s_q, &c, pdMS_TO_TICKS(100)) == pdTRUE;
+-}
+-
+ String nowPlaying() {
+     lock();
+     String s = s_artist.length() && s_title.length() ? s_artist + " - " + s_title : s_title;
+diff --git a/src/modules/iphone/el_apps.cpp b/src/modules/iphone/el_apps.cpp
+index 03ce3bd3..c0dff335 100644
+--- a/src/modules/iphone/el_apps.cpp
++++ b/src/modules/iphone/el_apps.cpp
+@@ -433,67 +433,6 @@ void appVisualizer() {
+     ledRelease();
+ }
+ 
+-// ------------------------------------------------------------------ Notifications
+-void appNotifications() {
+-    while (true) {
+-        std::vector<Notif> list = notifications();
+-        if (list.empty()) {
+-            frame("Notifications");
+-            text("No notifications", BODY_Y + 16, 2, bruceConfig.priColor);
+-            text(linkReady() ? (encrypted() ? "iPhone notifications appear here (ANCS)"
+-                                            : "pair the iPhone to see notifications")
+-                             : "iPhone not connected",
+-                 BODY_Y + 44, 1, TFT_LIGHTGREY);
+-            text("[esc] back", BODY_Y + 60, 1, TFT_DARKGREY);
+-            uint32_t t0 = millis();
+-            waitRelease();
+-            while (notifications().empty()) {
+-                if (check(EscPress) || check(SelPress) || returnToMenu) return;
+-                delay(50);
+-                if (millis() - t0 > 60000) return;
+-            }
+-            continue;
+-        }
+-        std::vector<Option> o;
+-        int chosen = -1;
+-        for (size_t i = 0; i < list.size(); i++) {
+-            String l = list[i].app + ": " + list[i].msg;
+-            l.replace("\n", " ");
+-            if (l.length() > 40) l = l.substring(0, 40);
+-            o.push_back(Option(l, [&chosen, i]() { chosen = i; }));
+-        }
+-        setScreenName("Notifications");
+-        loopOptions(o, MENU_TYPE_SUBMENU, "Notifications");
+-        if (chosen < 0) return;
+-        // show the full text, [OK] dismisses on the iPhone
+-        Notif n = list[chosen];
+-        frame(n.app);
+-        tft.setTextSize(1);
+-        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+-        tft.setCursor(14, BODY_Y);
+-        tft.println(n.title);
+-        tft.setTextColor(TFT_WHITE, bruceConfig.bgColor);
+-        String m = n.msg;
+-        int y = BODY_Y + 14;
+-        while (m.length() && y < tftHeight - 30) {
+-            tft.setCursor(14, y);
+-            tft.print(m.substring(0, 48));
+-            m = m.substring(min((int)m.length(), 48));
+-            y += 10;
+-        }
+-        text("[OK] dismiss on iPhone  [esc] back", tftHeight - 20, 1, EL_COLOR);
+-        waitRelease();
+-        while (true) {
+-            if (check(SelPress)) {
+-                dismissNotification(n.uid);
+-                break;
+-            }
+-            if (check(EscPress) || returnToMenu) break;
+-            delay(20);
+-        }
+-    }
+-}
+-
+ // ------------------------------------------------------------------ Fake Call
+ void appFakeCall() {
+     std::vector<String> names = {cfg().callName, "Mom", "Dad", "Boss", "Unknown"};
+diff --git a/src/modules/iphone/el_apps.h b/src/modules/iphone/el_apps.h
+index 85b290b1..40b2a631 100644
+--- a/src/modules/iphone/el_apps.h
++++ b/src/modules/iphone/el_apps.h
+@@ -7,7 +7,6 @@ void appFindDevices();
+ void appVolumeKnob();
+ void appCameraShutter();
+ void appVisualizer();
+-void appNotifications();
+ void appFakeCall();
+ void appPhoneLink();
+ } // namespace EL
+diff --git a/src/modules/iphone/el_hooks.cpp b/src/modules/iphone/el_hooks.cpp
+index 57620e53..ddd4cccb 100644
+--- a/src/modules/iphone/el_hooks.cpp
++++ b/src/modules/iphone/el_hooks.cpp
+@@ -8,19 +8,9 @@
+ 
+ namespace EL {
+ 
+-// Main-menu entries that need the radio/RAM the phone link uses. BLE apps take the BLE radio; Wi-Fi
+-// apps need ~50 KB of internal RAM that the link's Bluetooth stack holds (measured: 56 KB free with the
+-// link up; the Wi-Fi driver then crashes half-initialised in wifi_softap_start).
+-static bool needsRadio(const String &name) { return name == "BLE" || name == "WiFi"; }
+-static volatile bool s_inRadioMenu = false;
+-
+-void onMenuEnter(const String &name) {
+-    setScreenName(name);
+-    if (needsRadio(name)) {
+-        s_inRadioMenu = true;
+-        pause();
+-    }
+-}
++// v0.5: no menu pauses the link any more. Wi-Fi runs beside it (a low-RAM guard in the link worker pauses it
++// if memory gets tight); BLE features share the stack or pause the link when they start it (el_link.cpp).
++void onMenuEnter(const String &name) { setScreenName(name); }
+ 
+ // Bring a paused link back once there is room for Bluetooth again. A Wi-Fi network the user joined is
+ // kept (the link waits); idle Wi-Fi is switched off by Bruce's own helper when `mayFreeWifi`.
+@@ -28,17 +18,26 @@ void onMenuEnter(const String &name) {
+ // (Bruce's 48 KB contiguous rule is from the Cardputer and would keep the link off after any Wi-Fi use).
+ // EmbedLink dev: with NimBLE's pools in PSRAM the link costs ~44 KB internal at start (measured 131.5 -> 87.9 KB)
+ // instead of ~60 KB, so the same headroom for Bruce is left at 76 KB free (stock placement, policy 0: 90 KB).
+-static bool roomForLink() {
++bool roomForLink() {
+     size_t need = blePsramPolicy() ? 76 * 1024 : 90 * 1024;
+     return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= need && radioLargestDmaBlock() >= 24 * 1024;
+ }
+ 
+ void tryResume(bool mayFreeWifi) {
+-    if (!paused() || s_inRadioMenu || NimBLEDevice::isInitialized()) return;
++    if (!paused() || holdForStock() || NimBLEDevice::isInitialized()) return;
+     if (!roomForLink()) {
+-        if (!mayFreeWifi || WiFi.isConnected()) return; // keep a Wi-Fi network the user joined
+-        if (WiFi.getMode() != WIFI_MODE_NULL) wifiDisconnect(); // idle Wi-Fi: give its RAM back
+-        if (!roomForLink()) return;
++        if (mayFreeWifi && !WiFi.isConnected() && WiFi.getMode() != WIFI_MODE_NULL)
++            wifiDisconnect(); // idle Wi-Fi: give its RAM back (a network the user joined is kept)
++        if (!roomForLink()) {
++            static uint32_t lastWhy = 0;
++            if (mayFreeWifi || millis() - lastWhy > 60000) {
++                lastWhy = millis();
++                Serial.printf("[EmbedLink] link waits for RAM: free %u, block %u, Wi-Fi mode %d%s\n",
++                              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)radioLargestDmaBlock(),
++                              (int)WiFi.getMode(), WiFi.isConnected() ? " (joined)" : "");
++            }
++            return;
++        }
+     }
+     size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+     resume();
+@@ -48,11 +47,17 @@ void tryResume(bool mayFreeWifi) {
+ 
+ void onMenuExit(const String &name) {
+     setScreenName("Main Menu");
+-    s_inRadioMenu = false;
++    clearHoldForStock();
+     if (paused()) {
+         tryResume(true);
+         return;
+     }
++    // Wi-Fi left on but idle by a Wi-Fi feature (Bruce leaves the STA up after a scan): its ~19 KB of internal
++    // RAM would be missing for the next BLE feature. A joined network or a running AP is kept.
++    if (running() && WiFi.getMode() != WIFI_MODE_NULL && !WiFi.isConnected() && !(WiFi.getMode() & WIFI_MODE_AP)) {
++        wifiDisconnect();
++        Serial.printf("[EmbedLink] idle Wi-Fi off, internal %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
++    }
+     // A stock feature (e.g. RFID > PN532 BLE, JS) may have deinitialised NimBLE
+     // under the running link: bring it back.
+     if (wanted() && !running() && !NimBLEDevice::isInitialized()) start();
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index ae7dbcf6..40e7c9b3 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -49,8 +49,6 @@ struct LinkStats {
+ LinkStats linkStats();
+ 
+ // service state for the monitor
+-bool ancsActive();
+-int ancsCount();
+ bool gpsWanted();
+ bool vizActive();
+ bool wdActive(String *mode = nullptr, int *count = nullptr);
+@@ -76,6 +74,15 @@ void onLinkUp();
+ void onLinkDown();
+ void tick(); // ~10 Hz from the link worker (status, leash, gps timeout, ...)
+ 
++// el_link.cpp: sharing the NimBLE stack with stock BLE features (el_share.cpp wraps init/deinit)
++extern volatile bool g_elOwnStackCall;
++bool bleInitHook();
++bool bleDeinitHook();
++bool holdForStock();
++bool roomForLink(); // el_hooks.cpp: enough internal RAM to start a NimBLE stack (pools in PSRAM)
++void clearHoldForStock();
++void restoreBtMac();
++
+ // el_ancs.cpp
+ void ancsStart(); // after encryption, runs discovery in its own task
+ void ancsStop();
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index f27fd7ad..12f16f42 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -11,6 +11,8 @@
+ #include "core/utils.h" // getBattery
+ #include "modules/ble/ble_common.h" // bleNotifyRetry
+ #include <LittleFS.h>
++#include <WiFi.h>
++#include <esp_mac.h>
+ #include <NimBLEDevice.h>
+ #include <NimBLEHIDDevice.h>
+ #include <globals.h>
+@@ -32,6 +34,13 @@ static volatile bool s_running = false;
+ static volatile bool s_paused = false;
+ static volatile bool s_wanted = false; // user wants the link up (survives pause / external deinit)
+ static volatile bool s_tempResumed = false;
++volatile bool g_elOwnStackCall = false; // EmbedLink's own NimBLE init/deinit (el_share.cpp lets them through)
++static volatile bool s_shared = false;   // a stock BLE feature runs on the link's stack right now
++static volatile bool s_shareReq = false; // the next stock init/deinit belongs to a feature that can share
++static void advSetup(const String &name);
++static void pauseForStock(const char *why);
++#define EL_WIFI_MIN_FREE (9 * 1024) // internal RAM floor while Wi-Fi and the link run together (wardriving: 13 KB low)
++#define EL_WIFI_MIN_BLOCK (3 * 1024)
+ static volatile bool s_connected = false;
+ static volatile bool s_subscribed = false;
+ static volatile bool s_hello = false;
+@@ -522,6 +531,16 @@ static void workerTask(void *) {
+         if (millis() - lastTick >= 100) {
+             lastTick = millis();
+             itvlTick();
++            // v0.5: Wi-Fi runs beside the link. If internal RAM gets tight while Wi-Fi is on, give Bluetooth's
++            // ~44 KB back to Bruce (the link returns when the menu is left and there is room again).
++            if (s_running && WiFi.getMode() != WIFI_MODE_NULL) {
++                size_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++                size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
++                if (f < EL_WIFI_MIN_FREE || b < EL_WIFI_MIN_BLOCK) {
++                    Serial.printf("[EmbedLink] low RAM with Wi-Fi on (free %u, block %u)\n", (unsigned)f, (unsigned)b);
++                    pauseForStock("Wi-Fi needs the memory");
++                }
++            }
+             static uint32_t lastStats = 0; // EmbedLink dev: one health line a minute on serial while linked
+             if (s_connected && millis() - lastStats >= 60000) {
+                 lastStats = millis();
+@@ -569,6 +588,14 @@ void queueJob(const String &line) {
+ // ------------------------------------------------------------------ NimBLE callbacks
+ class ServerCb : public NimBLEServerCallbacks {
+     void onConnect(NimBLEServer *srv, NimBLEConnInfo &ci) override {
++        // Only one phone link. A stock BLE feature sharing the stack may advertise connectable (spam), so
++        // a stranger could connect to our server meanwhile: turn it away.
++        if (s_shared || (s_connected && ci.getConnHandle() != s_conn)) {
++            Serial.printf("[EmbedLink] refused connection from %s (%s)\n", ci.getIdAddress().toString().c_str(),
++                          s_shared ? "stack shared with a BLE feature" : "already linked");
++            srv->disconnect(ci.getConnHandle());
++            return;
++        }
+         s_conn = ci.getConnHandle();
+         s_connected = true;
+         s_encrypted = ci.isEncrypted();
+@@ -589,7 +616,8 @@ class ServerCb : public NimBLEServerCallbacks {
+         Serial.printf("[EmbedLink] connected %s\n", s_peer.c_str());
+         NimBLEDevice::startSecurity(ci.getConnHandle());
+     }
+-    void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int reason) override {
++    void onDisconnect(NimBLEServer *, NimBLEConnInfo &ci, int reason) override {
++        if (s_conn != BLE_HS_CONN_HANDLE_NONE && ci.getConnHandle() != s_conn) return; // a refused stranger
+         Serial.printf("[EmbedLink] disconnected (reason 0x%X)\n", reason); // EmbedLink dev: link log
+         s_connected = s_subscribed = s_hello = s_encrypted = false;
+         s_conn = BLE_HS_CONN_HANDLE_NONE;
+@@ -684,7 +712,11 @@ bool start() {
+     String name = bruceConfigPins.bleName.length() ? bruceConfigPins.bleName : String("Bruce");
+     size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+     size_t blockBefore = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+-    if (!NimBLEDevice::init(name.c_str())) return false;
++    restoreBtMac();
++    g_elOwnStackCall = true;
++    bool ok = NimBLEDevice::init(name.c_str());
++    g_elOwnStackCall = false;
++    if (!ok) return false;
+     NimBLEDevice::setPower(9);
+     NimBLEDevice::setMTU(247);
+     ble_gap_write_sugg_def_data_len(251, 2120);                          // EmbedLink dev: DLE by default
+@@ -719,7 +751,20 @@ bool start() {
+     s_hid->setBatteryLevel(b > 0 && b <= 100 ? b : 100);
+ 
+     s_server->start();
++    advSetup(name);
++    NimBLEDevice::getAdvertising()->start();
++    Serial.printf("[EmbedLink] advertising as %s (internal RAM %u -> %u, block %u -> %u)\n", name.c_str(),
++                  (unsigned)freeBefore, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)blockBefore,
++                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+ 
++    s_running = true;
++    s_wanted = true;
++    s_connected = s_subscribed = s_hello = s_encrypted = false;
++    return true;
++}
++
++// The link's advertising: HID appearance + name, NUS in the scan response, lab-mode whitelist.
++static void advSetup(const String &name) {
+     NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+     NimBLEAdvertisementData ad;
+     ad.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+@@ -744,15 +789,6 @@ bool start() {
+             Serial.printf("[EmbedLink] LAB MODE: only %s may connect\n", mac.c_str());
+         }
+     }
+-    adv->start();
+-    Serial.printf("[EmbedLink] advertising as %s (internal RAM %u -> %u, block %u -> %u)\n", name.c_str(),
+-                  (unsigned)freeBefore, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)blockBefore,
+-                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+-
+-    s_running = true;
+-    s_wanted = true;
+-    s_connected = s_subscribed = s_hello = s_encrypted = false;
+-    return true;
+ }
+ 
+ void stop() {
+@@ -767,7 +803,10 @@ void stop() {
+     if (s_rx) s_rx->setCallbacks(nullptr);
+     if (s_tx) s_tx->setCallbacks(nullptr);
+     s_rx = s_tx = s_hidIn = nullptr;
++    g_elOwnStackCall = true;
+     if (NimBLEDevice::isInitialized()) NimBLEDevice::deinit(true);
++    g_elOwnStackCall = false;
++    s_shared = false;
+     delete s_hid; // only holds pointers, the services were freed by deinit(true)
+     s_hid = nullptr;
+     s_server = nullptr;
+@@ -788,6 +827,7 @@ void bootEarly() {
+     s_booted = true;
+     loadCfg();
+     loadMemPolicy(); // EmbedLink dev: where NimBLE's pools go (el_mem.cpp)
++    restoreBtMac();  // remembers the device's own Bluetooth address before any feature can change it
+     ensureTasks();
+     if (s_cfg.autostart) start();
+ }
+@@ -815,6 +855,107 @@ int rssi() {
+ 
+ bool wanted() { return s_wanted; }
+ 
++// Bluetooth's public address back to the factory one before the stack starts. iBeacon and BLE Spam set
++// random ones with esp_iface_mac_addr_set(ESP_MAC_BT), which outlives the feature: the link would then come
++// up under a different address and the bonded iPhone wouldn't recognise the T-Embed until a reboot.
++static uint8_t s_btMac[6];
++static bool s_btMacKnown = false;
++void restoreBtMac() {
++    uint8_t cur[6];
++    if (esp_read_mac(cur, ESP_MAC_BT) != ESP_OK) return;
++    if (!s_btMacKnown) { // first call is at boot, before any feature could change it
++        memcpy(s_btMac, cur, 6);
++        s_btMacKnown = true;
++        return;
++    }
++    if (memcmp(s_btMac, cur, 6) == 0) return;
++    esp_iface_mac_addr_set(s_btMac, ESP_MAC_BT);
++    Serial.println("[EmbedLink] Bluetooth address restored after a feature changed it");
++}
++
++// ---------------------------------------------------------------- sharing the stack with stock BLE features
++// Scanners and advertisers (BLE Scan, iBeacon, BLE Spam) mark themselves with EMBEDLINK_BLE_SHARE(): their
++// NimBLEDevice::init() then reuses the running stack (it is a no-op when initialised anyway) and their
++// deinit() puts the link's settings back instead of tearing Bluetooth down. Every other BLE feature (Bad BLE,
++// keyboards, BLE Suite, ...) still gets the stack to itself: the link pauses when the feature starts the stack
++// (or asks Bruce's radio-memory gate), not when the BLE menu opens, and comes back when the menu is left.
++static volatile bool s_holdForStock = false; // paused for a stock feature: resume on menu exit only
++void bleShareRequest() { s_shareReq = s_running; } // only means something while the link holds the stack
++bool bleShared() { return s_shared; }
++static void pauseForStock(const char *why) {
++    if (!s_running) return;
++    Serial.printf("[EmbedLink] pausing the phone link: %s\n", why);
++    s_holdForStock = true;
++    pause();
++}
++bool holdForStock() { return s_holdForStock; }
++void shareEnd();
++void clearHoldForStock() {
++    s_holdForStock = false;
++    if (s_shared && s_running) shareEnd(); // a feature that left the stack up (e.g. BLE Scan keeps it)
++    s_shareReq = false;
++}
++
++// Bruce's radio-memory gate (radioHasMemForBle). True = go ahead without further checks.
++// Bruce's 48 KB contiguous-block rule dates from NimBLE's pools in internal RAM. With them in PSRAM
++// (el_mem.cpp, policy != 0) a whole stack + server starts in a 24 KB block: the link's own check applies.
++bool bleGate() {
++    if (s_running) {
++        if (s_shareReq) return true; // runs on the link's stack: nothing to allocate
++        pauseForStock("a BLE feature needs the stack");
++    }
++    return blePsramPolicy() && roomForLink(); // false: Bruce's own checks decide
++}
++
++// From the NimBLEDevice::init() wrapper: true = handled (stack shared), false = do the real init.
++bool bleInitHook() {
++    if (g_elOwnStackCall || !s_running || !NimBLEDevice::isInitialized()) return false;
++    if (s_shareReq) {
++        if (!s_shared) Serial.println("[EmbedLink] BLE feature shares the stack, phone stays linked");
++        s_shared = true;
++        return true;
++    }
++    pauseForStock("a BLE feature starts the stack");
++    return false;
++}
++
++// From the NimBLEDevice::deinit() wrapper: true = handled (no real deinit).
++// The shared feature is over: put the link's scan/advertising/address settings back.
++void shareEnd() {
++    if (!s_shared) return;
++    {
++        s_shared = false;
++        s_shareReq = false;
++        NimBLEScan *sc = NimBLEDevice::getScan();
++        if (sc) {
++            sc->stop();
++            sc->setScanCallbacks(nullptr);
++            sc->clearResults();
++        }
++        NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_PUBLIC);
++        NimBLEDevice::setPower(9);
++        restoreBtMac(); // for the next real init; the running controller keeps its address
++        NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
++        adv->stop();
++        adv->reset();
++        String name = bruceConfigPins.bleName.length() ? bruceConfigPins.bleName : String("Bruce");
++        advSetup(name);
++        if (!s_connected) adv->start();
++        Serial.println("[EmbedLink] BLE feature done, link settings restored");
++    }
++}
++
++bool bleDeinitHook() {
++    if (g_elOwnStackCall || !s_running) return false;
++    if (s_shared) {
++        shareEnd();
++        return true;
++    }
++    if (s_shareReq) return true; // a sharing feature resets the stack before it starts: keep it
++    pauseForStock("a BLE feature resets the stack");
++    return true; // pause() already did deinit(true)
++}
++
+ void pause() {
+     if (s_running) {
+         stop();
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index 8f6cc425..07c4f139 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -196,7 +196,7 @@ static void hello(JsonDocument &d) {
+     r["board"] = "T-Embed CC1101";
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+-    for (const char *c : {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ancs", "sys"}) caps.add(c);
++    for (const char *c : {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare"}) caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+     lf.add((uint32_t)LittleFS.usedBytes());
+diff --git a/src/modules/iphone/el_share.cpp b/src/modules/iphone/el_share.cpp
+new file mode 100644
+index 00000000..a2828a2c
+--- /dev/null
++++ b/src/modules/iphone/el_share.cpp
+@@ -0,0 +1,28 @@
++// EmbedLink: let stock BLE features and the phone link live on one NimBLE stack.
++// Linker --wrap of NimBLEDevice::init / NimBLEDevice::deinit (flags in the board ini): every stock call goes
++// through EL::bleInitHook / EL::bleDeinitHook first (el_link.cpp decides: share, pause the link, or pass).
++#ifdef EMBEDLINK
++#include "el_internal.h"
++#include <NimBLEDevice.h>
++#include <string>
++
++bool el_real_ble_init(const std::string &name) asm(
++    "__real__ZN12NimBLEDevice4initERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE"
++);
++bool el_real_ble_deinit(bool clearAll) asm("__real__ZN12NimBLEDevice6deinitEb");
++
++bool el_wrap_ble_init(const std::string &name) asm(
++    "__wrap__ZN12NimBLEDevice4initERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE"
++);
++bool el_wrap_ble_deinit(bool clearAll) asm("__wrap__ZN12NimBLEDevice6deinitEb");
++
++__attribute__((used)) bool el_wrap_ble_init(const std::string &name) {
++    if (EL::bleInitHook()) return true;
++    return el_real_ble_init(name);
++}
++
++__attribute__((used)) bool el_wrap_ble_deinit(bool clearAll) {
++    if (EL::bleDeinitHook()) return true;
++    return el_real_ble_deinit(clearAll);
++}
++#endif
+diff --git a/src/modules/iphone/el_sys.cpp b/src/modules/iphone/el_sys.cpp
+index 03adb98e..933ad137 100644
+--- a/src/modules/iphone/el_sys.cpp
++++ b/src/modules/iphone/el_sys.cpp
+@@ -217,7 +217,6 @@ void sysReport(JsonObject o, bool withTasks) {
+ 
+     JsonArray sv = o["svc"].to<JsonArray>();
+     addSvc(sv, "Phone link", linkReady(), linkState());
+-    addSvc(sv, "Notifications", ancsActive(), ancsActive() ? String(ancsCount()) + " on device" : "");
+     Fix f = lastFix();
+     addSvc(sv, "Phone GPS", gpsWanted(), f.valid ? String((millis() - f.rxMillis) / 1000) + " s since fix" : "");
+     String wdMode;
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 9f099c1f..4bfccdff 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -78,16 +78,13 @@ enum : uint16_t {
+ };
+ bool hidConsumer(uint16_t usage, uint16_t holdMs = 20);
+ 
+-// ---------------------------------------------------------------- ANCS / AMS / CTS
+-struct Notif {
+-    uint32_t uid;
+-    String app;
+-    String title;
+-    String msg;
+-};
+-std::vector<Notif> notifications(); // copy, newest first
+-bool dismissNotification(uint32_t uid);
+-String nowPlaying(); // "Artist - Title" from AMS, empty if unknown
++// ---------------------------------------------------------------- AMS / CTS
++String nowPlaying();
++
++// ---------------------------------------------------------------- stock BLE features on the link's stack
++void bleShareRequest(); // EMBEDLINK_BLE_SHARE(): the next stock init/deinit can share the running stack
++bool bleShared();
++bool bleGate();         // EMBEDLINK_BLE_GATE(): Bruce's radio-memory gate; true = go ahead // "Artist - Title" from AMS, empty if unknown
+ 
+ // ---------------------------------------------------------------- GPS (phone fed)
+ struct Fix {
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index 6b050d55..2867dbf0 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -24,6 +24,8 @@
+ #define EMBEDLINK_BLE_API_OFF() EL::resume()
+ // Wardriving with GPS Source = iPhone keeps the link (and the GPS feed) alive
+ #define EMBEDLINK_KEEPS_BLE() (EL::running())
++#define EMBEDLINK_BLE_SHARE() EL::bleShareRequest()
++#define EMBEDLINK_BLE_GATE() (EL::bleGate())
+ #define EMBEDLINK_WD_NET(bssid, ssid, sec, ch, rssi, lat, lon) EL::wdNet(bssid, ssid, sec, ch, rssi, lat, lon)
+ #define EMBEDLINK_WD_STATE(on, mode, count) EL::wdState(on, mode, count)
+ // Dim mode: wakeUpScreen() must not turn the backlight on or swallow the press
+@@ -47,6 +49,8 @@
+ #define EMBEDLINK_BLE_API_ON()
+ #define EMBEDLINK_BLE_API_OFF()
+ #define EMBEDLINK_KEEPS_BLE() false
++#define EMBEDLINK_BLE_SHARE()
++#define EMBEDLINK_BLE_GATE() false
+ #define EMBEDLINK_WD_NET(bssid, ssid, sec, ch, rssi, lat, lon)
+ #define EMBEDLINK_WD_STATE(on, mode, count)
+ #define EMBEDLINK_SCREEN_LOCKED() false
+-- 
+2.56.0
+

@@ -156,10 +156,45 @@ Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
 2. Then promote (see `test/README.md`). The 3-part web flasher is now in `tools/build.sh` (dev branch), so main's
    flasher gets it with the merge; parts verified byte-identical to the merged image.
 
+## Session 8 (2026-12-05, local, hardware): Wi-Fi + BLE beside the link, ANCS removed (dev, v0.5.0 candidate)
+User request: "make the wifi and ble work without disconnecting it from the phone. remove phone notifications."
+- **No menu pauses the link any more** (`el_hooks.cpp`). Wi-Fi runs beside it; a guard in the link worker pauses
+  the link if internal RAM < 9 KB free / 3 KB block while Wi-Fi is on (`EL_WIFI_MIN_*`, `el_link.cpp`). Idle Wi-Fi a
+  feature left on (Bruce keeps the STA up after a scan) is switched off when the user goes back to the main menu.
+- **BLE features share the link's NimBLE stack** (`el_share.cpp`): linker `--wrap` of `NimBLEDevice::init` and
+  `::deinit` (mangled names in the board ini). `EMBEDLINK_BLE_SHARE()` (hook in `ble_common.cpp` BLE Scan,
+  `ble_spam.cpp` iBeacon + spam advertiser) makes the next init a no-op on the running stack and turns the
+  feature's deinit into "restore the link": scan stopped/cleared, public address, TX power, advertising data
+  rebuilt (`advSetup`), advertising restarted if not connected. Any other stock init/deinit with the link up pauses
+  the link (`pauseForStock`, held until the menu is left). `onConnect` refuses a second central (and any while
+  shared: spam advertises connectable).
+- **`radioHasMemForBle()`** (`core/radio_mem.h`) calls `EMBEDLINK_BLE_GATE()`: shared → go; otherwise the link
+  pauses and, with NimBLE pools in PSRAM, the link's own room check (76 KB free, 24 KB block) replaces Bruce's
+  48 KB-block rule (a whole stack + HID server starts fine in a 26 KB block). Without it BLE Keyboard failed with
+  "Low RAM" after any Wi-Fi use (Wi-Fi's first start keeps ~19 KB internal for good, stable over cycles).
+- **Bluetooth MAC**: iBeacon / BLE Spam set a random BT MAC until reboot, so the link came back under another
+  address and the bonded iPhone didn't reconnect. The factory BT MAC is remembered at boot and restored before
+  every link start and after a shared feature (`restoreBtMac`).
+- **ANCS removed**: `el_ancs.cpp` keeps AMS + CTS only; iPhone › Notifications, `appNotifications`, `ancs` cap,
+  svc row removed. Hello caps gain `radioshare` (the app uses it to know Wi-Fi/BLE keep the link).
+- Hardware results with the iPhone linked (serial `option N` / `nav`):
+  - WiFi › Connect to Wifi (scan): link stays, 24 KB internal free during the scan.
+  - BLE Scan, iBeacon, BLE Spam (Windows Swift Pair; laptop saw 443 fake devices): link stays, settings restored,
+    iPhone stays connected afterwards.
+  - BLE Keyboard / Media Cmds: link pauses when the feature starts, resumes on exit (iPhone back in ~1 s); BLE
+    Keyboard works after Wi-Fi use now.
+  - Evil Portal: AP + web server leave ~9 KB with the link, so the guard paused the link (no crash); portal
+    worked ("Free Wifi" AP visible). Resume after the portal: see next steps.
+- Known log noise: `E NimBLEAdvertising: ble_gap_adv_set_data: 30` once per pause (harmless).
+
+### Next (firmware, Session 8)
+1. Check that the link resumes after Evil Portal (new "link waits for RAM" log says why if not).
+2. Commit on `embedlink-dev`, `test/build.sh --export`, push `dev`; release v0.5.0 when the user asks.
+
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
 - Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.
-- HID volume knob / camera shutter, ANCS notifications, AMS, CTS clock.
+- HID volume knob / camera shutter, AMS, CTS clock (ANCS removed in v0.5.0).
 - Save prompts (IR Read, RF, RFID) with iPhone / LittleFS + iPhone; iPhone source in pickers; Files › iPhone.
 - GPS Source: iPhone with Wardriving + GPS Tracker; `wd.state`/`wd.net` to the app.
 - Find Devices LED heat + ticks, Find Phone + leash, Visualizer frames, Fake Call.
@@ -177,6 +212,7 @@ None.
 - `src/main.cpp` (include + `EMBEDLINK_BOOT()` after serial cmds task); dev adds `EMBEDLINK_EARLY_BOOT()` after `_late_setup_gpio()`
 - `src/core/main_menu.h`, `src/core/main_menu.cpp` (iPhone entry before Config; menu enter/exit hooks)
 - `src/core/settings.cpp` (Toggle BLE API pauses/resumes link)
+- `src/core/radio_mem.h` (`EMBEDLINK_BLE_GATE()` in `radioHasMemForBle`), `src/modules/ble/ble_common.cpp`, `src/modules/ble/ble_spam.cpp` (`EMBEDLINK_BLE_SHARE()`); board ini `--wrap` of `NimBLEDevice::init/deinit` (v0.5)
 - `src/core/display.cpp` (dim mode: `wakeUpScreen()` bypass; `loopOptions()` heartbeat for phone remote menus)
 - `src/core/menu_items/FileMenu.cpp` (Files › iPhone)
 - `src/core/menu_items/GpsMenu.cpp` (GPS › Config › GPS Source)

@@ -4,7 +4,7 @@
 #   tools/build.sh --no-build only merge/copy the last build
 #   tools/build.sh --serve    also serve webflasher/ on http://localhost:8000
 # Env overrides (used by test/build.sh): EL_WEB_DIR (output folder), EL_BIN_NAME (merged image name),
-# EL_MANIFEST_NAME (name shown by the web flasher).
+# EL_APP_NAME (app-only image name), EL_MANIFEST_NAME (name shown by the web flasher).
 # Never flashes anything.
 set -euo pipefail
 
@@ -15,6 +15,7 @@ PIO="$HERE/.venv/bin/pio"
 WEB="${EL_WEB_DIR:-$HERE/webflasher}"
 BUILD="$BRUCE/.pio/build/$ENV"
 OUT_NAME="${EL_BIN_NAME:-Bruce-EmbedLink-$ENV.bin}"
+APP_NAME="${EL_APP_NAME:-Bruce-EmbedLink-$ENV-app-0x10000.bin}"
 
 if [[ ! -x "$PIO" ]]; then
   python3 -m venv "$HERE/.venv"
@@ -52,6 +53,13 @@ fi
 
 mkdir -p "$WEB/firmware"
 cp "$MERGED" "$WEB/firmware/$OUT_NAME"
+# The web flasher writes bootloader, partition table and app as three parts instead of the merged image: the
+# merged image also fills NVS (0x9000) with 0xFF, which deletes every Bluetooth bond (the iPhone would have to
+# be paired again after each update). Three parts leave NVS alone; with "erase" ticked it is a clean install.
+# The merged image stays for esptool (flash at 0x0) and the release; the app-only image updates at 0x10000.
+cp "$BUILD/bootloader.bin" "$WEB/firmware/bootloader.bin"
+cp "$BUILD/partitions.bin" "$WEB/firmware/partitions.bin"
+cp "$BUILD/firmware.bin" "$WEB/firmware/$APP_NAME"
 
 VERSION="$(cd "$BRUCE" && git describe --tags --always 2>/dev/null || echo dev)+embedlink-$(cd "$BRUCE" && git rev-parse --short HEAD)"
 cat > "$WEB/manifest.json" <<JSON
@@ -62,14 +70,20 @@ cat > "$WEB/manifest.json" <<JSON
   "builds": [
     {
       "chipFamily": "ESP32-S3",
-      "parts": [{ "path": "firmware/$OUT_NAME", "offset": 0 }]
+      "parts": [
+        { "path": "firmware/bootloader.bin", "offset": 0 },
+        { "path": "firmware/partitions.bin", "offset": 32768 },
+        { "path": "firmware/$APP_NAME", "offset": 65536 }
+      ]
     }
   ]
 }
 JSON
 
 echo "app: $APP_SIZE bytes of $APP_PART ($((APP_SIZE * 100 / APP_PART))% of the factory partition, $CSV_NAME)"
-echo "merged: $WEB/firmware/$OUT_NAME ($(stat -c %s "$WEB/firmware/$OUT_NAME") bytes)"
+echo "merged: $WEB/firmware/$OUT_NAME ($(stat -c %s "$WEB/firmware/$OUT_NAME") bytes, flash at 0x0)"
+echo "app-only: $WEB/firmware/$APP_NAME (flash at 0x10000, keeps Bluetooth pairings and LittleFS)"
+echo "web flasher: 3 parts (bootloader 0x0, partitions 0x8000, app 0x10000), NVS untouched"
 echo "manifest: $WEB/manifest.json ($VERSION)"
 
 if [[ "${1:-}" == "--serve" || "${2:-}" == "--serve" ]]; then

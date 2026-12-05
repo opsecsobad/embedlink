@@ -150,7 +150,8 @@ Fork commit `0bdd8766` = patch 0007 (on top of `07349817`/patch 0006).
 1. Soak test: 45 min heavy-load soak passed (603 rounds, 0 errors, RAM flat; menu pause/resume ×6 no leak).
    Device now runs `03b5c7eb` (lab mode off, iPhone reconnected). The overnight serial log keeps the idle
    iPhone session's health lines.
-2. Then promote (see `test/README.md`); the main web flasher should get the 3-part manifest too.
+2. Then promote (see `test/README.md`). The 3-part web flasher is now in `tools/build.sh` (dev branch), so main's
+   flasher gets it with the merge; parts verified byte-identical to the merged image.
 
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.

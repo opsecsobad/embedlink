@@ -306,3 +306,10 @@ src/modules/wifi/wps_pixie.{h,cpp}, src/modules/wifi/pixie/*.
    link during Evil Portal with the iPhone (watch for `link.limited`, that STOP still works, no disconnect).
 2. At the end (one release, with all of v0.6.x + v0.7 scope): promote embedlink-dev → embedlink, re-export
    firmware/patches/ from 2b6ba4d4, empty test/patches/, merge dev → main, release v0.7.0.
+
+### Promoted (2026-12-06): v0.7.0 → main
+Fast-forwarded fork `embedlink` to `embedlink-dev` (92bdeff3), re-exported firmware/patches/ from 2b6ba4d4
+(now 20 patches; 0001–0019 differ only in the [PATCH n/20] count), emptied firmware/test/patches/. Merged
+dev → main (fast-forward) and cut the v0.7.0 GitHub pre-release. CI (release:published) builds + attaches the
+.ipa and the merged firmware bin. Still to verify on hardware: the Pixie audit against a real WPS AP and the
+restricted link during Evil Portal with the iPhone.

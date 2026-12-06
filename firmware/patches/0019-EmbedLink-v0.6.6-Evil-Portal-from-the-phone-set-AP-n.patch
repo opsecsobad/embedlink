@@ -1,7 +1,7 @@
 From 62bb4d7826d46a15cae4ed22a536ebb5b216b336 Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Sat, 5 Dec 2026 22:33:38 +0100
-Subject: [PATCH 19/19] =?UTF-8?q?EmbedLink=20v0.6.6:=20Evil=20Portal=20fro?=
+Subject: [PATCH 19/20] =?UTF-8?q?EmbedLink=20v0.6.6:=20Evil=20Portal=20fro?=
  =?UTF-8?q?m=20the=20phone=20=E2=80=94=20set=20AP=20name,=20stream=20captu?=
  =?UTF-8?q?red=20creds=20(portal.start/stop,=20portal.cred/state)?=
 MIME-Version: 1.0

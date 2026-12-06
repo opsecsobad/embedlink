@@ -1,7 +1,7 @@
 From a38c555a63608c3a39d3c062a9f739d19ada23b8 Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Sat, 5 Dec 2026 18:48:36 +0100
-Subject: [PATCH 16/19] EmbedLink v0.6: remove the WebUI entirely (iPhone app
+Subject: [PATCH 16/20] EmbedLink v0.6: remove the WebUI entirely (iPhone app
  is the interface)
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

@@ -346,3 +346,10 @@ Touched upstream this session: src/core/main_menu.cpp (Pixie position), src/modu
    starts fast; watch System Monitor PSRAM drop during the portal; stop on the device → phone reconnects and
    the banner clears. Still to verify: the Pixie audit against a real WPS AP (zero-nonce only proven).
 2. Promote + release v0.7.1 on the user's word (notes in release-notes/v0.7.1.md).
+
+### Promoted (2026-12-06): v0.7.1 → main
+Fast-forwarded fork `embedlink` to `embedlink-dev` (aafd9198), re-exported firmware/patches/ from 2b6ba4d4 (now
+21 patches; 0001–0020 differ only in the [PATCH n/21] count), emptied firmware/test/patches/. Merged dev → main
+(fast-forward) and cut the v0.7.1 GitHub pre-release. Evil Portal full BLE teardown (was v0.7.0 restricted),
+Pixie moved between Wire Tools and iPhone, app 0.7.1. Firmware flashed + boot-verified; portal behaviour to be
+confirmed with the phone.

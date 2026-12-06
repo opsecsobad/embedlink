@@ -1,7 +1,7 @@
 From f4075ac81ae4dc34f8048cfb08dfc68330ee781d Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Sat, 5 Dec 2026 21:48:14 +0100
-Subject: [PATCH 18/20] =?UTF-8?q?EmbedLink=20v0.6:=20wifi.scan=20=E2=80=94?=
+Subject: [PATCH 18/21] =?UTF-8?q?EmbedLink=20v0.6:=20wifi.scan=20=E2=80=94?=
  =?UTF-8?q?=20headless=20Wi-Fi=20AP=20scan=20(Bruce=20wifi=20CLI=20only=20?=
  =?UTF-8?q?connects)?=
 MIME-Version: 1.0

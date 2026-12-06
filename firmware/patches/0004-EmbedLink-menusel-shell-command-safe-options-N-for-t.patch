@@ -1,7 +1,7 @@
 From 078eec5ba12174a73dec4c8bda34d0616120c403 Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 04:41:58 +0100
-Subject: [PATCH 04/20] EmbedLink: menusel shell command (safe options N for
+Subject: [PATCH 04/21] EmbedLink: menusel shell command (safe options N for
  the phone remote)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

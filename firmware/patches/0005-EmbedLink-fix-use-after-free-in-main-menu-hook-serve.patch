@@ -1,7 +1,7 @@
 From ad32b597b152a005aa1e457587207bc5fd9e7a84 Mon Sep 17 00:00:00 2001
 From: EmbedLink agent <embedlink@localhost>
 Date: Fri, 4 Dec 2026 05:11:53 +0100
-Subject: [PATCH 05/20] EmbedLink: fix use-after-free in main-menu hook; serve
+Subject: [PATCH 05/21] EmbedLink: fix use-after-free in main-menu hook; serve
  phone menu requests on the UI thread; menunav
 
 - main_menu: optionsMenu() clears options (destroying the running lambda); the EXIT hook read freed captures.

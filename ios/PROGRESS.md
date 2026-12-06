@@ -194,3 +194,11 @@ version in System Monitor.
 - Version bumped to 0.7.0 (build 13). 104 Core tests pass on Linux. App builds via CI.
 - NOT YET promoted/released — on dev. Promote dev→main + release v0.7.0 on the user's word (after hardware
   verification of the Pixie audit and the restricted link with the iPhone).
+
+## 2026-12-06 · session 11 · v0.7.1 — Evil Portal full-teardown UX + Pixie moved (branch dev)
+- portal.state `released` flag parsed (Protocol); AppModel.portalReleased tracks it (set on released:true, cleared
+  on portal-off / disconnect). Home banner + EvilPortalView now say "BLE released for RAM — stop on the device;
+  reconnects when it stops" and hide the phone Stop button while released (the link is down). Mirrors firmware v0.7.1.
+- BruceMenuTree.swift + emulator.html: Pixie moved to between Wire Tools and iPhone.
+- Version 0.7.1 (build 14). 104 Core tests pass on Linux.
+- On dev; promote dev→main + release v0.7.1 on the user's word after phone verification.

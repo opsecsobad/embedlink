@@ -453,7 +453,6 @@ const TREE=L('Main Menu',[
   L('Config',[INFO('Change MAC','Current MAC:',hexb(6)),INFO('Add Evil Wifi','SSID: _','[keyboard input]'),INFO('Remove Evil Wifi','No evil wifis saved'),TG('sshlog',()=>S.cfg.sshlog?'SSH/Telnet Log OFF':'SSH/Telnet Log ON'),
    L('Evil Wifi Settings',[INFO('Set Gateway IP','172.0.0.1'),INFO('Password Mode','Save only'),INFO('Rename /creds','/creds'),INFO('Allow /creds access','OFF'),INFO('Rename /ssid','/ssid'),INFO('Allow /ssid access','OFF'),INFO('Display endpoints','OFF'),BK]),BK]),
   MM]),
- L('Pixie',[RUN('WPS Pixie-Dust','Auditing WPS (M1..M7)','creds',{rate:.04})]),
  L('BLE',[X('Media Cmds','stub'),SCAN('BLE Scan','ble'),RUN('iBeacon','Advertising iBeacon','adv'),X('Bad BLE','fs',{t:'txt'}),X('BLE Keyboard','stub'),
   L('BLE Spam',['Apple Pairing Prompt','Apple Action Modal','Apple Not Your Device','Android Device Alert','Windows Swift Pair','Samsung BLE Spam','BLE Beacon Spam','Random / All'].map(n=>RUN(n,'Advertising','adv')).concat([BK])),
   L('BLE Suite',['Quick Vulnerability Scan','Deep Device Profiling','FastPair Attack Suite','HFP (Hands-Free) Suite','Audio Suite','HID Attack Suite','Memory Corruption Suite','DoS Attacks','Payload Delivery','Testing Tools','Universal Attack Chain','BLE Sniffer'].map(n=>X(n,'stub')).concat([BK])),
@@ -480,6 +479,7 @@ const TREE=L('Main Menu',[
  L('Others',[X('QRCodes','qr'),RUN('Megalodon','Shark game','fish',{rate:.7}),L('Microphone',[SPEC('Spectrum','#ff9f0a','T-Embed mic'),RUN('Record','Recording /rec.wav','s'),BK]),
   L('BadUSB & HID',[X('BadUSB','fs',{t:'txt'}),X('USB Keyboard','stub'),X('USB Clicker','stub'),X('USB U2F','stub'),BK]),RUN('iButton','Touch iButton to reader','s'),MM]),
  L('Wire Tools',[RUN('UART Terminal','115200 8N1','bytes',{rate:9}),SCAN('I2C Bus','i2c'),X('SPI Bus','stub'),RUN('JTAG Scanner','Scanning pin combos','combos',{rate:12}),X('Multimeter','stub'),MM]),
+ L('Pixie',[RUN('WPS Pixie-Dust','Auditing WPS (M1..M7)','creds',{rate:.04})]),
  L('iPhone',[X('Find Phone','findphone',{ip:1}),X('Find Devices','finder',{ip:1}),X('Volume Knob','knob',{ip:1}),X('Camera Shutter','knob',{cam:1,ip:1}),X('Visualizer','viz',{ip:1}),X('Fake Call','call',{ip:1}),X('Phone Link','link',{ip:1}),MM],{ip:1}),
  L('Config',[
   L('Display & UI',[PICK('Brightness','bri',[100,75,50,25]),PICK('Dim Time','dim',['10s','30s','60s','Never']),X('Orientation','orient'),PICK('Menu Layout','layout',['Carousel','Grid']),PICK('UI Color','uicolor',Object.keys(COLORS)),PICK('UI Theme','theme',['Default']),BK]),

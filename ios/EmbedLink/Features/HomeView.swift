@@ -207,18 +207,31 @@ struct HomeView: View {
             IconSquare(symbol: "wifi.router", color: .elRed)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Evil Portal running")
-                Text("\(model.portalSSID)\(model.portalCreds.isEmpty ? "" : " · \(model.portalCreds.count) captured")")
-                    .font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
+                Text(portalBannerSubtitle)
+                    .font(.footnote).foregroundStyle(Color.elMute).lineLimit(2)
             }
             Spacer()
-            NavigationLink(value: HomeRoute.evilPortal) {
-                Text("Open").font(.footnote.weight(.semibold)).foregroundStyle(Color.elAccent)
+            if model.portalReleased {
+                // Link dropped to free RAM for the AP — the phone can't send Stop; it reconnects when the
+                // portal is stopped on the T-Embed.
+                Text("Stop on device").font(.footnote.weight(.semibold)).foregroundStyle(Color.elMute)
+            } else {
+                NavigationLink(value: HomeRoute.evilPortal) {
+                    Text("Open").font(.footnote.weight(.semibold)).foregroundStyle(Color.elAccent)
+                }
+                PillButton(title: "Stop", accent: true) { model.stopEvilPortal() }
             }
-            PillButton(title: "Stop", accent: true) { model.stopEvilPortal() }
         }
         .padding(14)
         .background(Color.elRed.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.elRed.opacity(0.3), lineWidth: 1))
+    }
+
+    private var portalBannerSubtitle: String {
+        if model.portalReleased {
+            return "\(model.portalSSID) · BLE released for RAM — stop it on the T-Embed; the app reconnects when it stops"
+        }
+        return "\(model.portalSSID)\(model.portalCreds.isEmpty ? "" : " · \(model.portalCreds.count) captured")"
     }
 
     private var versionFooter: some View {

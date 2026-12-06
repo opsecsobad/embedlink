@@ -313,3 +313,36 @@ Fast-forwarded fork `embedlink` to `embedlink-dev` (92bdeff3), re-exported firmw
 dev → main (fast-forward) and cut the v0.7.0 GitHub pre-release. CI (release:published) builds + attaches the
 .ipa and the merged firmware bin. Still to verify on hardware: the Pixie audit against a real WPS AP and the
 restricted link during Evil Portal with the iPhone.
+
+## Session 11 (2026-12-06, local, hardware): v0.7.1 — Evil Portal fully releases the link; Pixie moved
+User, after hardware-testing v0.7.0: for Evil Portal, DON'T keep the link (restricted was a half-measure) —
+fully disconnect to free max RAM (the custom template didn't load and the AP took ages). Free RAM as soon as an
+operation stops (saw 213 KB PSRAM still used after stopping the portal). Move Pixie between Wire Tools and iPhone.
+
+Done (fork embedlink-dev aafd9198 → test/patches, built + flashed app-only + boot-verified):
+- **Evil Portal full teardown.** jobPortal (portal.start) now: tells the phone (portal.state released:true),
+  replies ok, waits ~250 ms to flush, then requestPortalRelease() — the link task pauseForStock()'s the whole
+  NimBLE stack (frees ~44 KB internal + the link's PSRAM) BEFORE the EvilPortal ctor loads the template and
+  starts the AP. Held down until the portal exits; onMenuExit() resumes it and the phone reconnects. hello()
+  now emits portal.state(off) on (re)connect so the app clears the banner; portalState(off) also forgets the
+  phone's AP name on any stop path (on-device ESC included).
+- Removed v0.7.0 restricted/STOP-only mode (enterRestricted/exitRestricted, EL_WIFI_CRIT_*). linkRestricted()
+  kept (always false) for protocol compat; linkLimited() now unused (harmless).
+- evil_portal.cpp beginAP(): the blind 3 s settle → 1 s for a phone-launched portal (EMBEDLINK_PORTAL_SSID set);
+  stock on-device timing unchanged.
+- main_menu.cpp: Pixie tab moved from after WiFi to between Wire Tools and iPhone.
+- EMBEDLINK_VERSION 0.7.1.
+
+Measured on hardware: build 4,650,816 B (88% of partition, ~400 B smaller than v0.7.0), clean boot
+(setup→first-mainMenu, no panic), link reconnected bonded+encrypted. Idle PSRAM ~26 KB used — so the 213 KB the
+user saw was portal-time (v0.7.0 kept the link alive, restricted, the whole time); with the full teardown there
+is no link up during the portal to accumulate it.
+
+Touched upstream this session: src/core/main_menu.cpp (Pixie position), src/modules/wifi/evil_portal.cpp
+(1 s settle for headless). iphone module: el_link.cpp, el_proto.cpp, embedlink.h.
+
+### Next (firmware, Session 11)
+1. Verify WITH THE PHONE: start Evil Portal → link drops (Home banner "released"), custom template loads, AP
+   starts fast; watch System Monitor PSRAM drop during the portal; stop on the device → phone reconnects and
+   the banner clears. Still to verify: the Pixie audit against a real WPS AP (zero-nonce only proven).
+2. Promote + release v0.7.1 on the user's word (notes in release-notes/v0.7.1.md).

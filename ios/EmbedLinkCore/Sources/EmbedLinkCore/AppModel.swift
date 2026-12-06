@@ -191,6 +191,9 @@ public final class AppModel {
     public internal(set) var portalCreds: [PortalCred] = []
     /// v0.7: the T-Embed kept the BLE link up but limited it to STOP (Wi-Fi low on RAM during the portal).
     public internal(set) var linkLimited = false
+    /// v0.7.1: the T-Embed dropped the BLE link to give the Evil Portal all of its RAM. The portal keeps running
+    /// on the device; the phone reconnects automatically once it is stopped there. The banner stays up meanwhile.
+    public internal(set) var portalReleased = false
 
     // MARK: system monitor (task manager)
     public internal(set) var sysSnapshot: SystemSnapshot?
@@ -403,6 +406,7 @@ public final class AppModel {
         tearDownLink()
         linkStatus = .disconnected
         linkLimited = false
+        portalReleased = false
         updateKeepAlive()
         if was { logActivity("Disconnected from T-Embed") }
     }
@@ -584,8 +588,8 @@ public final class AppModel {
             }
         case .portalCred(let c):
             onPortalCred(c)
-        case .portalState(let on, let ssid, let ip, let file):
-            onPortalState(on: on, ssid: ssid, ip: ip, file: file)
+        case .portalState(let on, let ssid, let ip, let file, let released):
+            onPortalState(on: on, ssid: ssid, ip: ip, file: file, released: released)
             if !on { linkLimited = false }
         case .linkLimited(let on):
             linkLimited = on

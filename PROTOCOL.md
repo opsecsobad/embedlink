@@ -291,3 +291,13 @@ and a v0.6 app degrades gracefully on older firmware (feature-gated on the new `
    a from-scratch WPS external-registrar + the pixiewps solver on the device's own radio (ported from the
    standalone pixielab firmware). It needs no new protocol: the app reaches it through the existing live-menu
    navigation (`menu`/`menusel`/`menurun`), and it appears in the mirrored menu tree as `Pixie › WPS Pixie-Dust`.
+
+### 2026-12-06 · both · Evil Portal fully releases the link (v0.7.1)
+
+Supersedes the v0.7.0 restricted (STOP-only) link for Evil Portal. When a phone-launched portal starts, the
+device now sends `portal.state {on:true, ssid, ip:"", released:true}`, replies `ok` to `portal.start`, and then
+**tears the whole BLE link down** to give the AP all of the RAM (the custom template loads and the AP starts
+fast). While released the phone is disconnected and cannot send `portal.stop` — the portal is stopped on the
+device, and the phone reconnects automatically; on (re)connect the device sends `portal.state {on:false}` so the
+app clears the banner. The `released` field is additive and defaults false; `restricted` is still sent (always
+false now). Pixie tab moved to between Wire Tools and iPhone in the mirrored menu tree.

@@ -1,0 +1,247 @@
+From aafd9198afa5cde533b86e21f43041520c787c39 Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Sun, 6 Dec 2026 03:10:23 +0100
+Subject: [PATCH] EmbedLink v0.7.1: Evil Portal fully releases the BLE link for
+ max RAM; move Pixie between Wire Tools and iPhone
+
+- portal.start (phone) now tears the whole NimBLE stack down (requestPortalRelease) before launching the AP,
+  instead of the v0.7.0 STOP-only restricted mode, so the custom template loads and the AP starts with all the
+  RAM. The link is held down (pauseForStock) until the portal exits; onMenuExit resumes it and the phone
+  reconnects. New portal.state 'released' flag + portal-off emitted on (re)connect so the app clears the banner.
+- Removed restricted mode (enterRestricted/exitRestricted, CRIT thresholds); linkRestricted() kept (always false)
+  for protocol compat.
+- evil_portal beginAP: 3 s settle -> 1 s for a phone-launched portal (stock on-device timing unchanged).
+- main_menu: Pixie tab moved from after WiFi to between Wire Tools and iPhone.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+---
+ src/core/main_menu.cpp           |  4 +--
+ src/modules/iphone/el_link.cpp   | 57 +++++++++++---------------------
+ src/modules/iphone/el_proto.cpp  | 23 ++++++++++---
+ src/modules/iphone/embedlink.h   |  9 +++--
+ src/modules/wifi/evil_portal.cpp |  6 +++-
+ 5 files changed, 50 insertions(+), 49 deletions(-)
+
+diff --git a/src/core/main_menu.cpp b/src/core/main_menu.cpp
+index b2958c1e..c4d90c3c 100644
+--- a/src/core/main_menu.cpp
++++ b/src/core/main_menu.cpp
+@@ -7,9 +7,6 @@
+ MainMenu::MainMenu() {
+     _menuItems = {
+         &wifiMenu,
+-#ifdef EMBEDLINK
+-        &pixieMenu, // EmbedLink: WPS Pixie-Dust tool, grouped with the Wi-Fi tab
+-#endif
+         &bleMenu,
+         &rfMenu,
+         &nrf24Menu,
+@@ -35,6 +32,7 @@ MainMenu::MainMenu() {
+         &wireToolsMenu,
+ #endif
+ #ifdef EMBEDLINK
++        &pixieMenu,  // EmbedLink: WPS Pixie-Dust tool, between Wire Tools and iPhone
+         &iphoneMenu, // EmbedLink: just before Config
+ #endif
+         &configMenu,
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 65962e33..0325b90b 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -39,15 +39,11 @@ static volatile bool s_shared = false;   // a stock BLE feature runs on the link
+ static volatile bool s_shareReq = false; // the next stock init/deinit belongs to a feature that can share
+ static void advSetup(const String &name);
+ static void pauseForStock(const char *why);
+-static volatile bool s_restricted = false; // v0.7: link up but STOP-only (phone Evil Portal, Wi-Fi low on RAM)
+-static void enterRestricted(size_t freeB, size_t block);
+-static void exitRestricted();
++static volatile bool s_restricted = false;    // retained for protocol compat; v0.7.1 never entered (a phone
++                                               // Evil Portal now fully releases the link instead of limiting it)
++static volatile bool s_portalRelease = false;  // v0.7.1: portal.start asked for the whole BLE stack back
+ #define EL_WIFI_MIN_FREE (9 * 1024) // internal RAM floor while Wi-Fi and the link run together (wardriving: 13 KB low)
+ #define EL_WIFI_MIN_BLOCK (3 * 1024)
+-// v0.7: hard floor. Below this we must tear the BLE stack down even during a phone portal, or we risk an
+-// out-of-memory crash. Between this and EL_WIFI_MIN_FREE a phone portal keeps the link up, limited to STOP.
+-#define EL_WIFI_CRIT_FREE (4 * 1024)
+-#define EL_WIFI_CRIT_BLOCK (1536)
+ static volatile bool s_connected = false;
+ static volatile bool s_subscribed = false;
+ static volatile bool s_hello = false;
+@@ -537,31 +533,26 @@ static void workerTask(void *) {
+             lastResumeTry = millis();
+             tryResume(false);
+         }
++        // v0.7.1: a phone-launched Evil Portal wants the whole BLE stack back before it loads its template and
++        // starts the AP. Tear the link down fully here on the task that owns NimBLE (portal.start waits for it).
++        if (s_portalRelease) {
++            s_portalRelease = false;
++            if (s_running) pauseForStock("Evil Portal — releasing BLE for maximum RAM");
++        }
+         if (millis() - lastTick >= 100) {
+             lastTick = millis();
+             itvlTick();
+             // v0.5: Wi-Fi runs beside the link. If internal RAM gets tight while Wi-Fi is on, give Bluetooth's
+             // ~44 KB back to Bruce (the link returns when the menu is left and there is room again).
+-            // v0.7: a phone-launched Evil Portal keeps the link UP but limited to STOP (enterRestricted)
+-            // instead of dropping it, so the phone can always stop it. Only the hard-critical floor still
+-            // tears the stack down, to avoid an out-of-memory crash.
+             if (s_running && WiFi.getMode() != WIFI_MODE_NULL) {
+                 size_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+                 size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+-                bool portalLink = activePortalSsid().length() > 0; // the phone is driving Evil Portal
+-                if (f < EL_WIFI_CRIT_FREE || b < EL_WIFI_CRIT_BLOCK) {
+-                    Serial.printf("[EmbedLink] critically low RAM with Wi-Fi on (free %u, block %u)\n", (unsigned)f, (unsigned)b);
+-                    s_restricted = false; // pause() tears the stack down regardless
+-                    pauseForStock("Wi-Fi critically low on memory");
+-                } else if (f < EL_WIFI_MIN_FREE || b < EL_WIFI_MIN_BLOCK) {
+-                    if (portalLink) enterRestricted(f, b);
+-                    else {
+-                        Serial.printf("[EmbedLink] low RAM with Wi-Fi on (free %u, block %u)\n", (unsigned)f, (unsigned)b);
+-                        pauseForStock("Wi-Fi needs the memory");
+-                    }
++                if (f < EL_WIFI_MIN_FREE || b < EL_WIFI_MIN_BLOCK) {
++                    Serial.printf("[EmbedLink] low RAM with Wi-Fi on (free %u, block %u) — pausing the link\n",
++                                  (unsigned)f, (unsigned)b);
++                    pauseForStock("Wi-Fi needs the memory");
+                 }
+             }
+-            if (s_restricted && WiFi.getMode() == WIFI_MODE_NULL) exitRestricted(); // the portal is gone
+             static uint32_t lastStats = 0; // EmbedLink dev: one health line a minute on serial while linked
+             if (s_connected && millis() - lastStats >= 60000) {
+                 lastStats = millis();
+@@ -910,23 +901,13 @@ static void pauseForStock(const char *why) {
+     pause();
+ }
+ 
+-// v0.7: instead of dropping the link when a phone-launched Evil Portal makes Wi-Fi RAM tight, keep the
+-// BLE connection up but accept only STOP (see dispatch() in el_proto.cpp). The phone stays in control and
+-// can stop the portal at any time; the link returns to full control when the portal comes down.
++// v0.7.1: a phone-launched Evil Portal now FULLY releases the link (see requestPortalRelease) instead of the
++// old STOP-only "restricted" mode, so the AP gets all of the RAM. s_restricted is kept only so the protocol
++// field stays valid; it is never set any more, so linkRestricted() is always false.
+ bool linkRestricted() { return s_restricted; }
+-static void enterRestricted(size_t freeB, size_t block) {
+-    if (s_restricted) return;
+-    s_restricted = true;
+-    Serial.printf("[EmbedLink] link limited to STOP (Wi-Fi low: free %u, block %u) — phone keeps control\n",
+-                  (unsigned)freeB, (unsigned)block);
+-    linkLimited(true);
+-}
+-static void exitRestricted() {
+-    if (!s_restricted) return;
+-    s_restricted = false;
+-    Serial.println("[EmbedLink] link back to full control");
+-    linkLimited(false);
+-}
++// Asked by the portal.start job (other task): drop the whole BLE stack on the next link-task tick. Held down
++// by pauseForStock until the portal exits, when onMenuExit() resumes it and the phone reconnects.
++void requestPortalRelease() { s_portalRelease = true; }
+ bool holdForStock() { return s_holdForStock; }
+ void shareEnd();
+ void clearHoldForStock() {
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index ed5058b5..cd879fef 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -176,7 +176,10 @@ void portalCred(const String &text, const String &ssid) {
+     send(d);
+ }
+ 
+-void portalState(bool on, const String &ssid, const String &ip) {
++void portalState(bool on, const String &ssid, const String &ip, bool released) {
++    // v0.7.1: the portal is down (any stop path: on-device ESC or the phone) — forget the phone's AP name so a
++    // later reconnect reports it off. Do this even when the link is down (we released it for the portal).
++    if (!on) s_portalSsid = "";
+     if (!linkReady()) return;
+     Doc d;
+     d["t"] = "portal.state";
+@@ -184,7 +187,7 @@ void portalState(bool on, const String &ssid, const String &ip) {
+     d["ssid"] = ssid;
+     d["ip"] = ip;
+     if (ssid.length()) d["file"] = "/littlefs/BruceEvilCreds/" + ssid + "_creds.csv";
+-    d["restricted"] = linkRestricted(); // v0.7
++    if (released) d["released"] = true; // v0.7.1: link dropping to free RAM; phone reconnects when stopped
+     send(d);
+ }
+ 
+@@ -264,6 +267,9 @@ static void hello(JsonDocument &d) {
+     } else fs["sd"] = nullptr;
+     replyOk(id, r);
+     onLinkUp();
++    // v0.7.1: a fresh link means no phone portal is running (the link only returns once the portal exits),
++    // so tell the app it is off and clear any "released — running on the device" banner it was showing.
++    portalState(false, "", "");
+ }
+ 
+ // ------------------------------------------------------------------ dispatcher (link worker)
+@@ -393,12 +399,19 @@ static void jobPortal(JsonDocument &d, uint32_t id, bool start) {
+         tpl.replace("/", "");
+         cfg().portalTemplate = tpl;
+     }
++    // v0.7.1: free the WHOLE BLE stack for the AP (so the custom template loads and the AP comes up fast)
++    // instead of keeping a RAM-starved link. Tell the phone first — it keeps the portal banner and reconnects
++    // when the portal is stopped on the device — let the notification flush, then drop the link and launch.
++    portalState(true, ssid, "", /*released=*/true);
++    replyOk(id);
++    vTaskDelay(pdMS_TO_TICKS(250)); // let NimBLE push the reply + state out before the stack goes down
++    requestPortalRelease();         // the link task tears NimBLE down (frees ~44 KB internal + the PSRAM pools)
++    for (int i = 0; i < 60 && running(); i++) vTaskDelay(pdMS_TO_TICKS(25)); // wait up to ~1.5 s for it to be down
+     String path[2] = {"WiFi", "Evil Portal"};
+     if (menuRun(path, 2, err)) {
++        // Launch failed: the portal never opened, so onMenuExit won't fire. Forget the name; the link task
++        // resumes the paused link on its own once there is room again.
+         s_portalSsid = "";
+-        replyErr(id, "busy", err);
+-    } else {
+-        replyOk(id);
+     }
+ }
+ 
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 7abceb4f..3da369bc 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -10,7 +10,7 @@
+ #include <functional>
+ #include <vector>
+ 
+-#define EMBEDLINK_VERSION "0.7.0"
++#define EMBEDLINK_VERSION "0.7.1"
+ #define EMBEDLINK_PROTO 1
+ 
+ // iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
+@@ -44,7 +44,12 @@ String activePortalTemplate();
+ // phone; portalState() reports the portal coming up / going down and where the creds CSV lives.
+ String activePortalSsid();
+ void portalCred(const String &text, const String &ssid);
+-void portalState(bool on, const String &ssid, const String &ip);
++// released: v0.7.1 — the portal is starting and the BLE link is about to drop to free all RAM for the AP
++// (the phone reconnects when the portal is stopped on the device). Sent before the teardown.
++void portalState(bool on, const String &ssid, const String &ip, bool released = false);
++// v0.7.1: free the whole BLE stack (~44 KB internal + NimBLE PSRAM pools) for a phone-launched Evil Portal,
++// held down until the portal exits (onMenuExit resumes it). Called from the portal.start job.
++void requestPortalRelease();
+ // Bruce BLE-spam persistent custom name lists (NVS namespaces "bs_sp", "bs_bn"); defined in ble_spam.cpp.
+ std::vector<String> bleSpamNames(const char *ns);
+ void bleSpamSetNames(const char *ns, const std::vector<String> &names);
+diff --git a/src/modules/wifi/evil_portal.cpp b/src/modules/wifi/evil_portal.cpp
+index 1d93df0d..edd37735 100644
+--- a/src/modules/wifi/evil_portal.cpp
++++ b/src/modules/wifi/evil_portal.cpp
+@@ -162,8 +162,12 @@ void EvilPortal::beginAP() {
+     // EmbedLink v0.6.6: tell the phone the portal is up (AP name, IP, and where the creds CSV lives).
+     EMBEDLINK_PORTAL_STATE(true, apName, WiFi.softAPIP().toString());
+ 
++    // EmbedLink v0.7.1: a phone-launched portal already waited for the BLE link to be released and now has all
++    // the RAM, so a blind 3 s settle here is wasted ("takes ages to start"). Use a shorter one; stock on-device
++    // timing is unchanged.
++    int settleMs = EMBEDLINK_PORTAL_SSID().length() ? 1000 : 3000;
+     int tmp = millis();
+-    while (millis() - tmp < 3000) yield();
++    while (millis() - tmp < settleMs) yield();
+ 
+     setupRoutes();
+     dnsServer->start(53, "*", WiFi.softAPIP());
+-- 
+2.56.1
+

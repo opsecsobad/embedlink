@@ -123,11 +123,17 @@ extension AppModel {
         logActivity("Portal capture: \(c.summary)")
     }
 
-    func onPortalState(on: Bool, ssid: String, ip: String, file: String?) {
+    func onPortalState(on: Bool, ssid: String, ip: String, file: String?, released: Bool) {
         portalOn = on
         if !ssid.isEmpty { portalSSID = ssid }
         portalIP = ip
         if let file, !file.isEmpty { portalCredsFile = file }
-        logActivity(on ? "Evil Portal up: \(ssid) @ \(ip)" : "Evil Portal stopped")
+        portalReleased = on && released
+        logActivity(
+            on
+                ? (released
+                    ? "Evil Portal starting: \(ssid) — BLE released for RAM (stop it on the device)"
+                    : "Evil Portal up: \(ssid) @ \(ip)")
+                : "Evil Portal stopped")
     }
 }

@@ -414,7 +414,9 @@ public enum DeviceEvent: Equatable, Sendable {
     case wdNet(WardriveNetwork)
     case wdState(on: Bool, mode: String?, count: Int?)
     case portalCred(PortalCred)
-    case portalState(on: Bool, ssid: String, ip: String, file: String?)
+    /// `released` (v0.7.1): the portal is starting and the T-Embed is dropping the BLE link to free all RAM for
+    /// the AP. The phone keeps the portal banner and reconnects automatically once the portal is stopped on the device.
+    case portalState(on: Bool, ssid: String, ip: String, file: String?, released: Bool)
     /// v0.7: the BLE link is up but limited to STOP (Wi-Fi low on RAM during a phone Evil Portal), or back to full.
     case linkLimited(on: Bool)
     case cfg(key: String, value: JSONValue)
@@ -448,7 +450,8 @@ public enum DeviceEvent: Equatable, Sendable {
             return .portalCred(PortalCred(text: m.string("text") ?? "", ssid: m.string("ssid") ?? ""))
         case "portal.state":
             return .portalState(on: m.bool("on") ?? false, ssid: m.string("ssid") ?? "",
-                                ip: m.string("ip") ?? "", file: m.string("file"))
+                                ip: m.string("ip") ?? "", file: m.string("file"),
+                                released: m.bool("released") ?? false)
         case "link.limited":
             return .linkLimited(on: m.bool("on") ?? false)
         case "cfg":

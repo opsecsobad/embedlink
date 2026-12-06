@@ -152,6 +152,25 @@ struct PillButton: View {
     }
 }
 
+/// The visual of a full-width button, without the Button wrapper — use inside a NavigationLink.
+struct BigButtonLabel: View {
+    var title: String
+    var color: Color = .elAccent
+    var secondary = false
+    var systemImage: String? = nil
+    var body: some View {
+        HStack(spacing: 6) {
+            if let systemImage { Image(systemName: systemImage) }
+            Text(title)
+        }
+        .font(.body.weight(.semibold))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .foregroundStyle(secondary ? Color.elAccent : Color.white)
+        .background(secondary ? Color.elCard : color, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
 /// Full-width button (`.btn` / `.btn.sec`).
 struct BigButton: View {
     var title: String
@@ -161,15 +180,7 @@ struct BigButton: View {
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                if let systemImage { Image(systemName: systemImage) }
-                Text(title)
-            }
-            .font(.body.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .foregroundStyle(secondary ? Color.elAccent : Color.white)
-            .background(secondary ? Color.elCard : color, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            BigButtonLabel(title: title, color: color, secondary: secondary, systemImage: systemImage)
         }
         .buttonStyle(.plain)
     }

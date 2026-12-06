@@ -44,6 +44,10 @@ struct SystemMonitorView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(s.screen ?? "T-Embed").font(.headline)
                     Text(subtitle(s)).font(.footnote).foregroundStyle(Color.elMute)
+                    if let fw = model.deviceInfo?.firmware, !fw.isEmpty {
+                        Text(fw).font(.caption2.monospaced()).foregroundStyle(Color.elMute.opacity(0.8))
+                            .lineLimit(2).minimumScaleFactor(0.7)
+                    }
                 }
                 Spacer()
                 PressureBadge(pressure: s.memoryPressure)

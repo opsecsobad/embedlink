@@ -100,7 +100,7 @@ struct WiFiDirectPanel: View {
     @State private var handshakeURL: ShareURL?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader("Run directly on the T-Embed")
+            SectionHeader("Scan & sniff")
             HStack(spacing: 10) {
                 BigButton(title: model.wifiScanning ? "Scanning…" : "Scan Wi-Fi", systemImage: "wifi") { model.wifiScan() }
                     .disabled(!model.isConnected || model.wifiScanning)
@@ -134,24 +134,19 @@ struct WiFiDirectPanel: View {
                 }
             }
             DirectConsole()
-            SectionHeader("Targeted attack")
+
+            SectionHeader("Attacks")
             BigButton(title: "Scan & pick a target", color: .elRed, systemImage: "scope") {
                 model.startInteractive(["WiFi", "Wifi Atks"])
             }.disabled(!model.isConnected || model.bruceBusy)
-            Footnote("The T-Embed scans, sends the networks back here, and you pick the target and the attack (Deauth, …) on the phone.")
             NavigationLink(value: HomeRoute.evilPortal) {
-                HStack(spacing: 6) {
-                    Image(systemName: "wifi.router")
-                    Text("Evil Portal — capture creds")
-                }
-                .font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .foregroundStyle(Color.white)
-                .background(Color.elRed, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                BigButtonLabel(title: "Evil Portal — capture creds", color: .elRed, systemImage: "wifi.router")
             }
             .buttonStyle(.plain)
             .disabled(!model.isConnected)
+            Footnote("The T-Embed scans, sends the networks back, and you pick the target and attack (Deauth, …) here.")
+
+            SectionHeader("Capture")
             BigButton(title: "Pull latest handshake", color: .elGreen, secondary: true, systemImage: "antenna.radiowaves.left.and.right") {
                 Task { if let url = await model.pullLatestHandshake() { handshakeURL = ShareURL(url: url) } }
             }.disabled(!model.isConnected)

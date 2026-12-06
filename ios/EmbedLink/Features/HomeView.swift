@@ -14,6 +14,7 @@ struct HomeView: View {
     var body: some View {
         Page(title: "EmbedLink") {
             deviceCard
+            if model.portalOn { portalBanner }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 tile(.findPhone, "Find Phone", "Alarm · leash", "#ff453a", "iphone.radiowaves.left.and.right")
                 tile(.subGhz, "Sub-GHz", "Record · replay", "#d4a900", "wave.3.right")
@@ -86,20 +87,7 @@ struct HomeView: View {
                 }
                 .buttonStyle(.plain)
             }
-            SectionHeader("Activity")
-            Rows {
-                if model.activity.isEmpty {
-                    RowView(title: "Nothing yet — tap around.")
-                        .foregroundStyle(Color.elMute)
-                } else {
-                    ForEach(Array(model.activity.enumerated()), id: \.element.id) { i, a in
-                        if i > 0 { RowDivider() }
-                        RowView(title: a.text) {
-                            Text(a.timeText).font(.footnote).foregroundStyle(Color.elMute)
-                        }
-                    }
-                }
-            }
+            versionFooter
         }
         .confirmationDialog("Reboot the T-Embed?", isPresented: $confirmReboot, titleVisibility: .visible) {
             Button("Reboot now", role: .destructive) { model.rebootDevice() }
@@ -210,6 +198,41 @@ struct HomeView: View {
         }
         }
         .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // Shown whenever Evil Portal is running, so it's always reachable and stoppable even after you
+    // navigate away from the Evil Portal screen (the link stays up, restricted to STOP).
+    private var portalBanner: some View {
+        HStack(spacing: 12) {
+            IconSquare(symbol: "wifi.router", color: .elRed)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Evil Portal running")
+                Text("\(model.portalSSID)\(model.portalCreds.isEmpty ? "" : " · \(model.portalCreds.count) captured")")
+                    .font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
+            }
+            Spacer()
+            NavigationLink(value: HomeRoute.evilPortal) {
+                Text("Open").font(.footnote.weight(.semibold)).foregroundStyle(Color.elAccent)
+            }
+            PillButton(title: "Stop", accent: true) { model.stopEvilPortal() }
+        }
+        .padding(14)
+        .background(Color.elRed.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.elRed.opacity(0.3), lineWidth: 1))
+    }
+
+    private var versionFooter: some View {
+        VStack(spacing: 2) {
+            Text("EmbedLink \(EmbedLinkProtocol.appVersion)")
+                .font(.footnote.weight(.medium)).foregroundStyle(Color.elMute)
+            if let fw = model.deviceInfo?.firmware, !fw.isEmpty, model.isConnected {
+                Text(fw).font(.caption2).foregroundStyle(Color.elMute.opacity(0.7))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 18)
+        .padding(.bottom, 4)
     }
 
     private func tile(_ route: HomeRoute, _ title: String, _ sub: String, _ hex: String, _ symbol: String) -> some View {

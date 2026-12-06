@@ -269,3 +269,40 @@ src/modules/ble/ble_spam.cpp, src/modules/iphone/embedlink_hooks.h.
    SSID list, blespam.names get/set. (Firmware side compiles + flashes; app UI built by CI.)
 2. At the end (one release): promote embedlink-dev → embedlink, re-export firmware/patches/ from 2b6ba4d4,
    empty test/patches/, merge dev → main, release v0.6.0.
+
+## Session 10 (2026-12-06, local, hardware): v0.7 — restricted STOP-only link + native WPS Pixie-Dust tab (dev)
+User request: during Evil Portal, don't drop the BLE link — keep it alive but limited so the T-Embed only
+accepts a STOP; add the ../pixielab WPS Pixie-Dust auditor into Bruce as a new top-level tab (like WiFi/BLE);
+plus iOS cleanups and showing firmware/app versions (done app-side, see ios/PROGRESS).
+
+Done (fork `embedlink-dev`, exported to `firmware/test/patches/`, 1 patch, commit 92bdeff3):
+- **Restricted (STOP-only) link** (el_link.cpp / el_proto.cpp). Under the Wi-Fi RAM floor, if a phone-launched
+  Evil Portal is active (`activePortalSsid()`), the link now enters `enterRestricted()` — stays connected but
+  `dispatch()` accepts only `portal.stop` / `reboot` / `hello` / `cfg.get` / `sh stop`; everything else gets
+  `err busy`. Only below a new hard floor (EL_WIFI_CRIT_FREE 4 KB / EL_WIFI_CRIT_BLOCK 1.5 KB) does it still
+  `pauseForStock` (tear the stack down) to avoid OOM. New device→phone `link.limited {on,ssid}` event +
+  `restricted` on `portal.state`. Exits restricted when the portal's Wi-Fi goes down.
+- **Native WPS Pixie-Dust** tab. Ported pixielab's engine into `src/modules/wifi/pixie/` (wps_crypto.c,
+  pixie.c, wps_reg.c + headers), adapted to Bruce's classic mbedTLS (includes `mbedtls/{bignum,aes,md}.h`, PSA
+  init now non-fatal) and renamed `wps_kdf`/`wps_derive_keys` → `px_wps_*` to avoid a libwpa_supplicant clash.
+  Bruce's existing raw-TX sanity override (wifi_atks.cpp + patch.py weaken) is reused — no rawtx component.
+  New `src/modules/wifi/wps_pixie.cpp` UI (scan → pick target → run audit on a 24 KB task → VULNERABLE/PSK or
+  NOT) and new top-level `PixieMenu` (src/core/menu_items/PixieMenu.{h,cpp}) inserted after WiFi in main_menu.
+- EMBEDLINK_VERSION 0.1.0 → 0.7.0 (was stale; this is the fw string the app shows).
+
+Build: SUCCESS, app 4,651,216 B (88% of the 5 MB partition; pixie added ~17 KB since mbedTLS + BruceWifite are
+already linked). RAM dram0 69.96%.
+Flashed app-only (0x10000, bonds kept) and verified on hardware: clean boot (setup-start → setup-end →
+first-mainMenu, no panic), BLE link reconnected to its bond, encrypted. The main menu built with the Pixie tab
+present (reaching first-mainMenu proves the carousel + PixieMenu constructed OK).
+
+Touched upstream files this session: src/core/main_menu.{h,cpp} (register pixieMenu), src/modules/iphone/
+{el_link.cpp,el_proto.cpp,el_internal.h,embedlink.h}. New (ours): src/core/menu_items/PixieMenu.{h,cpp},
+src/modules/wifi/wps_pixie.{h,cpp}, src/modules/wifi/pixie/*.
+
+### Next (firmware, Session 10)
+1. Verify on hardware against a real WPS AP: the Pixie audit end-to-end (auth → assoc → M1..M7, VULNERABLE/PSK).
+   Only `zero nonce` mode was ever proven on the pixielab firmware; the rest are untested. Confirm the restricted
+   link during Evil Portal with the iPhone (watch for `link.limited`, that STOP still works, no disconnect).
+2. At the end (one release, with all of v0.6.x + v0.7 scope): promote embedlink-dev → embedlink, re-export
+   firmware/patches/ from 2b6ba4d4, empty test/patches/, merge dev → main, release v0.7.0.

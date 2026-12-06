@@ -174,3 +174,23 @@ plotted live wd.net events (that path works: wd.net → addNetwork → map).
 - WardriveView: "Load from device" + "Import CSV" (iPhone WiGLE file) + "Clear map"; map auto-fits.
 - Mock seeds BruceWardriving/*.csv; 98 Core tests pass; iOS CI green. No firmware change.
 - NOT YET promoted/released — ready on dev on top of v0.6.2. Promote+release as v0.6.3 on the user's word.
+
+## 2026-12-06 · session 10 · v0.7.0 app cleanup + Evil Portal HTML + restricted-link UI (branch `dev`)
+User: add a custom Evil Portal HTML from the phone; keep the link alive (STOP-only) instead of disconnecting;
+cleaner Wi-Fi page; remove Activity/logs from Home and make it cleaner; app version at the bottom; firmware
+version in System Monitor.
+- Home (HomeView): removed the Activity section; added a version footer (app version + firmware line when
+  connected) and a persistent Evil Portal banner (Open / Stop) shown whenever `portalOn`, so a running portal
+  is always reachable/stoppable even after navigating away.
+- Evil Portal (EvilPortalView): now has the "Captive page" picker + **Import HTML…** (wires the existing
+  AppModel+RemoteControl template backend — refresh/import/set/delete) and passes the chosen template to
+  `startEvilPortal`. Shows a yellow "link limited to STOP" note when `linkLimited`.
+- Restricted link: Core handles the new `link.limited` event (Protocol/DeviceLink/AppModel), sets `linkLimited`,
+  resets it on disconnect/portal-off. Mirrors firmware v0.7.
+- System Monitor: firmware version (deviceInfo.firmware) shown in the overview card.
+- Wi-Fi panel (DirectModuleViews): regrouped into Scan & sniff / Attacks / Capture; new BigButtonLabel.
+- Pixie tab added to the BruceMenuTree mirror (and emulator.html) as `Pixie › WPS Pixie-Dust`, reachable via
+  the generic live-menu navigation (no app-specific screen yet).
+- Version bumped to 0.7.0 (build 13). 104 Core tests pass on Linux. App builds via CI.
+- NOT YET promoted/released — on dev. Promote dev→main + release v0.7.0 on the user's word (after hardware
+  verification of the Pixie audit and the restricted link with the iPhone).

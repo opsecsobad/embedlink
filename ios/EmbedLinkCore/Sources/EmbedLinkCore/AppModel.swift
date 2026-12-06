@@ -189,6 +189,8 @@ public final class AppModel {
     public internal(set) var portalIP = ""
     public internal(set) var portalCredsFile: String?
     public internal(set) var portalCreds: [PortalCred] = []
+    /// v0.7: the T-Embed kept the BLE link up but limited it to STOP (Wi-Fi low on RAM during the portal).
+    public internal(set) var linkLimited = false
 
     // MARK: system monitor (task manager)
     public internal(set) var sysSnapshot: SystemSnapshot?
@@ -400,6 +402,7 @@ public final class AppModel {
         defaults.set(false, forKey: K.auto)
         tearDownLink()
         linkStatus = .disconnected
+        linkLimited = false
         updateKeepAlive()
         if was { logActivity("Disconnected from T-Embed") }
     }
@@ -583,6 +586,10 @@ public final class AppModel {
             onPortalCred(c)
         case .portalState(let on, let ssid, let ip, let file):
             onPortalState(on: on, ssid: ssid, ip: ip, file: file)
+            if !on { linkLimited = false }
+        case .linkLimited(let on):
+            linkLimited = on
+            logActivity(on ? "Link limited to STOP (Wi-Fi low on RAM)" : "Link back to full control")
         case .cfg(let key, let value):
             if key == "storage.default", let s = value.stringValue.flatMap(StorageLocation.init(rawValue:)) {
                 storageDefault = s

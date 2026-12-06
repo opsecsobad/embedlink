@@ -453,6 +453,7 @@ const TREE=L('Main Menu',[
   L('Config',[INFO('Change MAC','Current MAC:',hexb(6)),INFO('Add Evil Wifi','SSID: _','[keyboard input]'),INFO('Remove Evil Wifi','No evil wifis saved'),TG('sshlog',()=>S.cfg.sshlog?'SSH/Telnet Log OFF':'SSH/Telnet Log ON'),
    L('Evil Wifi Settings',[INFO('Set Gateway IP','172.0.0.1'),INFO('Password Mode','Save only'),INFO('Rename /creds','/creds'),INFO('Allow /creds access','OFF'),INFO('Rename /ssid','/ssid'),INFO('Allow /ssid access','OFF'),INFO('Display endpoints','OFF'),BK]),BK]),
   MM]),
+ L('Pixie',[RUN('WPS Pixie-Dust','Auditing WPS (M1..M7)','creds',{rate:.04})]),
  L('BLE',[X('Media Cmds','stub'),SCAN('BLE Scan','ble'),RUN('iBeacon','Advertising iBeacon','adv'),X('Bad BLE','fs',{t:'txt'}),X('BLE Keyboard','stub'),
   L('BLE Spam',['Apple Pairing Prompt','Apple Action Modal','Apple Not Your Device','Android Device Alert','Windows Swift Pair','Samsung BLE Spam','BLE Beacon Spam','Random / All'].map(n=>RUN(n,'Advertising','adv')).concat([BK])),
   L('BLE Suite',['Quick Vulnerability Scan','Deep Device Profiling','FastPair Attack Suite','HFP (Hands-Free) Suite','Audio Suite','HID Attack Suite','Memory Corruption Suite','DoS Attacks','Payload Delivery','Testing Tools','Universal Attack Chain','BLE Sniffer'].map(n=>X(n,'stub')).concat([BK])),

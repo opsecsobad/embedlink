@@ -71,7 +71,7 @@ public final class DeviceLink {
     /// Device-originated message types we understand (anything else with an `id` gets `unknown_type`).
     static let knownEvents: Set<String> = [
         "status", "cap", "adv", "rssi", "alarm", "leash", "fakecall", "viz", "gps.want", "wd.net", "wd.state",
-        "portal.cred", "portal.state", "cfg",
+        "portal.cred", "portal.state", "link.limited", "cfg",
         "bt.track.stop", "viz.f",
     ]
 

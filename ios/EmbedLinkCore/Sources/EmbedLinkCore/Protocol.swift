@@ -415,6 +415,8 @@ public enum DeviceEvent: Equatable, Sendable {
     case wdState(on: Bool, mode: String?, count: Int?)
     case portalCred(PortalCred)
     case portalState(on: Bool, ssid: String, ip: String, file: String?)
+    /// v0.7: the BLE link is up but limited to STOP (Wi-Fi low on RAM during a phone Evil Portal), or back to full.
+    case linkLimited(on: Bool)
     case cfg(key: String, value: JSONValue)
     case other(Message)
 
@@ -447,6 +449,8 @@ public enum DeviceEvent: Equatable, Sendable {
         case "portal.state":
             return .portalState(on: m.bool("on") ?? false, ssid: m.string("ssid") ?? "",
                                 ip: m.string("ip") ?? "", file: m.string("file"))
+        case "link.limited":
+            return .linkLimited(on: m.bool("on") ?? false)
         case "cfg":
             // Not in v0.1; tolerated (see Proposed changes: device→phone cfg echo).
             return .cfg(key: m.string("key") ?? "", value: m["val"] ?? .null)

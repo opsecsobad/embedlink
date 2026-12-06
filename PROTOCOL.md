@@ -268,3 +268,26 @@ and a v0.6 app degrades gracefully on older firmware (feature-gated on the new `
 
 7. **`cfg.get` additions.** `cfg` now also carries `portal.template` and `beacon.listPresent` (bool, whether
    `/littlefs/embedlink_ssids.txt` exists). Unknown to older firmware, simply absent there.
+
+### 2026-12-06 · both · restricted (STOP-only) link + Pixie-Dust tab (v0.7.0, backward compatible)
+
+1. **Restricted link instead of a dropped link during Evil Portal.** Before, when Wi-Fi made internal RAM tight
+   while the phone-launched Evil Portal ran, the firmware tore the BLE stack down (the phone saw a disconnect).
+   Now, if a phone-launched portal is active (`activePortalSsid()` set), the firmware keeps the link **up but
+   limited to STOP** between a 9 KB "low" floor and a 4 KB hard-critical floor. Only below the hard floor does it
+   still tear the stack down (to avoid an out-of-memory crash).
+   - While limited, `dispatch` accepts only `portal.stop`, `reboot`, `hello`, `cfg.get`, and `sh` with the line
+     `stop`; every other message gets `err busy "link limited to STOP — stop the Evil Portal to resume"`.
+   - New device→phone event `{"t":"link.limited","on":true|false,"ssid":"<ap>"}` announces entering/leaving the
+     limited state. `portal.state` also now carries `"restricted":bool`. Older apps ignore both; the app shows a
+     "link limited — stop to resume" note and keeps its Stop button working. The limit clears automatically when
+     the portal stops (Wi-Fi goes down) and the link returns to full control.
+
+2. **Evil Portal screen gains the custom-HTML picker.** The Home → Evil Portal screen now exposes the template
+   management from item 4 of the 2026-12-05 v0.6.0 section (import `.html`, pick/delete, "Bruce built-in"), and
+   passes the chosen template name in `portal.start`. No new message types.
+
+3. **"Pixie" main-menu tab (WPS Pixie-Dust).** A new top-level Bruce menu entry, grouped with the Wi-Fi tab, runs
+   a from-scratch WPS external-registrar + the pixiewps solver on the device's own radio (ported from the
+   standalone pixielab firmware). It needs no new protocol: the app reaches it through the existing live-menu
+   navigation (`menu`/`menusel`/`menurun`), and it appears in the mirrored menu tree as `Pixie › WPS Pixie-Dust`.

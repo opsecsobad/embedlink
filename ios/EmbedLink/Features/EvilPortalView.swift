@@ -29,9 +29,13 @@ struct EvilPortalView: View {
                         .disabled(model.portalOn)
                     if model.portalOn {
                         HStack(spacing: 8) {
-                            Circle().fill(Color.elGreen).frame(width: 8, height: 8)
+                            Circle().fill(model.linkLimited ? Color.elYellow : Color.elGreen).frame(width: 8, height: 8)
                             Text("Up: “\(model.portalSSID)”\(model.portalIP.isEmpty ? "" : " · \(model.portalIP)")")
                                 .font(.footnote).foregroundStyle(Color.elMute)
+                        }
+                        if model.linkLimited {
+                            Text("Link limited to STOP — Wi-Fi is low on memory. The T-Embed stays connected and only accepts Stop; it goes back to normal when you stop the portal.")
+                                .font(.caption).foregroundStyle(Color.elYellow)
                         }
                         BigButton(title: "Stop portal", color: .elRed, systemImage: "stop.fill") { model.stopEvilPortal() }
                     } else {

@@ -29,7 +29,9 @@ final class PortalTests: XCTestCase {
         XCTAssertEqual(m.deviceInfo?.has("portal"), true)
 
         m.startEvilPortal(ssid: "Free Airport WiFi")
-        await waitUntil(5) { m.portalOn && m.portalSSID == "Free Airport WiFi" }
+        // portalOn/portalSSID are set optimistically by startEvilPortal; portalIP only arrives with the
+        // asynchronous portal.state event, so wait for it too (this race flaked on macOS CI, passed on Linux).
+        await waitUntil(5) { m.portalOn && m.portalSSID == "Free Airport WiFi" && m.portalIP == "172.0.0.1" }
         XCTAssertEqual(m.portalIP, "172.0.0.1")
 
         // Two victims submit the form → two live portal.cred events.

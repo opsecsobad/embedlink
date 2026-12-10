@@ -37,20 +37,31 @@ common=(
 )
 log=$out/xcodebuild.log
 mkdir -p "$out"
-# Same defines as LinuxKit's iSH-ARM64 app target (AppARM64.xcconfig: GuestARM64 + XtermRenderer).
-xcodebuild -project "$vendor/iSH.xcodeproj" \
-    -target libish -target libish_emu -target libfakefs -target libiSHApp \
-    "${common[@]}" GUEST_ARCH=arm64 \
+# 1. The runtime (Meson/Ninja). LinuxKit's app target runs app/xcode-build-arm64.sh as a build phase with
+#    Xcode's environment; give it the same environment here (SDKROOT + IPHONEOS_DEPLOYMENT_TARGET make the
+#    cross clang target iPhoneOS; build-machine tools unset them).
+(
+    export SRCROOT="$vendor" TARGET_NAME=iSH-ARM64 CONFIGURATION=Release ARCHS=arm64 GUEST_ARCH=arm64
+    export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)" IPHONEOS_DEPLOYMENT_TARGET=15.0
+    export MESON_BUILD_DIR="$out/meson" CONFIGURATION_BUILD_DIR="$out/meson-products"
+    export NINJA_TARGETS="libish.a libish_emu.a libfakefs.a" ISH_LOG="" ISH_LOGGER=nslog
+    export GCC_PREPROCESSOR_DEFINITIONS="GUEST_ARM64=1 DEBUG=1 USE_XTERM_RENDERER=1"
+    /bin/sh "$vendor/app/xcode-build-arm64.sh"
+) >"$log" 2>&1 || { grep -E 'error|ERROR' "$log" | head -60; tail -60 "$log"; exit 1; }
+
+# 2. LinuxKit's app layer (boot, terminal VC, settings) with the iSH-ARM64 app's defines (AppARM64.xcconfig).
+xcodebuild -project "$vendor/iSH.xcodeproj" -target libiSHApp "${common[@]}" \
     GCC_PREPROCESSOR_DEFINITIONS='GUEST_ARM64=1 DEBUG=1 USE_XTERM_RENDERER=1' \
-    build >"$log" 2>&1 || { grep -E 'error:' "$log" | head -60; tail -40 "$log"; exit 1; }
+    build >>"$log" 2>&1 || { grep -E 'error:' "$log" | head -60; tail -40 "$log"; exit 1; }
 xcodebuild -project "$vendor/deps/libarchive.xcodeproj" -target libarchive "${common[@]}" \
     build >>"$log" 2>&1 || { grep -E 'error:' "$log" | head -60; tail -40 "$log"; exit 1; }
 
 mkdir -p "$out/lib"
 products=$out/sym/Release-iphoneos
-for lib in libish libish_emu libfakefs libiSHApp; do
-    cp -fL "$products/$lib.a" "$out/lib/$lib.a"
+for lib in libish libish_emu libfakefs; do
+    cp -fL "$out/meson/$lib.a" "$out/lib/$lib.a"
 done
+cp -fL "$products/libiSHApp.a" "$out/lib/libiSHApp.a"
 archive=$(find "$out/sym" -name 'libarchive.a' -o -name 'libarchive*.a' | head -n 1)
 test -n "$archive" || { echo 'libarchive.a not found'; find "$out/sym" -name '*.a'; exit 1; }
 cp -fL "$archive" "$out/lib/libarchive.a"

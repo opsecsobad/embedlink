@@ -107,7 +107,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: xcodebuild-log
-          path: ios/build.log
+          path: |
+            ios/build.log
+            ios/Agent/build/linuxkit/xcodebuild.log
           if-no-files-found: ignore
           retention-days: 7
 

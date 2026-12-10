@@ -24,6 +24,11 @@ targets:
       - path: EmbedLink
       # Agent tab: EmbedLink's glue to the embedded LinuxKit (Debian) runtime.
       - path: Agent/LinuxKitBridge
+      # LinuxKit app files its iSH-ARM64 target compiles but libiSHApp doesn't contain
+      # (/mnt/iPhone mount, /dev/location, /dev/clipboard). DebugServer.c is stubbed out in LKHost.m.
+      - path: Agent/vendor/ios-linuxkit/app/iOSFS.m
+      - path: Agent/vendor/ios-linuxkit/app/LocationDevice.m
+      - path: Agent/vendor/ios-linuxkit/app/PasteboardDevice.m
       - path: Agent/overlay/RootfsPatch.bundle
         type: folder
         buildPhase: resources

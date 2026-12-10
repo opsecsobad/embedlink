@@ -33,7 +33,9 @@ file -L "$work/root/usr/bin/bash" | grep -q 'ARM aarch64'
 test -e "$work/root/usr/sbin/init"
 test -x "$work/root/usr/local/bin/embedlink-agent"
 test -x "$work/root/usr/local/bin/lilygo"
-test -e "$work/root/home/agent/.local/bin/claude"
+# claude is an absolute symlink into ~/.local/share/claude/versions: resolve it inside the rootfs.
+claude_target=$(readlink "$work/root/home/agent/.local/bin/claude")
+test -x "$work/root$claude_target"
 grep -q '^root:[^:]*:0:0:[^:]*:/home/agent:' "$work/root/etc/passwd"
 
 mkdir -p "$(dirname "$out")"

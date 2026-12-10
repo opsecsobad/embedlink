@@ -216,5 +216,8 @@ version in System Monitor.
 - Sandbox: Debian sees only its rootfs and the app's Documents at /mnt/iPhone (~/workspace/lilygo-files).
   Claude Code settings allow `lilygo` without prompts, deny reading the bridge token; auto-updates/telemetry off.
 - Verified (Linux): 112 Core tests incl. 8 `AgentBridgeTests`; `lilygo` exit-code mapping against a stub server.
-- Unverified: everything LinuxKit/Xcode (CI builds it), the rootfs build (CI, arm64 Docker), and all of it on
-  the iPhone (boot time, memory with EmbedLink + emulator in one process, OAuth login flow, keyboard layout).
+- CI green (run 48650609544, dev, macos-15 + Xcode 26.3): LinuxKit libs build, rootfs builds (Claude Code
+  2.1.341, 238 MB gz), app links, `EmbedLink.ipa` = 246 MB (artifact `EmbedLink-ipa`). macos-26 runners never got
+  assigned (GitHub capacity), so the build job runs on macos-15.
+- Unverified on the iPhone (verify on hardware): Start/boot time, first rootfs import, memory with EmbedLink + emulator
+  in one process (boot time, memory with EmbedLink + emulator in one process, OAuth login flow, keyboard layout).

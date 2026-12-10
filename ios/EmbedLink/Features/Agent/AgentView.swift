@@ -1,294 +1,583 @@
 import SwiftUI
+import UIKit
 import EmbedLinkCore
 
-enum AgentPalette {
-    static let pink = Color(hex: "#ff8fb1")
-    static let peach = Color(hex: "#ffb36b")
-    static let sky = Color(hex: "#5ac8fa")
-    static let lilac = Color(hex: "#c79bff")
-    static let ink = Color(hex: "#0d0b14")
-    static let gradient = LinearGradient(colors: [Color.elAccent, pink, lilac], startPoint: .topLeading, endPoint: .bottomTrailing)
+// Agent tab: a pixel habitat where a small Claude creature lives next to a tiny T-Embed. Claude itself runs headless
+// (Remote Control, see AgentController); this page wakes it up, signs it in and sends you to the Claude app.
+
+enum Pix {
+    static let night = Color(hex: "#1a1433")     // page
+    static let dusk = Color(hex: "#2d2459")      // habitat window, bubble, fields
+    static let ember = Color(hex: "#ff7a1a")     // the creature, primary button (EmbedLink orange)
+    static let emberDeep = Color(hex: "#c2500f")
+    static let cream = Color(hex: "#ffe9c9")     // text, the starburst
+    static let mint = Color(hex: "#74f0b8")      // on / ok
+    static let rose = Color(hex: "#ff8aa8")      // cheeks, problems
+    static let haze = Color(hex: "#9a90c9")      // secondary text, sleeping things
+    static let ink = Color(hex: "#120d24")       // eyes, outlines
+    static let shell = Color(hex: "#3a3355")     // the tiny T-Embed
+    static let shellEdge = Color(hex: "#4b4370")
+    static let knob = Color(hex: "#6a628f")
+    static let screenOn = Color(hex: "#2b6f8f")
+    static let screenText = Color(hex: "#5ac8fa")
+
+    /// Pixelify Sans (bundled, SIL OFL); falls back to the system font if it didn't load.
+    static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .custom("Pixelify Sans", size: size).weight(weight)
+    }
 }
 
-/// Agent tab: Claude Code in the embedded Debian, driving the T-Embed through `lilygo`.
 struct AgentView: View {
     @Environment(AppModel.self) private var model
     @Environment(AgentController.self) private var agent
-    @State private var editingClaudeMD = false
-    @State private var copied: String?
+    @Environment(\.openURL) private var openURL
+    @State private var code = ""
+    @State private var showRules = false
+    @State private var copied = false
+    @FocusState private var codeFocused: Bool
 
     var body: some View {
-        ZStack {
-            if agent.fullScreen && agent.state == .running {
-                AgentTerminalScreen()
-                    .transition(.move(edge: .bottom))
-            } else {
-                landing
-                    .transition(.opacity)
-            }
-        }
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: agent.fullScreen)
-        .toolbar(agent.fullScreen ? .hidden : .visible, for: .navigationBar)
-        .sheet(isPresented: $editingClaudeMD) { ClaudeMDEditor() }
-    }
-
-    // MARK: landing
-
-    private var landing: some View {
         ScrollView {
-            VStack(spacing: 16) {
-                hero
-                if case .failed(let why) = agent.state { failedCard(why) }
-                promptIdeas
-                claudeMDCard
-                howItWorks
-                if !model.agentLog.isEmpty { recentCommands }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 24)
-        }
-        .background(
-            ZStack {
-                Color.elBG
-                RadialGradient(colors: [AgentPalette.lilac.opacity(0.22), .clear], center: .topLeading, startRadius: 10, endRadius: 380)
-                RadialGradient(colors: [Color.elAccent.opacity(0.16), .clear], center: .topTrailing, startRadius: 10, endRadius: 320)
-            }
-            .ignoresSafeArea()
-        )
-        .navigationTitle("Agent")
-    }
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Claude")
+                    .font(Pix.font(34, .bold))
+                    .foregroundStyle(Pix.cream)
+                    .accessibilityAddTraits(.isHeader)
 
-    private var hero: some View {
-        VStack(spacing: 14) {
-            AgentMascot(mood: agent.state == .preparing ? .thinking : agent.state == .running ? .happy : .idle)
-                .frame(width: 132, height: 132)
-                .padding(.top, 8)
-            VStack(spacing: 4) {
-                Text(agent.state == .preparing ? "Waking up…" : agent.state == .running ? "I'm awake!" : "Hi! I'm your T-Embed agent")
-                    .font(.title2.weight(.bold))
-                    .multilineTextAlignment(.center)
-                Text("Claude Code in a tiny Debian sandbox on your iPhone. Ask in plain words, it drives the LilyGO for you.")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.elMute)
-                    .multilineTextAlignment(.center)
-            }
-            HStack(spacing: 8) {
-                StatusPill(on: model.isConnected, onText: "T-Embed linked", offText: "T-Embed offline", icon: "antenna.radiowaves.left.and.right")
-                StatusPill(on: agent.debianInstalled || agent.state == .running, onText: "Debian ready", offText: "First start unpacks", icon: "shippingbox.fill")
-            }
-            startButton
-            if agent.state == .preparing { PreparingNote(firstStart: !agent.debianInstalled, since: agent.startedAt ?? Date()) }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(AgentPalette.gradient.opacity(0.55), lineWidth: 1))
-        .padding(.top, 6)
-    }
+                Habitat(mood: mood, deviceLinked: model.isConnected)
+                    .accessibilityElement()
+                    .accessibilityLabel(habitatLabel)
 
-    private var startButton: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            agent.start()
-        } label: {
-            HStack(spacing: 8) {
-                if agent.state == .preparing {
-                    ProgressView().tint(.white)
-                } else {
-                    Image(systemName: agent.state == .running ? "terminal.fill" : "sparkles")
-                }
-                Text(agent.state == .running ? "Open Claude" : agent.state == .preparing ? "Starting…" : "Start")
-            }
-            .font(.headline)
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background(AgentPalette.gradient, in: Capsule())
-            .shadow(color: Color.elAccent.opacity(0.45), radius: 14, y: 6)
-        }
-        .buttonStyle(SquishStyle())
-        .disabled(agent.state == .preparing || !agent.canRun)
-        .opacity(agent.canRun ? 1 : 0.5)
-    }
-
-    private func failedCard(_ why: String) -> some View {
-        Card {
-            Label("Couldn't start", systemImage: "exclamationmark.triangle.fill")
-                .font(.headline)
-                .foregroundStyle(Color.elYellow)
-            Text(why).font(.subheadline).foregroundStyle(Color.elMute).padding(.top, 4)
-        }
-    }
-
-    private struct Idea: Identifiable {
-        var icon: String
-        var text: String
-        var id: String { text }
-    }
-
-    private static let ideas: [Idea] = [
-        Idea(icon: "figure.walk", text: "Start wardriving and tell me what you find every few minutes"),
-        Idea(icon: "wifi", text: "Scan nearby Wi-Fi and summarize the security of each network"),
-        Idea(icon: "rainbow", text: "Make my LED ring rainbow, then play a happy beep"),
-        Idea(icon: "tv", text: "List my IR remotes and turn the TV off"),
-        Idea(icon: "doc.text.magnifyingglass", text: "Look through my wardrive CSVs and find open networks I saw more than once"),
-    ]
-
-    private var promptIdeas: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("Try asking", trailing: copied == nil ? "tap to copy" : "copied ✓")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(Self.ideas) { idea in
-                        let icon = idea.icon, text = idea.text
-                        Button {
-                            UIPasteboard.general.string = text
-                            UINotificationFeedbackGenerator().notificationOccurred(.success)
-                            copied = text
-                            Task { try? await Task.sleep(nanoseconds: 1_800_000_000); if copied == text { copied = nil } }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Image(systemName: icon).font(.title3).foregroundStyle(AgentPalette.gradient)
-                                Text(text).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.leading)
-                                Spacer(minLength: 0)
+                SpeechBubble {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(line).font(Pix.font(17)).foregroundStyle(Pix.cream)
+                        if let hint { Text(hint).font(Pix.font(15)).foregroundStyle(Pix.rose) }
+                        if waiting, let since = agent.startedAt {
+                            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                                Text(elapsed(since, ctx.date)).font(Pix.font(14)).foregroundStyle(Pix.haze).monospacedDigit()
                             }
-                            .padding(12)
-                            .frame(width: 168, height: 112, alignment: .topLeading)
-                            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(copied == text ? Color.elGreen : .clear, lineWidth: 1.5))
                         }
-                        .buttonStyle(SquishStyle())
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-        }
-    }
 
-    private var claudeMDCard: some View {
-        Button { editingClaudeMD = true } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "doc.richtext.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color.elAccent)
-                    .frame(width: 44, height: 44)
-                    .background(Color.elAccent.opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("CLAUDE.md").font(.headline).foregroundStyle(.white)
-                    Text("The agent's instructions: how to use the T-Embed with lilygo. Make it yours.")
-                        .font(.footnote).foregroundStyle(Color.elMute).multilineTextAlignment(.leading)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(Color.elMute)
-            }
-            .padding(14)
-            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(SquishStyle())
-    }
+                actions
 
-    private var howItWorks: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("How it works")
-            VStack(spacing: 0) {
-                InfoRow(icon: "lock.shield.fill", tint: AgentPalette.sky, title: "Sandboxed",
-                        text: "A Debian that lives inside EmbedLink. It only sees its own files and your LilyGO library (~/workspace/lilygo-files).")
-                RowDivider()
-                InfoRow(icon: "antenna.radiowaves.left.and.right", tint: Color.elAccent, title: "lilygo commands",
-                        text: "Claude runs `lilygo wardrive start`, `lilygo ir send …` and friends; EmbedLink passes them to the T-Embed.")
-                RowDivider()
-                InfoRow(icon: "person.crop.circle.badge.checkmark", tint: AgentPalette.pink, title: "Your Claude account",
-                        text: "First start: pick a theme, then log in. Tap the link, sign in in Safari, paste the code back (📋 button).")
-                RowDivider()
-                InfoRow(icon: "tortoise.fill", tint: AgentPalette.lilac, title: "Patient little friend",
-                        text: "Linux runs in an emulator here, so Claude starts slowly. Keep EmbedLink open while it works.")
-            }
-            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-    }
+                deviceLog
+                    .padding(.top, 10)
 
-    private var recentCommands: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("What the agent did")
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(model.agentLog.prefix(8)) { l in AgentLogBubble(line: l) }
-            }
-        }
-    }
-}
-
-// MARK: - Full-screen terminal
-
-struct AgentTerminalScreen: View {
-    @Environment(AppModel.self) private var model
-    @Environment(AgentController.self) private var agent
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                AgentMascot(mood: .happy).frame(width: 30, height: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Agent").font(.subheadline.weight(.bold))
-                    HStack(spacing: 4) {
-                        Circle().fill(model.isConnected ? Color.elGreen : Color.elMute).frame(width: 6, height: 6)
-                        Text(model.isConnected ? "T-Embed linked" : "T-Embed offline").font(.caption2).foregroundStyle(Color.elMute)
+                Button { showRules = true } label: {
+                    HStack {
+                        Text("Rules Claude follows").font(Pix.font(16))
+                        Spacer()
+                        Text("CLAUDE.md").font(Pix.font(14)).foregroundStyle(Pix.haze)
                     }
-                }
-                Spacer(minLength: 6)
-                if let last = model.agentLog.first {
-                    AgentLogBubble(line: last, compact: true)
-                        .transition(.scale.combined(with: .opacity))
-                        .id(last.id)
-                }
-                Button {
-                    agent.minimize()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 14, weight: .bold))
-                        .frame(width: 32, height: 32)
-                        .background(Color.white.opacity(0.08), in: Circle())
+                    .foregroundStyle(Pix.cream)
+                    .padding(14)
+                    .overlay(PixelFrame(step: 3).stroke(Pix.dusk, lineWidth: 3))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Minimize")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(AgentPalette.ink)
-            .overlay(alignment: .bottom) { Rectangle().fill(AgentPalette.gradient).frame(height: 1).opacity(0.6) }
-            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: model.agentLog.first?.id)
-
-            LinuxTerminal()
-                .ignoresSafeArea(.keyboard, edges: .bottom)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
-        .background(AgentPalette.ink.ignoresSafeArea())
-        .foregroundStyle(.white)
+        .scrollDismissesKeyboard(.interactively)
+        .background(Pix.night.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showRules) { ClaudeMDEditor() }
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: State → creature, words, buttons
+
+    private var mood: Habitat.Mood {
+        switch agent.phase {
+        case .asleep: .asleep
+        case .booting, .starting, .checking: .busy
+        case .login: .puzzled
+        case .running: .happy
+        case .failed: .dizzy
+        }
+    }
+
+    private var waiting: Bool {
+        switch agent.phase {
+        case .booting, .starting, .checking: true
+        default: false
+        }
+    }
+
+    private var line: String {
+        switch agent.phase {
+        case .asleep:
+            guard agent.canRun else { return "This build of EmbedLink doesn't include my Debian, so I can't wake up." }
+            return agent.firstStart
+                ? "Zzz… Wake me up and I'll show up in your Claude app, ready to drive the T-Embed. The first wake-up unpacks my Debian and takes a few minutes."
+                : "Zzz… Wake me up and I'll show up in your Claude app, ready to drive the T-Embed."
+        case .booting:
+            return agent.firstStart ? "Unpacking my little Debian. It's only this slow the first time." : "Booting up…"
+        case .starting(let msg): return msg
+        case .login: return "I need to sign in to your Claude account once."
+        case .checking: return "Checking the code…"
+        case .running:
+            return "I'm awake. Open the Claude app and pick “\(AgentController.sessionName)”. I keep running while EmbedLink is in the background."
+        case .failed(let msg): return msg
+        }
+    }
+
+    private var hint: String? {
+        if case .login(_, let h) = agent.phase, !h.isEmpty { return h }
+        if case .running = agent.phase, !model.isConnected { return "The T-Embed isn't linked. Wake it up, or ask me to connect." }
+        return nil
+    }
+
+    private var habitatLabel: String {
+        let device = model.isConnected ? "T-Embed linked" : "T-Embed not linked"
+        switch agent.phase {
+        case .asleep: return "Claude is asleep. \(device)."
+        case .running: return "Claude is awake. \(device)."
+        case .failed: return "Claude ran into a problem. \(device)."
+        default: return "Claude is getting ready. \(device)."
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        switch agent.phase {
+        case .asleep:
+            Button("Wake up") { agent.start() }
+                .buttonStyle(PixelButtonStyle())
+                .disabled(!agent.canRun)
+        case .failed:
+            Button("Try again") { agent.start() }.buttonStyle(PixelButtonStyle())
+        case .booting, .starting, .checking:
+            VStack(spacing: 12) {
+                MarchingBlocks()
+                Button("Put back to sleep") { agent.stop() }.buttonStyle(PixelButtonStyle(kind: .text))
+            }
+        case .login(let url, _):
+            VStack(alignment: .leading, spacing: 14) {
+                LoginStep(number: 1, text: "Sign in on Claude's page, then copy the code it shows you.")
+                Button("Open sign-in page") { if let url { openURL(url) } }
+                    .buttonStyle(PixelButtonStyle())
+                    .disabled(url == nil)
+                LoginStep(number: 2, text: "Paste the code here.")
+                TextField("", text: $code, prompt: Text("Code from the sign-in page").foregroundStyle(Pix.haze))
+                    .font(Pix.font(17))
+                    .foregroundStyle(Pix.cream)
+                    .tint(Pix.ember)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($codeFocused)
+                    .submitLabel(.go)
+                    .onSubmit(sendCode)
+                    .padding(14)
+                    .background(PixelFrame(step: 3).fill(Pix.dusk))
+                    .overlay(PixelFrame(step: 3).stroke(codeFocused ? Pix.ember : Pix.haze.opacity(0.5), lineWidth: 2))
+                HStack(spacing: 12) {
+                    Button("Paste") { code = UIPasteboard.general.string ?? code }
+                        .buttonStyle(PixelButtonStyle(kind: .quiet))
+                    Button("Sign in", action: sendCode)
+                        .buttonStyle(PixelButtonStyle())
+                        .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                Button("Put back to sleep") { agent.stop() }.buttonStyle(PixelButtonStyle(kind: .text))
+            }
+        case .running(let link):
+            VStack(spacing: 12) {
+                Button("Open Claude app") { openURL(link ?? URL(string: "https://claude.ai/code")!) }
+                    .buttonStyle(PixelButtonStyle())
+                HStack(spacing: 12) {
+                    if let link {
+                        Button(copied ? "Copied" : "Copy link") {
+                            UIPasteboard.general.url = link
+                            copied = true
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                copied = false
+                            }
+                        }
+                        .buttonStyle(PixelButtonStyle(kind: .quiet))
+                    }
+                    Button("Put to sleep") { agent.stop() }.buttonStyle(PixelButtonStyle(kind: .quiet))
+                }
+            }
+        }
+    }
+
+    private func sendCode() {
+        let c = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !c.isEmpty else { return }
+        agent.submitLoginCode(c)
+        code = ""
+        codeFocused = false
+    }
+
+    private func elapsed(_ from: Date, _ now: Date) -> String {
+        let s = max(0, Int(now.timeIntervalSince(from)))
+        return s < 60 ? "\(s) s" : "\(s / 60) min \(s % 60) s"
+    }
+
+    // MARK: What Claude did on the device
+
+    @ViewBuilder private var deviceLog: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("On the T-Embed").font(Pix.font(20, .semibold)).foregroundStyle(Pix.cream)
+            if model.agentLog.isEmpty {
+                Text("Nothing yet. Try asking Claude “start wardriving and tell me what you find”.")
+                    .font(Pix.font(15)).foregroundStyle(Pix.haze)
+            } else {
+                ForEach(model.agentLog.suffix(8).reversed()) { entry in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Rectangle().fill(entry.ok ? Pix.mint : Pix.rose).frame(width: 8, height: 8)
+                            .accessibilityLabel(entry.ok ? "Done" : "Failed")
+                        Text(entry.command).font(Pix.font(15)).foregroundStyle(Pix.cream).lineLimit(2)
+                        Spacer(minLength: 8)
+                        Text(entry.date, style: .time).font(Pix.font(13)).foregroundStyle(Pix.haze)
+                    }
+                }
+            }
+        }
     }
 }
 
-/// Hosts LinuxKit's terminal view controller (one instance for the app's lifetime).
-struct LinuxTerminal: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
-        let container = UIViewController()
-        container.view.backgroundColor = UIColor(red: 0x0d / 255, green: 0x0b / 255, blue: 0x14 / 255, alpha: 1)
-        let term = LKHost.shared.terminalViewController()
-        if term.parent != nil {
-            term.willMove(toParent: nil)
-            term.view.removeFromSuperview()
-            term.removeFromParent()
+// MARK: - The habitat (one pixel scene, 64 × 30 cells)
+
+struct Habitat: View {
+    enum Mood { case asleep, busy, puzzled, happy, dizzy }
+    var mood: Mood
+    var deviceLinked: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let cols = 64
+    static let rows = 30
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+            let frame = reduceMotion ? 0 : Int(ctx.date.timeIntervalSinceReferenceDate * 4)
+            Canvas { gc, size in
+                let px = max(1, floor(min(size.width / CGFloat(Self.cols), size.height / CGFloat(Self.rows))))
+                let ox = floor((size.width - px * CGFloat(Self.cols)) / 2)
+                let oy = floor((size.height - px * CGFloat(Self.rows)) / 2)
+                HabitatScene(mood: mood, deviceLinked: deviceLinked, frame: frame)
+                    .draw(PixelPainter(gc: gc, px: px, ox: ox, oy: oy))
+            }
         }
-        container.addChild(term)
-        term.view.translatesAutoresizingMaskIntoConstraints = false
-        container.view.addSubview(term.view)
-        NSLayoutConstraint.activate([
-            term.view.leadingAnchor.constraint(equalTo: container.view.leadingAnchor),
-            term.view.trailingAnchor.constraint(equalTo: container.view.trailingAnchor),
-            term.view.topAnchor.constraint(equalTo: container.view.topAnchor),
-            term.view.bottomAnchor.constraint(equalTo: container.view.bottomAnchor),
-        ])
-        term.didMove(toParent: container)
-        return container
+        .aspectRatio(CGFloat(Self.cols) / CGFloat(Self.rows), contentMode: .fit)
+        .background(Pix.dusk)
+        .clipShape(PixelFrame(step: 4))
+        .overlay(PixelFrame(step: 4).stroke(Pix.ink, lineWidth: 3))
+    }
+}
+
+/// Fills whole cells of the habitat grid.
+struct PixelPainter {
+    var gc: GraphicsContext
+    let px: CGFloat
+    let ox: CGFloat
+    let oy: CGFloat
+
+    func dot(_ x: Int, _ y: Int, _ c: Color) {
+        rect(x, y, 1, 1, c)
     }
 
-    func updateUIViewController(_ vc: UIViewController, context: Context) {}
+    func rect(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ c: Color) {
+        let r = CGRect(x: ox + CGFloat(x) * px, y: oy + CGFloat(y) * px, width: CGFloat(w) * px, height: CGFloat(h) * px)
+        gc.fill(Path(r), with: .color(c))
+    }
+
+    /// A bitmap: one string per row; "." is empty, any other character takes its color from `colors`.
+    func sprite(_ rows: [String], at x: Int, _ y: Int, _ colors: [Character: Color]) {
+        for (j, row) in rows.enumerated() {
+            for (i, ch) in row.enumerated() where ch != "." {
+                if let c = colors[ch] { dot(x + i, y + j, c) }
+            }
+        }
+    }
+}
+
+struct HabitatScene {
+    var mood: Habitat.Mood
+    var deviceLinked: Bool
+    var frame: Int
+
+    /// The creature: a round ember body under a floating starburst. 15 × 16 cells.
+    static let body: [String] = [
+        ".....S.S.S.....",
+        "......SSS......",
+        ".....SSSSS.....",
+        "......SSS......",
+        ".....S.S.S.....",
+        "...............",
+        "...OOOOOOOOO...",
+        "..OOOOOOOOOOO..",
+        ".OOOOOOOOOOOOO.",
+        ".OOOOOOOOOOOOO.",
+        ".OOOOOOOOOOOOO.",
+        ".OOOOOOOOOOOOO.",
+        ".OOOOOOOOOOOOO.",
+        "..OOOOOOOOOOO..",
+        "...DDDDDDDDD...",
+        "...DD.....DD...",
+    ]
+    static let stars: [(Int, Int)] = [(4, 3), (11, 7), (21, 2), (30, 6), (37, 2), (46, 5), (55, 3), (60, 8), (26, 10), (57, 12)]
+    static let glyphZ = ["ZZZ", "..Z", ".Z.", "Z..", "ZZZ"]
+    static let glyphQ = [".Q.", "Q.Q", "..Q", ".Q.", "...", ".Q."]
+    static let glyphBang = ["B", "B", "B", ".", "B"]
+    static let glyphHeart = ["H.H", "HHH", ".H."]
+
+    func draw(_ p: PixelPainter) {
+        for (i, s) in Self.stars.enumerated() {
+            let twinkle = (frame + i * 3) % 12 == 0
+            p.dot(s.0, s.1, twinkle ? Pix.cream : Pix.haze.opacity(0.55))
+        }
+        p.rect(0, 26, Habitat.cols, 4, Pix.ink.opacity(0.55))
+        for x in stride(from: (frame / 2) % 4, to: Habitat.cols, by: 4) { p.dot(x, 27, Pix.haze.opacity(0.25)) }
+        drawCreature(p)
+        drawDevice(p)
+    }
+
+    private func drawCreature(_ p: PixelPainter) {
+        let x = 14
+        let bob: Int
+        switch mood {
+        case .asleep: bob = (frame / 4) % 2         // slow breathing
+        case .busy, .happy: bob = frame % 2          // hopping
+        case .puzzled, .dizzy: bob = 0
+        }
+        let y = 10 + bob
+        let spark: Color
+        switch mood {
+        case .asleep, .dizzy: spark = Pix.haze
+        case .happy: spark = frame % 4 < 2 ? Pix.cream : Pix.mint
+        case .busy, .puzzled: spark = Pix.cream
+        }
+        var rows = Self.body
+        if mood == .busy, frame % 2 == 1 { // the starburst turns while it works
+            rows[0] = "....S.....S...."
+            rows[1] = ".....S.S.S....."
+            rows[2] = "......SSS......"
+            rows[3] = ".....S.S.S....."
+            rows[4] = "....S.....S...."
+        }
+        if mood == .busy || mood == .happy, frame % 2 == 1 { rows[15] = "....DD...DD...." }
+        p.sprite(rows, at: x, y, ["S": spark, "O": Pix.ember, "D": Pix.emberDeep])
+
+        // Arms (the left one waves when happy).
+        let wave = mood == .happy && frame % 4 < 2
+        p.dot(x - 1, y + (wave ? 8 : 11), Pix.ember)
+        p.dot(x - 1, y + (wave ? 9 : 12), Pix.ember)
+        p.dot(x + 15, y + 11, Pix.ember)
+        p.dot(x + 15, y + 12, Pix.ember)
+
+        let e = Pix.ink
+        switch mood {
+        case .asleep:
+            p.rect(x + 3, y + 10, 3, 1, e)
+            p.rect(x + 9, y + 10, 3, 1, e)
+            p.dot(x + 7, y + 12, e)
+            let rise = (frame / 2) % 6
+            p.sprite(Self.glyphZ, at: x + 17, y - 1 - rise / 2, ["Z": Pix.haze.opacity(rise > 3 ? 0.4 : 0.9)])
+        case .happy:
+            for (cx, cy) in [(3, 10), (4, 9), (5, 10), (9, 10), (10, 9), (11, 10)] { p.dot(x + cx, y + cy, e) }
+            p.dot(x + 6, y + 12, e)
+            p.dot(x + 7, y + 13, e)
+            p.dot(x + 8, y + 12, e)
+            if frame % 8 < 4 { p.sprite(Self.glyphHeart, at: x + 17, y + 1, ["H": Pix.rose]) }
+        case .dizzy:
+            for (cx, cy) in [(3, 9), (5, 9), (4, 10), (3, 11), (5, 11), (9, 9), (11, 9), (10, 10), (9, 11), (11, 11)] {
+                p.dot(x + cx, y + cy, e)
+            }
+            p.rect(x + 6, y + 12, 3, 1, e)
+            p.sprite(Self.glyphBang, at: x + 18, y + 1, ["B": Pix.rose])
+        case .busy, .puzzled:
+            let look = mood == .busy ? 1 : 0     // glances at the T-Embed while working
+            let up = mood == .puzzled ? -1 : 0
+            if frame % 20 == 0 {                 // blink
+                p.rect(x + 4, y + 10, 2, 1, e)
+                p.rect(x + 9, y + 10, 2, 1, e)
+            } else {
+                p.rect(x + 4 + look, y + 9 + up, 2, 2, e)
+                p.rect(x + 9 + look, y + 9 + up, 2, 2, e)
+                p.dot(x + 4 + look, y + 9 + up, Pix.cream)
+                p.dot(x + 9 + look, y + 9 + up, Pix.cream)
+            }
+            p.dot(x + 7, y + 12, e)
+            if mood == .puzzled { p.sprite(Self.glyphQ, at: x + 17, y - 1, ["Q": Pix.cream]) }
+        }
+        p.rect(x + 2, y + 11, 2, 1, Pix.rose)
+        p.rect(x + 11, y + 11, 2, 1, Pix.rose)
+    }
+
+    /// A tiny T-Embed: case, screen, knob and its ring of LEDs (lit and turning while it's linked).
+    private func drawDevice(_ p: PixelPainter) {
+        let x = 40, y = 13
+        p.rect(x, y, 13, 13, Pix.shell)
+        p.rect(x, y, 13, 1, Pix.shellEdge)
+        p.rect(x, y, 1, 13, Pix.shellEdge)
+        p.rect(x + 2, y + 2, 9, 4, deviceLinked ? Pix.screenOn : Pix.ink)
+        if deviceLinked {
+            p.rect(x + 3, y + 3, 4, 1, Pix.screenText)
+            if frame % 2 == 0 { p.rect(x + 3, y + 4, 6, 1, Pix.screenText.opacity(0.6)) }
+        }
+        let kx = x + 5, ky = y + 8
+        p.rect(kx, ky, 2, 2, Pix.knob)
+        let ring = [(kx - 1, ky - 1), (kx, ky - 1), (kx + 1, ky - 1), (kx + 2, ky - 1),
+                    (kx + 2, ky), (kx + 2, ky + 1), (kx + 2, ky + 2), (kx + 1, ky + 2),
+                    (kx, ky + 2), (kx - 1, ky + 2), (kx - 1, ky + 1), (kx - 1, ky)]
+        let head = frame % ring.count
+        for (i, c) in ring.enumerated() {
+            let color: Color
+            if !deviceLinked {
+                color = Pix.ink
+            } else {
+                let d = (i - head + ring.count) % ring.count
+                color = d == 0 ? Pix.ember : (d < 3 ? Pix.mint : Pix.mint.opacity(0.35))
+            }
+            p.dot(c.0, c.1, color)
+        }
+    }
+}
+
+// MARK: - Pixel parts
+
+/// A rectangle with stepped (pixel) corners.
+struct PixelFrame: InsettableShape {
+    var step: CGFloat = 3
+    var inset: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        let s = min(step, r.width / 4, r.height / 4)
+        let pts: [CGPoint] = [
+            CGPoint(x: r.minX + 2 * s, y: r.minY), CGPoint(x: r.maxX - 2 * s, y: r.minY),
+            CGPoint(x: r.maxX - 2 * s, y: r.minY + s), CGPoint(x: r.maxX - s, y: r.minY + s),
+            CGPoint(x: r.maxX - s, y: r.minY + 2 * s), CGPoint(x: r.maxX, y: r.minY + 2 * s),
+            CGPoint(x: r.maxX, y: r.maxY - 2 * s), CGPoint(x: r.maxX - s, y: r.maxY - 2 * s),
+            CGPoint(x: r.maxX - s, y: r.maxY - s), CGPoint(x: r.maxX - 2 * s, y: r.maxY - s),
+            CGPoint(x: r.maxX - 2 * s, y: r.maxY), CGPoint(x: r.minX + 2 * s, y: r.maxY),
+            CGPoint(x: r.minX + 2 * s, y: r.maxY - s), CGPoint(x: r.minX + s, y: r.maxY - s),
+            CGPoint(x: r.minX + s, y: r.maxY - 2 * s), CGPoint(x: r.minX, y: r.maxY - 2 * s),
+            CGPoint(x: r.minX, y: r.minY + 2 * s), CGPoint(x: r.minX + s, y: r.minY + 2 * s),
+            CGPoint(x: r.minX + s, y: r.minY + s), CGPoint(x: r.minX + 2 * s, y: r.minY + s),
+        ]
+        var p = Path()
+        p.addLines(pts)
+        p.closeSubpath()
+        return p
+    }
+
+    func inset(by amount: CGFloat) -> PixelFrame {
+        var f = self
+        f.inset += amount
+        return f
+    }
+}
+
+/// Status text in a stepped bubble whose tail points up at the creature.
+struct SpeechBubble<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Spacer().frame(width: 72)
+                VStack(spacing: 0) {
+                    Rectangle().fill(Pix.dusk).frame(width: 6, height: 4)
+                    Rectangle().fill(Pix.dusk).frame(width: 14, height: 4)
+                }
+            }
+            content
+                .padding(16)
+                .background(PixelFrame(step: 3).fill(Pix.dusk))
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct LoginStep: View {
+    var number: Int
+    var text: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text("\(number)")
+                .font(Pix.font(15, .bold))
+                .foregroundStyle(Pix.night)
+                .frame(width: 24, height: 24)
+                .background(PixelFrame(step: 2).fill(Pix.cream))
+            Text(text).font(Pix.font(16)).foregroundStyle(Pix.cream)
+        }
+    }
+}
+
+/// Waiting indicator: blocks filling left to right in steps.
+struct MarchingBlocks: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.3)) { ctx in
+            let n = 10
+            let lit = reduceMotion ? n / 2 : Int(ctx.date.timeIntervalSinceReferenceDate / 0.3) % (n + 1)
+            HStack(spacing: 4) {
+                ForEach(0..<n, id: \.self) { i in
+                    Rectangle().fill(i < lit ? Pix.ember : Pix.dusk).frame(height: 12)
+                }
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Working")
+    }
+}
+
+struct PixelButtonStyle: ButtonStyle {
+    enum Kind { case primary, quiet, text }
+    var kind: Kind = .primary
+
+    func makeBody(configuration: Configuration) -> some View {
+        PixelButtonBody(configuration: configuration, kind: kind)
+    }
+}
+
+private struct PixelButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let kind: PixelButtonStyle.Kind
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let down = configuration.isPressed
+        switch kind {
+        case .primary:
+            // A chunky key: the deep layer underneath shows as a 5 pt edge until you press it down.
+            configuration.label
+                .font(Pix.font(20, .semibold))
+                .foregroundStyle(Pix.night)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(PixelFrame(step: 3).fill(isEnabled ? Pix.ember : Pix.haze.opacity(0.5)))
+                .offset(y: down ? 5 : 0)
+                .background(PixelFrame(step: 3).fill(isEnabled ? Pix.emberDeep : Pix.dusk).offset(y: 5))
+                .padding(.bottom, 5)
+                .contentShape(Rectangle())
+        case .quiet:
+            configuration.label
+                .font(Pix.font(17))
+                .foregroundStyle(isEnabled ? Pix.cream : Pix.haze)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(PixelFrame(step: 3).fill(down ? Pix.dusk : Color.clear))
+                .overlay(PixelFrame(step: 3).stroke(Pix.cream.opacity(isEnabled ? 0.7 : 0.3), lineWidth: 2))
+                .contentShape(Rectangle())
+        case .text:
+            configuration.label
+                .font(Pix.font(16))
+                .foregroundStyle(Pix.haze)
+                .opacity(down ? 0.6 : 1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+        }
+    }
 }
 
 // MARK: - CLAUDE.md editor
@@ -303,12 +592,13 @@ struct ClaudeMDEditor: View {
         NavigationStack {
             TextEditor(text: $text)
                 .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(Pix.cream)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 8)
-                .background(AgentPalette.ink)
+                .background(Pix.night)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .navigationTitle("CLAUDE.md")
+                .navigationTitle("Rules Claude follows")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -323,7 +613,7 @@ struct ClaudeMDEditor: View {
                         Button("Reset to default", role: .destructive) { confirmReset = true }
                     }
                 }
-                .confirmationDialog("Replace your CLAUDE.md with the default?", isPresented: $confirmReset, titleVisibility: .visible) {
+                .confirmationDialog("Replace your rules with the default CLAUDE.md?", isPresented: $confirmReset, titleVisibility: .visible) {
                     Button("Reset", role: .destructive) {
                         agent.resetClaudeMD()
                         load()
@@ -337,202 +627,5 @@ struct ClaudeMDEditor: View {
     private func load() {
         AgentWorkspace.installClaudeMD(in: agent.docs)
         text = (try? String(contentsOf: agent.claudeMDURL, encoding: .utf8)) ?? AgentWorkspace.defaultClaudeMD
-    }
-}
-
-// MARK: - Small pieces
-
-struct AgentMascot: View {
-    enum Mood { case idle, thinking, happy }
-    var mood: Mood
-    @State private var bob = false
-    @State private var blink = false
-    @State private var spin = 0.0
-
-    var body: some View {
-        GeometryReader { geo in
-            let s = min(geo.size.width, geo.size.height)
-            ZStack {
-                // antenna
-                Capsule().fill(Color.white.opacity(0.85)).frame(width: s * 0.035, height: s * 0.16).offset(y: -s * 0.40)
-                Circle()
-                    .fill(mood == .thinking ? AgentPalette.sky : Color.elAccent)
-                    .frame(width: s * 0.12, height: s * 0.12)
-                    .shadow(color: (mood == .thinking ? AgentPalette.sky : Color.elAccent).opacity(0.9), radius: s * 0.06)
-                    .offset(y: -s * 0.48)
-                    .scaleEffect(bob ? 1.12 : 0.92, anchor: .center)
-                // head
-                RoundedRectangle(cornerRadius: s * 0.26, style: .continuous)
-                    .fill(AgentPalette.gradient)
-                    .frame(width: s * 0.82, height: s * 0.66)
-                    .shadow(color: AgentPalette.pink.opacity(0.45), radius: s * 0.08, y: s * 0.04)
-                // face plate
-                RoundedRectangle(cornerRadius: s * 0.2, style: .continuous)
-                    .fill(AgentPalette.ink)
-                    .frame(width: s * 0.64, height: s * 0.44)
-                HStack(spacing: s * 0.17) {
-                    eye(s)
-                    eye(s)
-                }
-                .offset(y: -s * 0.04)
-                // smile / thinking dots
-                Group {
-                    if mood == .thinking {
-                        HStack(spacing: s * 0.04) {
-                            ForEach(0..<3) { i in
-                                Circle().fill(Color.white.opacity(0.8)).frame(width: s * 0.045)
-                                    .opacity(Int(spin) % 3 == i ? 1 : 0.35)
-                            }
-                        }
-                    } else {
-                        Capsule()
-                            .trim(from: 0.5, to: 1)
-                            .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: s * 0.03, lineCap: .round))
-                            .frame(width: s * (mood == .happy ? 0.22 : 0.16), height: s * 0.12)
-                            .rotationEffect(.degrees(180))
-                    }
-                }
-                .offset(y: s * 0.11)
-                // cheeks
-                HStack(spacing: s * 0.42) {
-                    Circle().fill(AgentPalette.pink.opacity(0.55)).frame(width: s * 0.08)
-                    Circle().fill(AgentPalette.pink.opacity(0.55)).frame(width: s * 0.08)
-                }
-                .offset(y: s * 0.06)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .offset(y: bob ? -s * 0.03 : s * 0.03)
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { bob = true }
-        }
-        .task(id: mood) {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: mood == .thinking ? 350_000_000 : UInt64.random(in: 2_200_000_000...4_200_000_000))
-                if mood == .thinking {
-                    spin += 1
-                } else {
-                    withAnimation(.easeInOut(duration: 0.08)) { blink = true }
-                    try? await Task.sleep(nanoseconds: 120_000_000)
-                    withAnimation(.easeInOut(duration: 0.1)) { blink = false }
-                }
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func eye(_ s: CGFloat) -> some View {
-        Capsule()
-            .fill(mood == .thinking ? AgentPalette.sky : Color.white)
-            .frame(width: s * 0.09, height: blink ? s * 0.015 : s * (mood == .happy ? 0.1 : 0.13))
-    }
-}
-
-struct StatusPill: View {
-    var on: Bool
-    var onText: String
-    var offText: String
-    var icon: String
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.caption2)
-            Text(on ? onText : offText).font(.caption.weight(.semibold))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .foregroundStyle(on ? Color.elGreen : Color.elMute)
-        .background((on ? Color.elGreen : Color.elMute).opacity(0.14), in: Capsule())
-    }
-}
-
-struct PreparingNote: View {
-    var firstStart: Bool
-    var since: Date
-    private static let steps = ["Unpacking Debian", "Teaching it about your T-Embed", "Brewing some tea", "Waking up Claude Code", "Almost there"]
-
-    var body: some View {
-        TimelineView(.periodic(from: since, by: 1)) { ctx in
-            let t = Int(ctx.date.timeIntervalSince(since))
-            VStack(spacing: 4) {
-                Text("\(Self.steps[min(Self.steps.count - 1, t / 12)])… \(t)s")
-                    .font(.footnote.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(AgentPalette.sky)
-                Text(firstStart ? "First start unpacks Debian + Claude Code (a few minutes). Later starts take seconds." : "Booting Debian…")
-                    .font(.caption)
-                    .foregroundStyle(Color.elMute)
-                    .multilineTextAlignment(.center)
-            }
-        }
-    }
-}
-
-struct AgentLogBubble: View {
-    var line: AgentLogLine
-    var compact = false
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: line.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .foregroundStyle(line.ok ? Color.elGreen : Color.elRed)
-                .font(.caption)
-            Text("lilygo \(line.command)")
-                .font(.system(size: compact ? 11 : 12, design: .monospaced))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if !compact {
-                Spacer(minLength: 0)
-                Text(line.date, style: .time).font(.caption2).foregroundStyle(Color.elMute)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, compact ? 5 : 8)
-        .frame(maxWidth: compact ? 170 : .infinity, alignment: .leading)
-        .background(Color.white.opacity(compact ? 0.08 : 0.06), in: Capsule())
-    }
-}
-
-struct InfoRow: View {
-    var icon: String
-    var tint: Color
-    var title: String
-    var text: String
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 30, height: 30)
-                .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(text).font(.footnote).foregroundStyle(Color.elMute)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-    }
-}
-
-struct SectionTitle: View {
-    var title: String
-    var trailing: String?
-    init(_ title: String, trailing: String? = nil) {
-        self.title = title
-        self.trailing = trailing
-    }
-    var body: some View {
-        HStack {
-            Text(title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Color.elMute)
-            Spacer()
-            if let trailing { Text(trailing).font(.caption).foregroundStyle(Color.elMute) }
-        }
-        .padding(.horizontal, 4)
-    }
-}
-
-struct SquishStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }

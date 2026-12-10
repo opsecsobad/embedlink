@@ -221,3 +221,15 @@ version in System Monitor.
   assigned (GitHub capacity), so the build job runs on macos-15.
 - Unverified on the iPhone (verify on hardware): Start/boot time, first rootfs import, memory with EmbedLink + emulator
   in one process (boot time, memory with EmbedLink + emulator in one process, OAuth login flow, keyboard layout).
+
+## 2026-12-11 · Agent: headless Remote Control + pixel page · on `dev`
+- The terminal is gone. Wake up boots Debian with `embedlink-init` as PID 1, which starts `embedlink-agentd`: it signs
+  in (`claude auth login`, the app shows the link and passes the pasted code through a FIFO) and runs
+  `claude remote-control --name "T-Embed agent"`. You talk to it from the Claude app; EmbedLink stays alive in the
+  background through the silent-audio keep-alive (`setAgentAwake`). Put to sleep / Wake up again without rebooting.
+- New Agent page: pixel habitat (original ember creature with a starburst, a tiny T-Embed whose LED ring shows the
+  BLE link), speech-bubble status, chunky pixel buttons, sign-in steps, "On the T-Embed" log. Pixelify Sans (OFL).
+- Verified (Linux): 114 Core tests; `Agent/tests/test-agentd.sh` (fake claude: bad/good code, running, stop, restart).
+- Verify on hardware: busybox init with our wrapper; `script`/pty and FIFO under LinuxKit; Remote Control's real
+  output (the session URL regex; without it the page still says "pick T-Embed agent in the Claude app"); background
+  CPU limits while Claude works with the screen off; sign-in code round trip.

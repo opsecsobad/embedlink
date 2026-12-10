@@ -14,11 +14,19 @@
 		</dict>
 		<dict>
 			<key>dst</key>
-			<string>/usr/local/bin/embedlink-agent</string>
+			<string>/usr/local/bin/embedlink-init</string>
 			<key>mode</key>
 			<string>0755</string>
 			<key>src</key>
-			<string>files/usr/local/bin/embedlink-agent</string>
+			<string>files/usr/local/bin/embedlink-init</string>
+		</dict>
+		<dict>
+			<key>dst</key>
+			<string>/usr/local/bin/embedlink-agentd</string>
+			<key>mode</key>
+			<string>0755</string>
+			<key>src</key>
+			<string>files/usr/local/bin/embedlink-agentd</string>
 		</dict>
 		<dict>
 			<key>dst</key>
@@ -38,6 +46,6 @@
 		</dict>
 	</array>
 	<key>version</key>
-	<integer>100</integer>
+	<integer>101</integer>
 </dict>
 </plist>

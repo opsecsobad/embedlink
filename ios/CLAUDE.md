@@ -16,11 +16,12 @@ ios/
     Resources/           Assets, IR DB subset, sounds
     Features/Agent/      Agent tab (Claude Code in embedded LinuxKit Debian), AgentBridgeServer (127.0.0.1)
   Agent/                 everything the Agent tab needs besides Swift:
-    LinuxKitBridge/      LKHost.{h,m}: boots LinuxKit, hands out its terminal VC (only header Swift sees)
-    overlay/             RootfsPatch.bundle: lilygo CLI, embedlink-agent launcher, Claude Code settings.
+    LinuxKitBridge/      LKHost.{h,m}: boots LinuxKit headless (only header Swift sees)
+    overlay/             RootfsPatch.bundle: lilygo CLI, embedlink-init (PID 1) + embedlink-agentd, Claude settings.
                          Applied to existing installs when manifest `version` grows: BUMP IT on every change.
     rootfs/              build.sh + agent-setup.sh: Debian (LinuxKit Debian edition) + Claude Code + agent layer
     scripts/             build-linuxkit.sh: LinuxKit static libs (macOS/Xcode only)
+    tests/               test-agentd.sh: the daemon's state machine with a fake `claude` (runs on Linux)
     vendor.env           pinned LinuxKit fork + commit (GPL-3.0)
   EmbedLinkTests/        parser + protocol tests
   PROGRESS.md
@@ -51,7 +52,14 @@ The machine is Linux with no Xcode. Route: **GitHub Actions `macos-latest`** in 
 
 - LinuxKit (`opsecsobad/ios-linuxkit`, branch `debian-edition`, iSH-derived, GPL-3.0) is linked as static libs
   (`libish`, `libish_emu`, `libfakefs`, `libiSHApp`, `libarchive`), built by `Agent/scripts/build-linuxkit.sh` in CI.
-  Its storyboards + xterm.js assets are app resources (project.yml). The kernel boots once per process (Start).
+  The kernel boots once per process (first Wake up). **No terminal**: PID 1 is `embedlink-init`, which starts
+  `embedlink-agentd` and execs busybox init.
+- `embedlink-agentd` runs Claude Code as **Remote Control** (`claude remote-control --name "T-Embed agent"`, in a
+  pty via `script`); the user drives it from the Claude app while EmbedLink stays alive in the background
+  (`AppModel.setAgentAwake` → silent-audio keep-alive). Sign-in: `claude auth login` with its stdin on a FIFO; the
+  app shows the link and sends the pasted code. App ⇄ daemon files in `Documents/.agent`: `want` ("run|stop <id>"),
+  `login-code`, `state.json` (`AgentDaemonStatus`), `claude.log`, `agentd.log`.
+- The Agent page is pixel art (Pixelify Sans, SIL OFL, `Resources/Fonts`; habitat drawn on a 64 × 30 Canvas grid).
 - `lilygo` (bash + curl in Debian) → `http://127.0.0.1:<port>/v1/run` with a bearer token from
   `Documents/.agent/bridge.env` (Documents = `/mnt/iPhone` in Debian) → `AppModel.agentRun` (EmbedLinkCore,
   tested on Linux in `AgentBridgeTests`). No new BLE messages: every command maps onto existing ones.

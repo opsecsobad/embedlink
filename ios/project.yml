@@ -106,6 +106,8 @@ targets:
           - JetBrainsMonoNerdFontMono-Bold.ttf
           - FiraCodeNerdFontMono-Regular.ttf
           - FiraCodeNerdFontMono-Bold.ttf
+          # Agent tab (Pixelify Sans, SIL OFL 1.1, Resources/Fonts/PixelifySans-OFL.txt).
+          - PixelifySans.ttf
         LSSupportsOpeningDocumentsInPlace: false
         CFBundleDocumentTypes:
           - CFBundleTypeName: Flipper and Bruce files

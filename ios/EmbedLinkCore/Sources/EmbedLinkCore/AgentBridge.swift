@@ -27,6 +27,35 @@ public struct AgentLogLine: Equatable, Identifiable, Sendable {
     public var date: Date
 }
 
+// MARK: - Agent daemon status (Documents/.agent/state.json)
+
+public struct AgentDaemonStatus: Codable, Equatable, Sendable {
+    public enum Phase: String, Codable, Sendable { case stopped, starting, login, checking, running, error }
+    public var state: Phase
+    public var url: String
+    public var message: String
+    public var time: Double
+
+    public init(state: Phase, url: String = "", message: String = "", time: Double = 0) {
+        self.state = state; self.url = url; self.message = message; self.time = time
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = Phase(rawValue: try c.decode(String.self, forKey: .state)) ?? .error
+        url = (try? c.decode(String.self, forKey: .url)) ?? ""
+        message = (try? c.decode(String.self, forKey: .message)) ?? ""
+        time = (try? c.decode(Double.self, forKey: .time)) ?? 0
+    }
+
+    /// The session link, if Remote Control printed one.
+    public var link: URL? {
+        let t = url.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("https://"), let u = URL(string: t) else { return nil }
+        return u
+    }
+}
+
 // MARK: - Workspace files shared with Debian (Documents is mounted at /mnt/iPhone)
 
 public enum AgentWorkspace {
@@ -64,6 +93,42 @@ public enum AgentWorkspace {
         try? FileManager.default.removeItem(at: bridgeEnv(in: docs))
     }
 
+    // MARK: Agent daemon (embedlink-agentd in Debian): it runs Claude Code as a Remote Control server.
+    // App → daemon: `want` ("run <id>" / "stop <id>"), `login-code`. Daemon → app: `state.json`.
+
+    public static func daemonFile(_ name: String, in docs: URL) -> URL {
+        docs.appendingPathComponent(privateFolder).appendingPathComponent(name)
+    }
+
+    /// Asks the daemon to start (true) or stop (false) Claude. Each request gets a new id, so a repeat
+    /// (Try again after an error) counts as new.
+    public static func request(run: Bool, in docs: URL, id: String = UUID().uuidString) throws {
+        let url = daemonFile("want", in: docs)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("\(run ? "run" : "stop") \(id)\n".utf8).write(to: url, options: .atomic)
+    }
+
+    /// The code from Claude's sign-in page (the daemon feeds it to `claude auth login`).
+    public static func submitLoginCode(_ code: String, in docs: URL) throws {
+        let clean = code.filter { !$0.isWhitespace }
+        guard !clean.isEmpty else { return }
+        let url = daemonFile("login-code", in: docs)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((clean + "\n").utf8).write(to: url, options: .atomic)
+    }
+
+    public static func readStatus(in docs: URL) -> AgentDaemonStatus? {
+        guard let data = try? Data(contentsOf: daemonFile("state.json", in: docs)) else { return nil }
+        return try? JSONDecoder().decode(AgentDaemonStatus.self, from: data)
+    }
+
+    /// Before booting Debian: forget the last app session's state and requests.
+    public static func resetDaemonFiles(in docs: URL) {
+        for name in ["state.json", "want", "login-code"] {
+            try? FileManager.default.removeItem(at: daemonFile(name, in: docs))
+        }
+    }
+
     /// 32 random bytes as hex.
     public static func makeToken() -> String {
         var g = SystemRandomNumberGenerator()
@@ -88,7 +153,9 @@ public enum AgentWorkspace {
         *inside the app* on the phone — it is slow (interpreted, no JIT), so keep commands short and avoid heavy
         tools (no compiling, no big installs, no `find /`).
 
-        The user is on their phone and types with a touch keyboard: keep answers short, friendly and skimmable.
+        You run as a **Remote Control** session: the user talks to you from the Claude app (or claude.ai/code),
+        often while EmbedLink sits in the background. They type on a phone: keep answers short, friendly and
+        skimmable. Tool approvals show up in their Claude app.
 
         ## How to use the T-Embed: the `lilygo` command
 

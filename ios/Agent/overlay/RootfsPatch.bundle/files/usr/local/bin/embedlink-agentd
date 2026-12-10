@@ -1,0 +1,179 @@
+#!/bin/bash
+# EmbedLink Agent daemon: runs Claude Code as a Remote Control server, so you drive it from the Claude app
+# (or claude.ai/code). No terminal: the app and this daemon talk through files in /mnt/iPhone/.agent
+# (the app's Documents/.agent):
+#   want         written by the app: "run <id>" or "stop <id>" (a new id = a new request)
+#   login-code   written by the app: the code from Claude's sign-in page
+#   state.json   written here: {"state": starting|login|checking|running|stopped|error, "url", "message", "time"}
+#   claude.log   Remote Control's output (for the URL and errors)
+# Shipped by the app's rootfs overlay: app updates overwrite local edits.
+export HOME=${EMBEDLINK_AGENT_HOME:-/home/agent} USER=root LOGNAME=root SHELL=/bin/bash LANG=C.UTF-8
+export TERM=xterm-256color COLORTERM=truecolor
+export PATH="${EMBEDLINK_PATH_PREFIX:+$EMBEDLINK_PATH_PREFIX:}$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# shellcheck disable=SC1091
+[ -f /etc/profile.d/embedlink.sh ] && . /etc/profile.d/embedlink.sh
+
+FILES=${EMBEDLINK_FILES:-/mnt/iPhone} # the app's Documents
+A=$FILES/.agent
+SHARE=${EMBEDLINK_SHARE:-/usr/local/share/embedlink}
+WS=$HOME/workspace
+NAME="T-Embed agent"
+mkdir -p "$A"
+exec >>"$A/agentd.log" 2>&1
+echo "--- agentd $(date -Is) pid $$"
+
+state() { # state NAME [url] [message]
+    jq -n --arg s "$1" --arg u "${2:-}" --arg m "${3:-}" --argjson t "$(date +%s)" \
+        '{state: $s, url: $u, message: $m, time: $t}' >"$A/state.json.tmp" && mv -f "$A/state.json.tmp" "$A/state.json"
+    echo "state $1 ${3:-}"
+}
+want() { cat "$A/want" 2>/dev/null || true; }
+stop_requested() { case "$(want)" in stop*) return 0 ;; esac; return 1; }
+# Credentials file instead of `claude auth status`: every claude start costs a minute under the emulator.
+logged_in() { [ -s "$HOME/.claude/.credentials.json" ]; }
+
+setup_workspace() {
+    mkdir -p "$WS" "$HOME/.claude"
+    [ -e "$WS/lilygo-files" ] || ln -s "$FILES" "$WS/lilygo-files"
+    if [ -f "$FILES/Agent/CLAUDE.md" ]; then
+        [ "$(readlink "$WS/CLAUDE.md")" = "$FILES/Agent/CLAUDE.md" ] || { rm -f "$WS/CLAUDE.md"; ln -s "$FILES/Agent/CLAUDE.md" "$WS/CLAUDE.md"; }
+    fi
+    [ -f "$HOME/.claude/settings.json" ] || cp "$SHARE/claude-settings.json" "$HOME/.claude/settings.json"
+    # Remote Control can't ask "trust this folder?" (no terminal) and onboarding must be done already.
+    local cj=$HOME/.claude.json
+    [ -s "$cj" ] || echo '{}' >"$cj"
+    jq --arg ws "$WS" '.hasCompletedOnboarding = true | .projects[$ws].hasTrustDialogAccepted = true' "$cj" >"$cj.tmp" &&
+        mv -f "$cj.tmp" "$cj"
+}
+
+# Claude's sign-in: `claude auth login` prints a URL and reads the code from stdin (a FIFO fed by the app).
+login() {
+    local fifo=/tmp/embedlink-login out=$A/login.log url="" lp code size=0 i
+    rm -f "$fifo" "$A/login-code"
+    mkfifo "$fifo"
+    : >"$out"
+    state starting "" "Getting the sign-in link…"
+    BROWSER=/bin/false claude auth login --claudeai <"$fifo" >"$out" 2>&1 &
+    lp=$!
+    exec 3>"$fifo" # keep the FIFO open, or the first EOF ends the login
+    for i in $(seq 1 900); do
+        url=$(grep -aoE 'https://[^[:space:]]+' "$out" | head -n 1)
+        [ -n "$url" ] && break
+        kill -0 "$lp" 2>/dev/null || break
+        stop_requested && break
+        sleep 1
+    done
+    if [ -z "$url" ]; then
+        kill "$lp" 2>/dev/null
+        exec 3>&-
+        stop_requested && return 1
+        state error "" "Couldn't get a sign-in link. $(tail -n 2 "$out" | tr -d '\r' | tr '\n' ' ')"
+        return 1
+    fi
+    state login "$url"
+    while kill -0 "$lp" 2>/dev/null; do
+        if stop_requested; then kill "$lp" 2>/dev/null; break; fi
+        if [ -s "$A/login-code" ]; then
+            code=$(tr -d '\r\n ' <"$A/login-code")
+            rm -f "$A/login-code"
+            size=$(stat -c %s "$out")
+            state checking "$url"
+            printf '%s\n' "$code" >&3
+        fi
+        # Still running after a code and printed something new: the code was refused, ask again.
+        if [ "$size" -gt 0 ] && [ "$(stat -c %s "$out")" -gt "$size" ] && sleep 2 && kill -0 "$lp" 2>/dev/null; then
+            size=0
+            state login "$url" "That code didn't work. Copy the whole code from the sign-in page and paste it again."
+        fi
+        sleep 1
+    done
+    exec 3>&-
+    wait "$lp" 2>/dev/null
+    rm -f "$fifo"
+    logged_in
+}
+
+# Every process below PID (script puts claude in its own session, so process groups don't cover it).
+tree() {
+    local c
+    for c in $(pgrep -P "$1"); do tree "$c"; done
+    echo "$1"
+}
+rc_pid=""
+stop_rc() {
+    [ -n "$rc_pid" ] || return 0
+    local pids
+    pids=$(tree "$rc_pid")
+    kill -TERM $pids 2>/dev/null
+    for _ in 1 2 3 4 5; do kill -0 $pids 2>/dev/null || break; sleep 1; done
+    kill -KILL $pids 2>/dev/null
+    rc_pid=""
+}
+
+# Remote Control in a pseudo-terminal (script): it expects one. stdin never ends (sleep), output goes to claude.log.
+remote_control() {
+    local log=$A/claude.log url="" clean
+    : >"$log"
+    state starting "" "Starting Claude… the first start takes a few minutes on a phone."
+    cd "$WS" || return 1
+    setsid bash -c 'sleep infinity | script -qfec "stty cols 200 rows 50 2>/dev/null; exec claude remote-control --name \"$0\"" "$1"' \
+        "$NAME" "$log" </dev/null >/dev/null 2>&1 &
+    rc_pid=$!
+    while kill -0 "$rc_pid" 2>/dev/null; do
+        if stop_requested; then stop_rc; state stopped; return 0; fi
+        if [ -z "$url" ]; then
+            url=$(grep -aoE 'https://claude\.ai/[^[:space:][:cntrl:]"'"'"')>]+' "$log" | grep -v '/oauth' | tail -n 1)
+            [ -n "$url" ] && state running "$url"
+            # No link printed yet but the server is up: the session is still listed in the Claude app.
+            [ -z "$url" ] && grep -aqiE 'remote control (is )?(active|ready|connected)|waiting for|connect from' "$log" &&
+                state running "" && url=" "
+        fi
+        sleep 1
+    done
+    rc_pid=""
+    clean=$(sed -E 's/\x1b\[[0-9;?]*[ -\/]*[@-~]//g; s/\x1b\][^\x07]*\x07//g' "$log" | tr -d '\r' | grep -av '^[[:space:]]*$' | tail -n 3 | tr '\n' ' ')
+    if grep -aqiE 'not logged in|log ?in|authenticat|401|expired' "$log"; then
+        rm -f "$HOME/.claude/.credentials.json"
+        return 2
+    fi
+    state error "" "Claude stopped. ${clean:0:300}"
+    return 1
+}
+
+session() {
+    if ! command -v claude >/dev/null 2>&1; then
+        state starting "" "Installing Claude Code (needs internet, takes a while)…"
+        curl -fsSL https://claude.ai/install.sh | bash || { state error "" "Couldn't install Claude Code. Check the internet connection and try again."; return; }
+        hash -r
+    fi
+    for attempt in 1 2; do
+        if ! logged_in; then
+            login || { stop_requested && state stopped; return; }
+        fi
+        stop_requested && { state stopped; return; }
+        remote_control
+        [ $? -eq 2 ] || return # 2 = signed out (expired): sign in again once
+        state starting "" "Claude signed out. Getting a new sign-in link…"
+    done
+}
+
+trap 'stop_rc; state stopped; exit 0' TERM INT
+setup_workspace
+handled=""
+state stopped
+while :; do
+    req=$(want)
+    case "$req" in
+        run*)
+            if [ "$req" != "$handled" ]; then
+                handled=$req
+                setup_workspace
+                session
+            fi
+            ;;
+        stop*)
+            if [ "$req" != "$handled" ]; then handled=$req; state stopped; fi
+            ;;
+    esac
+    sleep 1
+done

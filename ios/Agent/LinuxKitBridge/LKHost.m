@@ -1,12 +1,10 @@
-// EmbedLink ⇄ LinuxKit glue. Reuses LinuxKit's own boot (AppDelegate -boot) and terminal
-// (Terminal.storyboard / TerminalViewController) from libiSHApp, without LinuxKit's app/scene delegates.
+// EmbedLink ⇄ LinuxKit glue. Reuses LinuxKit's own boot (AppDelegate -boot) from libiSHApp, without LinuxKit's
+// app/scene delegates or its terminal: the Agent runs headless (Remote Control).
 #import "LKHost.h"
 #import "AppDelegate.h"
 #import "AppGroup.h"
 #import "Roots.h"
 #import "SceneDelegate.h"
-#import "Theme.h"
-#import "TerminalViewController.h"
 #import "UserPreferences.h"
 
 // Private methods of LinuxKit's AppDelegate (app/AppDelegate.m).
@@ -26,7 +24,6 @@ void debug_server_start(int port) {
 @property (readwrite) LKHostState state;
 @property (readwrite, nullable) NSString *errorMessage;
 @property (nonatomic, nullable) AppDelegate *linuxKit;
-@property (nonatomic, nullable) TerminalViewController *terminal;
 @property (nonatomic) NSMutableArray<void (^)(NSString *_Nullable)> *waiting;
 @end
 
@@ -55,18 +52,6 @@ void debug_server_start(int port) {
     return names.count > 0;
 }
 
-/// Terminal colours matching EmbedLink (dark plum, orange cursor, soft pastels).
-+ (Theme *)embedLinkTheme {
-    Palette *p = [[Palette alloc] initWithForegroundColor:@"#f2ecff"
-                                          backgroundColor:@"#0d0b14"
-                                              cursorColor:@"#ff7a1a"
-                                    colorPaletteOverrides:@[
-        @"#1b1726", @"#ff6b81", @"#7ee0a1", @"#ffd479", @"#5ac8fa", @"#c79bff", @"#7fe7e7", @"#e9e4f5",
-        @"#4a4360", @"#ff8fa0", @"#a5f0c0", @"#ffe3a3", @"#8fdcff", @"#dcc2ff", @"#a8f3f3", @"#ffffff",
-    ]];
-    return [[Theme alloc] initWithName:@"embedlink" palette:p appearance:ThemeAppearance.alwaysDark];
-}
-
 - (void)finish:(NSString *_Nullable)error {
     self.errorMessage = error;
     self.state = error ? LKHostStateFailed : LKHostStateRunning;
@@ -76,7 +61,7 @@ void debug_server_start(int port) {
         cb(error);
 }
 
-- (void)startWithLaunchCommand:(NSArray<NSString *> *)command completion:(void (^)(NSString *_Nullable))completion {
+- (void)startWithBootCommand:(NSArray<NSString *> *)bootCommand completion:(void (^)(NSString *_Nullable))completion {
     NSAssert(NSThread.isMainThread, @"LKHost runs on the main thread");
     if (self.state == LKHostStateRunning) {
         completion(nil);
@@ -94,10 +79,7 @@ void debug_server_start(int port) {
     self.errorMessage = nil;
 
     UserPreferences *prefs = UserPreferences.shared;
-    prefs.launchCommand = command;
-    prefs.bootCommand = @[@"/sbin/init"];
-    prefs.theme = [LKHost embedLinkTheme];
-    prefs.colorScheme = ColorSchemeAlwaysDark;
+    prefs.bootCommand = bootCommand;
 
     if (!self.rootInstalled && !self.bundleHasRoot) {
         [self finish:@"This build doesn't include the Debian image (root.tar.gz)."];
@@ -130,19 +112,6 @@ void debug_server_start(int port) {
             [self finish:nil];
         });
     });
-}
-
-- (UIViewController *)terminalViewController {
-    NSAssert(self.state == LKHostStateRunning, @"start LinuxKit first");
-    if (self.terminal == nil) {
-        UIStoryboard *storyboard = [UIStoryboard storyboardWithName:@"Terminal" bundle:nil];
-        TerminalViewController *vc = (TerminalViewController *) [storyboard instantiateInitialViewController];
-        currentTerminalViewController = vc;
-        [vc startNewSession];
-        self.terminal = vc;
-    }
-    currentTerminalViewController = self.terminal;
-    return self.terminal;
 }
 
 - (void)refreshNetwork {

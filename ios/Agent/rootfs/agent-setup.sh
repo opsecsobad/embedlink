@@ -11,7 +11,7 @@ rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin
 
 # Agent overlay (the app ships the same files to existing installs, see manifest.plist).
 tar -C /agent-overlay -cf - . | tar -C / -xf - --keep-directory-symlink --no-same-owner
-chmod 755 /usr/local/bin/lilygo /usr/local/bin/embedlink-agent
+chmod 755 /usr/local/bin/lilygo /usr/local/bin/embedlink-init /usr/local/bin/embedlink-agentd
 mkdir -p /ish
 echo "$OVERLAY_VERSION" > /ish/overlay-version
 
@@ -32,7 +32,7 @@ export HOME=/home/agent
 curl -fsSL https://claude.ai/install.sh | bash
 /home/agent/.local/bin/claude --version
 cp /usr/local/share/embedlink/claude-settings.json /home/agent/.claude/settings.json
-printf '{"projects":{"/home/agent/workspace":{"hasTrustDialogAccepted":true}}}\n' > /home/agent/.claude.json
+printf '{"hasCompletedOnboarding":true,"projects":{"/home/agent/workspace":{"hasTrustDialogAccepted":true}}}\n' > /home/agent/.claude.json
 # Nothing personal or cached in the image.
 rm -rf /home/agent/.cache /home/agent/.claude/downloads /root/.cache /tmp/* /var/tmp/*
 ls -la /home/agent /home/agent/.local/bin

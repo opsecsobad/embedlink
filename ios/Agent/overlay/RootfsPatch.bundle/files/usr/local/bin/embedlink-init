@@ -1,0 +1,6 @@
+#!/bin/sh
+# PID 1 of EmbedLink's Debian (LKHost's boot command): starts the agent daemon, then becomes the real init
+# (busybox init / tini, which keeps running and reaps children). No terminal is attached anywhere.
+# Shipped by the app's rootfs overlay: app updates overwrite local edits.
+setsid /usr/local/bin/embedlink-agentd </dev/null >/dev/null 2>&1 &
+exec /sbin/init

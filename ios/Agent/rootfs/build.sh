@@ -31,7 +31,8 @@ printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' | sudo tee "$work/root/etc/res
 # Sanity checks.
 file -L "$work/root/usr/bin/bash" | grep -q 'ARM aarch64'
 test -e "$work/root/usr/sbin/init"
-test -x "$work/root/usr/local/bin/embedlink-agent"
+test -x "$work/root/usr/local/bin/embedlink-agentd"
+test -x "$work/root/usr/local/bin/embedlink-init"
 test -x "$work/root/usr/local/bin/lilygo"
 # claude is an absolute symlink into ~/.local/share/claude/versions: resolve it inside the rootfs.
 claude_target=$(readlink "$work/root/home/agent/.local/bin/claude")

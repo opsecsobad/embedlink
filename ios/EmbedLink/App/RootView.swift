@@ -22,12 +22,11 @@ struct RootView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !keyboardUp && !agent.fullScreen {
-                    ElTabBar(selection: $model.tab, agentActive: agent.state == .running)
+                if !keyboardUp {
+                    ElTabBar(selection: $model.tab, agentActive: agent.isAwake)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: agent.fullScreen)
             .onChange(of: model.tab, initial: true) { _, t in visited.insert(t) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }

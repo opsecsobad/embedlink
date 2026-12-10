@@ -4,75 +4,145 @@ import Observation
 import UIKit
 import EmbedLinkCore
 
-/// Agent tab state: boots the embedded Debian (LinuxKit) on Start and serves `lilygo` on 127.0.0.1.
+/// Agent tab: boots the embedded Debian (LinuxKit) on Start. Debian's init starts `embedlink-agentd`, which signs
+/// in to Claude and runs Claude Code as a Remote Control server: the user talks to it from the Claude app while
+/// EmbedLink stays alive in the background (silent-audio keep-alive). No terminal. `lilygo` reaches the T-Embed
+/// through the loopback bridge below. App ⇄ daemon: files in Documents/.agent (see `AgentWorkspace`).
 @MainActor
 @Observable
 final class AgentController {
-    enum State: Equatable { case idle, preparing, running, failed(String) }
+    enum Phase: Equatable {
+        case asleep                          // never started, or stopped
+        case booting                         // unpacking / booting Debian, daemon not reporting yet
+        case starting(String)                // daemon: installing / starting Claude
+        case login(URL?, String)             // sign-in link + optional hint (bad code)
+        case checking                        // code sent, waiting for Claude
+        case running(URL?)                   // Remote Control is up (session link when printed)
+        case failed(String)
+    }
 
-    private(set) var state: State = .idle
-    /// The terminal covers the whole screen (tab bar hidden).
-    var fullScreen = false
+    private(set) var phase: Phase = .asleep
     private(set) var startedAt: Date?
     private(set) var bridgePort: UInt16 = 0
 
     @ObservationIgnored weak var model: AppModel?
     @ObservationIgnored private let bridge = AgentBridgeServer()
+    @ObservationIgnored private var watcher: Task<Void, Never>?
+    @ObservationIgnored private var lastStatus: AgentDaemonStatus?
     @ObservationIgnored let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
-    /// Command each terminal session runs (shipped in the rootfs overlay, see ios/Agent/overlay).
-    static let launchCommand = ["/usr/local/bin/embedlink-agent"]
+    /// PID 1 of Debian (rootfs overlay, see ios/Agent/overlay): starts embedlink-agentd, then the real init.
+    static let bootCommand = ["/usr/local/bin/embedlink-init"]
+    /// Name of the session in the Claude app (embedlink-agentd passes it to `claude remote-control --name`).
+    static let sessionName = "T-Embed agent"
 
-    var debianInstalled: Bool { LKHost.shared.rootInstalled }
     var canRun: Bool { LKHost.shared.bundleHasRoot || LKHost.shared.rootInstalled }
+    var firstStart: Bool { !LKHost.shared.rootInstalled }
     var claudeMDURL: URL { AgentWorkspace.claudeMD(in: docs) }
+    var isAwake: Bool {
+        switch phase {
+        case .asleep, .failed: false
+        default: true
+        }
+    }
 
+    /// Start (or Try again): boot Debian once per app launch, then ask the daemon to run Claude.
     func start() {
         guard let model else { return }
-        switch state {
-        case .running:
-            fullScreen = true
-            return
-        case .preparing:
-            return
-        default: break
-        }
-        state = .preparing
+        if case .booting = phase { return }
         startedAt = Date()
         AgentWorkspace.installClaudeMD(in: docs)
-        // Keep the phone awake and the app alive while the agent works (Debian is interpreted: long tasks).
-        UIApplication.shared.isIdleTimerDisabled = true
+        model.setAgentAwake(true)
+        if LKHost.shared.state == .running {
+            phase = .starting("Waking Claude up…")
+            request(run: true)
+            watch()
+            return
+        }
+        phase = .booting
+        AgentWorkspace.resetDaemonFiles(in: docs)
+        request(run: true)
         bridge.start(model: model, docs: docs) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let error):
-                self.state = .failed("The lilygo bridge couldn't start: \(error.localizedDescription)")
-                UIApplication.shared.isIdleTimerDisabled = false
+                self.fail("The T-Embed bridge couldn't start: \(error.localizedDescription)")
             case .success(let port):
                 self.bridgePort = port
-                LKHost.shared.start(withLaunchCommand: Self.launchCommand) { error in
-                    if let error {
-                        self.state = .failed(error)
-                        UIApplication.shared.isIdleTimerDisabled = false
-                        return
-                    }
-                    self.state = .running
-                    self.fullScreen = true
-                    model.logActivity("Agent started")
+                LKHost.shared.start(withBootCommand: Self.bootCommand) { error in
+                    if let error { return self.fail(error) }
+                    model.logActivity("Agent woke up")
+                    self.watch()
                 }
             }
         }
     }
 
-    /// Back from the full-screen terminal to the Agent landing page (Debian keeps running).
-    func minimize() { fullScreen = false }
+    /// Put Claude to sleep (Debian keeps running; Start again is quick).
+    func stop() {
+        request(run: false)
+        phase = .asleep
+        startedAt = nil
+        model?.setAgentAwake(false)
+        model?.logActivity("Agent went to sleep")
+    }
+
+    func submitLoginCode(_ code: String) {
+        do {
+            try AgentWorkspace.submitLoginCode(code, in: docs)
+            phase = .checking
+        } catch {
+            phase = .failed("Couldn't hand the code to Claude: \(error.localizedDescription)")
+        }
+    }
 
     /// App became active again: the network (and its DNS servers) may have changed.
     func appBecameActive() {
-        if state == .running { LKHost.shared.refreshNetwork() }
+        if LKHost.shared.state == .running { LKHost.shared.refreshNetwork() }
     }
 
     func resetClaudeMD() { AgentWorkspace.installClaudeMD(in: docs, overwrite: true) }
+
+    private func request(run: Bool) {
+        try? AgentWorkspace.request(run: run, in: docs)
+    }
+
+    private func fail(_ message: String) {
+        phase = .failed(message)
+        model?.setAgentAwake(false)
+    }
+
+    /// Follows Documents/.agent/state.json (written by embedlink-agentd) twice a second.
+    private func watch() {
+        guard watcher == nil else { return }
+        watcher = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                self?.poll()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+    }
+
+    private func poll() {
+        guard let st = AgentWorkspace.readStatus(in: docs), st != lastStatus else { return }
+        lastStatus = st
+        // Our own Stop already shows asleep; a "stopped" before the daemon picked up Start is stale.
+        if case .asleep = phase { return }
+        switch st.state {
+        case .stopped:
+            if case .booting = phase { return } // daemon's first line; our "run" request is next
+            if case .starting = phase { return }
+            phase = .asleep
+            model?.setAgentAwake(false)
+        case .starting: phase = .starting(st.message.isEmpty ? "Waking Claude up…" : st.message)
+        case .login: phase = .login(st.link, st.message)
+        case .checking: phase = .checking
+        case .running:
+            if case .running = phase {} else { model?.logActivity("Agent is on: open the Claude app") }
+            phase = .running(st.link)
+        case .error: fail(st.message.isEmpty ? "Claude stopped." : st.message)
+        }
+    }
 }
 
 /// HTTP/1.1 on 127.0.0.1 (random port, bearer token) for `lilygo` in Debian. Parsing and routing live in

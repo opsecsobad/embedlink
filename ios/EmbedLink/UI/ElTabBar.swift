@@ -34,7 +34,7 @@ struct ElTabBar: View {
                             .minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity)
-                    .foregroundStyle(selection == tab ? (tab == .agent ? AnyShapeStyle(AgentPalette.gradient) : AnyShapeStyle(Color.elAccent)) : AnyShapeStyle(Color.elMute))
+                    .foregroundStyle(selection == tab ? AnyShapeStyle(Color.elAccent) : AnyShapeStyle(Color.elMute))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

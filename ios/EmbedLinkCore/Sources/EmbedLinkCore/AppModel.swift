@@ -145,6 +145,7 @@ public final class AppModel {
     public internal(set) var termHistory: [String] = []
     /// `lilygo` commands the Agent ran (newest first).
     public internal(set) var agentLog: [AgentLogLine] = []
+    public private(set) var agentAwake = false
 
     // MARK: Bruce remote / dim mode
     public internal(set) var bruceMenu: BruceMenu?
@@ -525,7 +526,15 @@ public final class AppModel {
     }
 
     func updateKeepAlive() {
-        services.setKeepAlive(keepAlive && userWantsConnection)
+        // The Agent keeps the app alive in the background on its own (Claude runs inside the app).
+        services.setKeepAlive((keepAlive && userWantsConnection) || agentAwake)
+    }
+
+    /// The Agent (Claude Code in Debian) is running: keep the app alive in the background.
+    public func setAgentAwake(_ on: Bool) {
+        guard agentAwake != on else { return }
+        agentAwake = on
+        updateKeepAlive()
     }
 
     func appendLog(_ d: LogDirection, _ t: String) {

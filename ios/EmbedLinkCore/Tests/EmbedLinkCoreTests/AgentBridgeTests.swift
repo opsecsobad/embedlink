@@ -207,3 +207,57 @@ final class AgentBridgeTests: XCTestCase {
         do { let r = await m.agentRun(["tone", "440", "abc"]); XCTAssertEqual(r.code, 2, r.text) }
     }
 }
+
+final class AgentDaemonFilesTests: XCTestCase {
+    func testRequestsStatusAndLoginCode() throws {
+        let docs = FileManager.default.temporaryDirectory.appendingPathComponent("agentd-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: docs) }
+        XCTAssertNil(AgentWorkspace.readStatus(in: docs))
+
+        try AgentWorkspace.request(run: true, in: docs, id: "a1")
+        XCTAssertEqual(try String(contentsOf: AgentWorkspace.daemonFile("want", in: docs), encoding: .utf8), "run a1\n")
+        try AgentWorkspace.request(run: false, in: docs, id: "a2")
+        XCTAssertEqual(try String(contentsOf: AgentWorkspace.daemonFile("want", in: docs), encoding: .utf8), "stop a2\n")
+
+        try AgentWorkspace.submitLoginCode("  abc#def \n", in: docs)
+        XCTAssertEqual(try String(contentsOf: AgentWorkspace.daemonFile("login-code", in: docs), encoding: .utf8), "abc#def\n")
+        try AgentWorkspace.submitLoginCode("   ", in: docs) // blank: ignored, the old code stays
+        XCTAssertEqual(try String(contentsOf: AgentWorkspace.daemonFile("login-code", in: docs), encoding: .utf8), "abc#def\n")
+
+        // What embedlink-agentd writes (jq output, pretty-printed).
+        let json = """
+        {
+          "state": "running",
+          "url": "https://claude.ai/code/session_abc123",
+          "message": "",
+          "time": 1796945635
+        }
+        """
+        try Data(json.utf8).write(to: AgentWorkspace.daemonFile("state.json", in: docs))
+        let st = try XCTUnwrap(AgentWorkspace.readStatus(in: docs))
+        XCTAssertEqual(st.state, .running)
+        XCTAssertEqual(st.link?.absoluteString, "https://claude.ai/code/session_abc123")
+
+        try Data(#"{"state":"running","url":" ","message":"","time":1}"#.utf8).write(to: AgentWorkspace.daemonFile("state.json", in: docs))
+        XCTAssertNil(AgentWorkspace.readStatus(in: docs)?.link)
+        try Data(#"{"state":"weird"}"#.utf8).write(to: AgentWorkspace.daemonFile("state.json", in: docs))
+        XCTAssertEqual(AgentWorkspace.readStatus(in: docs)?.state, .error)
+
+        AgentWorkspace.resetDaemonFiles(in: docs)
+        XCTAssertNil(AgentWorkspace.readStatus(in: docs))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AgentWorkspace.daemonFile("want", in: docs).path))
+    }
+
+    @MainActor
+    func testAgentAwakeKeepsAudioAlive() {
+        let services = NullServices()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("el-awake-\(UUID().uuidString)")
+        let m = AppModel(services: services, storeRoot: dir, defaults: UserDefaults(suiteName: "el-awake-\(UUID().uuidString)")!)
+        XCTAssertFalse(services.keepAlive) // not connecting, agent asleep
+        m.setAgentAwake(true)
+        XCTAssertTrue(m.agentAwake)
+        XCTAssertTrue(services.keepAlive)
+        m.setAgentAwake(false)
+        XCTAssertFalse(services.keepAlive)
+    }
+}

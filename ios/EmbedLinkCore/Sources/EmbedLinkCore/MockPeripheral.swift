@@ -89,13 +89,15 @@ public final class MockPeripheral: LinkTransport {
             files["/littlefs/BrucePCAP/handshakes/HS_A1B2C3_HomeWiFi.pcap"] = pcap
             files["/littlefs/BrucePCAP/sniffer_001.pcap"] = pcap
             // A wardrive log saved on the device — Bruce's real WiGLE 1.6 format (note the Frequency column).
-            files["/littlefs/BruceWardriving/20261204_wardriving.csv"] = Data((
-                "WigleWifi-1.6,appRelease=v1.x,model=T-Embed,release=v1.x,device=ESP32,display=SPI TFT,board=ESP32,brand=Bruce\n"
-                + "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\n"
-                + "aa:bb:cc:00:11:22,\"HomeWiFi\",[WPA2_PSK],2026-12-04 18:00:00,6,2437,-52,37.774900,-122.419400,10,5,,,WIFI\n"
-                + "aa:bb:cc:00:11:33,\"CoffeeOpen\",[ESS],2026-12-04 18:01:00,1,2412,-70,37.775200,-122.418900,10,5,,,WIFI\n"
-                + "aa:bb:cc:00:11:44,\"OldRouter\",[WEP],2026-12-04 18:02:00,11,2462,-80,37.775500,-122.418500,10,5,,,WIFI\n"
-                + "aa:bb:cc:00:11:55,\"Secure3\",[WPA3_SAE],2026-12-04 18:03:00,36,5180,-60,37.775800,-122.418000,10,5,,,WIFI\n").utf8)
+            let wigle = """
+                WigleWifi-1.6,appRelease=v1.x,model=T-Embed,release=v1.x,device=ESP32,display=SPI TFT,board=ESP32,brand=Bruce
+                MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type
+                aa:bb:cc:00:11:22,"HomeWiFi",[WPA2_PSK],2026-12-04 18:00:00,6,2437,-52,37.774900,-122.419400,10,5,,,WIFI
+                aa:bb:cc:00:11:33,"CoffeeOpen",[ESS],2026-12-04 18:01:00,1,2412,-70,37.775200,-122.418900,10,5,,,WIFI
+                aa:bb:cc:00:11:44,"OldRouter",[WEP],2026-12-04 18:02:00,11,2462,-80,37.775500,-122.418500,10,5,,,WIFI
+                aa:bb:cc:00:11:55,"Secure3",[WPA3_SAE],2026-12-04 18:03:00,36,5180,-60,37.775800,-122.418000,10,5,,,WIFI
+                """
+            files["/littlefs/BruceWardriving/20261204_wardriving.csv"] = Data(wigle.utf8)
         }
     }
 

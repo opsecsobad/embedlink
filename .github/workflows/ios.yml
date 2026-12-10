@@ -9,8 +9,9 @@ on:
     types: [published]
 
 jobs:
+  # EmbedLinkCore is plain Swift (tested on Linux locally too); Linux runners avoid macOS queueing.
   core-tests:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

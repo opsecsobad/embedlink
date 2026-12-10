@@ -41,7 +41,7 @@ targets:
         buildPhase: resources
       - path: Agent/vendor/ios-linuxkit/app/Base.lproj/About.storyboard
         buildPhase: resources
-      - path: Agent/vendor/ios-linuxkit/app/Base.lproj/Roots.storyboard
+      - path: Agent/vendor/ios-linuxkit/app/Roots.storyboard
         buildPhase: resources
       - path: Agent/vendor/ios-linuxkit/app/Icons/Icons.plist
         buildPhase: resources

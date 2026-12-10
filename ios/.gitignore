@@ -12,3 +12,5 @@ Package.resolved
 # misc
 .DS_Store
 dist/
+# LinuxKit checkout for the Agent tab (Agent/scripts/build-linuxkit.sh)
+Agent/vendor/

@@ -22,8 +22,41 @@ targets:
     platform: iOS
     sources:
       - path: EmbedLink
+      # Agent tab: EmbedLink's glue to the embedded LinuxKit (Debian) runtime.
+      - path: Agent/LinuxKitBridge
+      - path: Agent/overlay/RootfsPatch.bundle
+        type: folder
+        buildPhase: resources
+      # Debian rootfs with Claude Code (CI: Agent/rootfs/build.sh → Agent/build/root.tar.gz).
+      - path: Agent/build/root.tar.gz
+        optional: true
+        buildPhase: resources
+      # LinuxKit's terminal UI (Agent/scripts/build-linuxkit.sh fetches it into Agent/vendor).
+      - path: Agent/vendor/ios-linuxkit/app/Base.lproj/Terminal.storyboard
+        buildPhase: resources
+      - path: Agent/vendor/ios-linuxkit/app/Base.lproj/About.storyboard
+        buildPhase: resources
+      - path: Agent/vendor/ios-linuxkit/app/Base.lproj/Roots.storyboard
+        buildPhase: resources
+      - path: Agent/vendor/ios-linuxkit/app/Icons/Icons.plist
+        buildPhase: resources
+      - path: Agent/vendor/ios-linuxkit/app/terminal
+        buildPhase: resources
+        excludes: ["xterm-vendor", "xterm-vendor/**", "*.txt"]
+      - path: Agent/vendor/ios-linuxkit/app/terminal/xterm-vendor
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: EmbedLinkCore
+      - sdk: CoreLocation.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: WebKit.framework
+      - sdk: FileProvider.framework
+      - sdk: libsqlite3.tbd
+      - sdk: libbz2.tbd
+      - sdk: libiconv.tbd
+      - sdk: libresolv.tbd
+      - sdk: libz.tbd
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.embedlink.app
@@ -37,6 +70,13 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: EmbedLink/Resources/Info.plist
+        # Agent tab: LinuxKit (GPL-3.0, github.com/opsecsobad/ios-linuxkit) linked as static libraries.
+        SWIFT_OBJC_BRIDGING_HEADER: EmbedLink/App/EmbedLink-Bridging-Header.h
+        CLANG_ENABLE_OBJC_ARC: "YES"
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Agent/LinuxKitBridge $(SRCROOT)/Agent/vendor/ios-linuxkit $(SRCROOT)/Agent/vendor/ios-linuxkit/app $(SRCROOT)/Agent/vendor/ios-linuxkit/deps/libarchive/libarchive"
+        GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) GUEST_ARM64=1 DEBUG=1 USE_XTERM_RENDERER=1"
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Agent/build/linuxkit/lib"
+        OTHER_LDFLAGS: "$(inherited) -ObjC -liSHApp -lish -lish_emu -lfakefs -larchive"
     info:
       path: EmbedLink/Resources/Info.plist
       properties:
@@ -55,6 +95,12 @@ targets:
         NSLocationWhenInUseUsageDescription: Your T-Embed uses the iPhone's GPS for wardriving and the GPS tracker.
         NSLocationAlwaysAndWhenInUseUsageDescription: Lets wardriving keep logging GPS while the screen is locked.
         UIFileSharingEnabled: true
+        # LinuxKit terminal fonts (Agent tab).
+        UIAppFonts:
+          - JetBrainsMonoNerdFontMono-Regular.ttf
+          - JetBrainsMonoNerdFontMono-Bold.ttf
+          - FiraCodeNerdFontMono-Regular.ttf
+          - FiraCodeNerdFontMono-Bold.ttf
         LSSupportsOpeningDocumentsInPlace: false
         CFBundleDocumentTypes:
           - CFBundleTypeName: Flipper and Bruce files

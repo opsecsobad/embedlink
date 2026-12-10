@@ -60,7 +60,7 @@ public struct LogLine: Equatable, Identifiable, Sendable {
 @MainActor
 @Observable
 public final class AppModel {
-    public enum Tab: String, CaseIterable, Sendable { case home, remotes, finder, wardrive, terminal }
+    public enum Tab: String, CaseIterable, Sendable { case home, remotes, finder, wardrive, terminal, agent }
 
     public enum LinkStatus: Equatable, Sendable {
         case disconnected, unavailable(String), scanning, connecting, handshaking, connected
@@ -143,6 +143,8 @@ public final class AppModel {
     public internal(set) var lastFix: GPSFix?
     public internal(set) var termLines: [TermLine] = []
     public internal(set) var termHistory: [String] = []
+    /// `lilygo` commands the Agent ran (newest first).
+    public internal(set) var agentLog: [AgentLogLine] = []
 
     // MARK: Bruce remote / dim mode
     public internal(set) var bruceMenu: BruceMenu?

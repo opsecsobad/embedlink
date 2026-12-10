@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(lilygo:*)",
+      "Bash(sleep:*)",
+      "Read(//mnt/iPhone/**)",
+      "Edit(//mnt/iPhone/Agent/**)",
+      "Edit(//home/agent/workspace/**)"
+    ],
+    "deny": [
+      "Read(//mnt/iPhone/.agent/**)"
+    ],
+    "additionalDirectories": ["/mnt/iPhone"]
+  },
+  "env": {
+    "DISABLE_AUTOUPDATER": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "BASH_DEFAULT_TIMEOUT_MS": "600000",
+    "BASH_MAX_TIMEOUT_MS": "3600000"
+  },
+  "spinnerTipsEnabled": false
+}

@@ -481,30 +481,46 @@ extension AppModel {
 extension AppModel {
     public func toggleWardrive() {
         if wardrive.running {
-            guard let link else { return finishWardrive() }
-            Task {
-                do { try await link.request(Outgoing.wdStop(id: link.makeID())) } catch { self.appendLog(.note, "wd.stop: \(error)") }
-                self.finishWardrive()
-            }
+            Task { await self.stopWardrive() }
             return
         }
-        guard let link = requireLink() else { return }
-        if !gpsFromPhone { setGPSFromPhone(true) }
+        guard requireLink() != nil else { return }
         Task {
-            do {
-                try await link.request(Outgoing.wdStart(id: link.makeID(), mode: "WiFi"), timeout: 8)
-                if !self.wardrive.running {
-                    self.wardrive.running = true
-                    self.wardrive.networks = []
-                    self.wardrive.trail = []
-                    self.wardrive.mode = "WiFi"
-                    self.logActivity("Wardrive started (WiFi)")
-                }
-            } catch LinkError.remote(let code, _) where code == "denied" {
-                // Firmware starts wardriving on the device only (PROTOCOL.md proposals, firmware item 10).
-                self.showToast("Start it on the T-Embed: GPS › Wardriving (GPS Source: iPhone)")
-            } catch { self.report(error, "wardrive") }
+            if let err = await self.startWardrive(mode: "WiFi") { self.showToast(err) }
         }
+    }
+
+    /// Starts Bruce's wardriving on the T-Embed fed by the phone's GPS. `mode`: WiFi, BLE or WiFi+BLE.
+    /// Returns nil on success, else a message for the user.
+    public func startWardrive(mode: String) async -> String? {
+        guard isConnected, let link else { return "⚠️ T-Embed not connected" }
+        if wardrive.running { return nil }
+        if !gpsFromPhone { setGPSFromPhone(true) }
+        do {
+            try await link.request(Outgoing.wdStart(id: link.makeID(), mode: mode), timeout: 8)
+            if !wardrive.running {
+                wardrive.running = true
+                wardrive.networks = []
+                wardrive.trail = []
+                wardrive.mode = mode
+                logActivity("Wardrive started (\(mode))")
+            }
+            return nil
+        } catch LinkError.remote(let code, _) where code == "denied" {
+            // Firmware starts wardriving on the device only (PROTOCOL.md proposals, firmware item 10).
+            return "Start it on the T-Embed: GPS › Wardriving (GPS Source: iPhone)"
+        } catch {
+            return "⚠️ wardrive: \(error)"
+        }
+    }
+
+    /// Stops wardriving on the device and saves the log.
+    public func stopWardrive() async {
+        guard wardrive.running else { return }
+        if let link {
+            do { try await link.request(Outgoing.wdStop(id: link.makeID())) } catch { appendLog(.note, "wd.stop: \(error)") }
+        }
+        finishWardrive()
     }
 
     func finishWardrive() {

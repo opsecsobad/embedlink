@@ -1,0 +1,62 @@
+#!/bin/bash
+# lilygo — drive the LilyGO T-Embed from Debian (EmbedLink Agent tab).
+# Talks to the EmbedLink app over 127.0.0.1; the app talks to the T-Embed over Bluetooth.
+# Shipped by the app's rootfs overlay: app updates overwrite local edits.
+#
+# Exit codes: 0 ok, 1 failed, 2 bad usage, 3 T-Embed not connected, 4 app bridge unreachable.
+
+ENV_FILE=${EMBEDLINK_BRIDGE_ENV:-/mnt/iPhone/.agent/bridge.env}
+if [ ! -r "$ENV_FILE" ]; then
+    echo "lilygo: the EmbedLink bridge isn't running (open the Agent tab in EmbedLink and press Start)" >&2
+    exit 4
+fi
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+if [ -z "$EMBEDLINK_PORT" ] || [ -z "$EMBEDLINK_TOKEN" ]; then
+    echo "lilygo: $ENV_FILE is incomplete (restart the Agent tab)" >&2
+    exit 4
+fi
+
+[ $# -eq 0 ] && set -- help
+
+# `fs put <src> <dst>`: the app reads the source through the shared folder, so pass its real path
+# (~/workspace/lilygo-files/... is a symlink to /mnt/iPhone/...).
+if [ "$1" = fs ] && [ "$2" = put ] && [ -n "$3" ]; then
+    src=$(realpath -e -- "$3" 2>/dev/null) || { echo "lilygo: no such file: $3" >&2; exit 1; }
+    case "$src" in
+        /mnt/iPhone/*) ;;
+        *)
+            mkdir -p /mnt/iPhone/Agent/upload
+            cp -f -- "$src" "/mnt/iPhone/Agent/upload/$(basename -- "$src")" || exit 1
+            src="/mnt/iPhone/Agent/upload/$(basename -- "$src")"
+            ;;
+    esac
+    set -- "$1" "$2" "$src" "${@:4}"
+fi
+
+req=$(mktemp) || exit 1
+out=$(mktemp) || exit 1
+trap 'rm -f "$req" "$out"' EXIT
+# Arguments are NUL-separated, so they can hold spaces, quotes and newlines.
+printf '%s\0' "$@" >"$req"
+
+status=$(curl -sS --max-time "${LILYGO_TIMEOUT:-900}" -o "$out" -w '%{http_code}' \
+    -H "Authorization: Bearer $EMBEDLINK_TOKEN" \
+    -H 'Content-Type: application/octet-stream' \
+    --data-binary @"$req" \
+    "http://127.0.0.1:$EMBEDLINK_PORT/v1/run" 2>"$out.err")
+rc=$?
+if [ $rc -ne 0 ]; then
+    echo "lilygo: can't reach the EmbedLink app ($(cat "$out.err" 2>/dev/null)). Is EmbedLink still open?" >&2
+    rm -f "$out.err"
+    exit 4
+fi
+rm -f "$out.err"
+
+case "$status" in
+    200) cat "$out"; exit 0 ;;
+    400) cat "$out" >&2; exit 2 ;;
+    401) cat "$out" >&2; exit 4 ;;
+    503) cat "$out" >&2; exit 3 ;;
+    *) cat "$out" >&2; exit 1 ;;
+esac

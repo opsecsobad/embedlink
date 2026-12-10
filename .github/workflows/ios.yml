@@ -18,25 +18,78 @@ jobs:
         working-directory: ios/EmbedLinkCore
         run: swift test
 
+  # Debian rootfs for the Agent tab (LinuxKit Debian edition + Claude Code + lilygo). Cached until its
+  # inputs change, so Claude Code's version is pinned per cache key (users can `claude update`).
+  agent-rootfs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache key
+        id: key
+        run: echo "key=agent-rootfs-v1-${{ hashFiles('ios/Agent/rootfs/**', 'ios/Agent/overlay/**', 'ios/Agent/vendor.env') }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: ios/Agent/build/root.tar.gz
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Build rootfs
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          . ios/Agent/vendor.env
+          git init -q "$RUNNER_TEMP/linuxkit"
+          git -C "$RUNNER_TEMP/linuxkit" fetch -q --depth 1 "$LINUXKIT_REPO" "$LINUXKIT_REF"
+          git -C "$RUNNER_TEMP/linuxkit" checkout -q FETCH_HEAD
+          bash ios/Agent/rootfs/build.sh "$RUNNER_TEMP/linuxkit" ios/Agent/build/root.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-rootfs
+          path: ios/Agent/build/root.tar.gz
+          retention-days: 7
+          compression-level: 0
+
   build:
-    runs-on: macos-15
+    needs: agent-rootfs
+    runs-on: macos-26
     permissions:
       contents: write
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: ios
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Xcode
+      - name: Toolchain
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          brew install xcodegen meson ninja
           xcodebuild -version
+
+      - name: Cache LinuxKit libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Agent/vendor
+            ios/Agent/build/linuxkit/lib
+          key: linuxkit-libs-v1-${{ hashFiles('ios/Agent/vendor.env', 'ios/Agent/scripts/build-linuxkit.sh') }}
+
+      - name: Build LinuxKit libraries
+        run: |
+          Agent/scripts/build-linuxkit.sh
+          ls -la Agent/build/linuxkit/lib
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-rootfs
+          path: ios/Agent/build
 
       - name: Generate Xcode project
         run: |
-          brew install xcodegen
+          ls -lh Agent/build/root.tar.gz
           xcodegen generate
 
       - name: Build (unsigned, iphoneos)
@@ -46,13 +99,26 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build > build.log 2>&1 || { grep -E "error:" build.log | head -80; tail -40 build.log; exit 1; }
+            build > build.log 2>&1 || { grep -E "error:|Undefined symbols|duplicate symbol|referenced from" build.log | head -80; tail -60 build.log; exit 1; }
           grep -cE "warning:" build.log || true
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ios/build.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Package .ipa
         run: |
+          APP=build/Build/Products/Release-iphoneos/EmbedLink.app
+          test -f "$APP/root.tar.gz" || { echo "root.tar.gz missing from the app"; exit 1; }
+          test -d "$APP/RootfsPatch.bundle" || { echo "RootfsPatch.bundle missing"; exit 1; }
+          ls "$APP" | head -80
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/EmbedLink.app Payload/
+          cp -R "$APP" Payload/
           zip -qry EmbedLink.ipa Payload
           ls -la EmbedLink.ipa
 
@@ -61,6 +127,7 @@ jobs:
           name: EmbedLink-ipa
           path: ios/EmbedLink.ipa
           if-no-files-found: error
+          compression-level: 0
 
       - name: Attach .ipa to the release
         if: github.event_name == 'release'

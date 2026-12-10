@@ -3,27 +3,34 @@ import EmbedLinkCore
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AgentController.self) private var agent
+    /// Tabs opened at least once: kept alive (state, scroll, navigation) like a real tab bar does.
+    @State private var visited: Set<AppModel.Tab> = [.home]
+    @State private var keyboardUp = false
 
     var body: some View {
         @Bindable var model = model
         ZStack {
-            TabView(selection: $model.tab) {
-                NavigationStack { HomeView() }
-                    .tabItem { Label("Home", systemImage: "house.fill") }
-                    .tag(AppModel.Tab.home)
-                NavigationStack { RemotesView() }
-                    .tabItem { Label("Remotes", systemImage: "av.remote.fill") }
-                    .tag(AppModel.Tab.remotes)
-                NavigationStack { FinderView() }
-                    .tabItem { Label("Finder", systemImage: "dot.radiowaves.left.and.right") }
-                    .tag(AppModel.Tab.finder)
-                NavigationStack { WardriveView() }
-                    .tabItem { Label("Wardrive", systemImage: "mappin.and.ellipse") }
-                    .tag(AppModel.Tab.wardrive)
-                NavigationStack { TerminalView() }
-                    .tabItem { Label("Terminal", systemImage: "terminal.fill") }
-                    .tag(AppModel.Tab.terminal)
+            ZStack {
+                ForEach(AppModel.Tab.allCases, id: \.self) { tab in
+                    if visited.contains(tab) {
+                        tabRoot(tab)
+                            .opacity(model.tab == tab ? 1 : 0)
+                            .allowsHitTesting(model.tab == tab)
+                            .accessibilityHidden(model.tab != tab)
+                    }
+                }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !keyboardUp && !agent.fullScreen {
+                    ElTabBar(selection: $model.tab, agentActive: agent.state == .running)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: agent.fullScreen)
+            .onChange(of: model.tab, initial: true) { _, t in visited.insert(t) }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
 
             if let toast = model.toast {
                 VStack {
@@ -61,6 +68,20 @@ struct RootView: View {
             SaveSheet(pending: p)
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+extension RootView {
+    @ViewBuilder
+    func tabRoot(_ tab: AppModel.Tab) -> some View {
+        switch tab {
+        case .home: NavigationStack { HomeView() }
+        case .remotes: NavigationStack { RemotesView() }
+        case .finder: NavigationStack { FinderView() }
+        case .wardrive: NavigationStack { WardriveView() }
+        case .terminal: NavigationStack { TerminalView() }
+        case .agent: NavigationStack { AgentView() }
         }
     }
 }

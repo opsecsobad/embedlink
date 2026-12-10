@@ -4,6 +4,7 @@ import EmbedLinkCore
 @main
 struct EmbedLinkApp: App {
     @State private var model: AppModel
+    @State private var agent: AgentController
     private let services: AppServices
     @Environment(\.scenePhase) private var scenePhase
 
@@ -15,19 +16,26 @@ struct EmbedLinkApp: App {
         services.model = model
         self.services = services
         _model = State(initialValue: model)
+        let agent = AgentController()
+        agent.model = model
+        _agent = State(initialValue: agent)
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
+                .environment(agent)
                 .preferredColorScheme(.dark)
                 .tint(Color.elAccent)
                 .onAppear { model.autoConnectIfNeeded() }
                 .onOpenURL { url in importURL(url) }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.refreshLocalFiles() }
+            if phase == .active {
+                model.refreshLocalFiles()
+                agent.appBecameActive()
+            }
         }
     }
 

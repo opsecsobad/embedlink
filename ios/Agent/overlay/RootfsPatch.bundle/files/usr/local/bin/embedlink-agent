@@ -1,0 +1,65 @@
+#!/bin/bash
+# Terminal entry point of EmbedLink's Agent tab: sets up the sandboxed workspace and starts Claude Code.
+# Shipped by the app's rootfs overlay: app updates overwrite local edits.
+export HOME=/home/agent USER=root LOGNAME=root SHELL=/bin/bash LANG=C.UTF-8
+export TERM=${TERM:-xterm-256color} COLORTERM=truecolor
+export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# shellcheck disable=SC1091
+. /etc/profile.d/embedlink.sh
+
+SHARE=/usr/local/share/embedlink
+WS=$HOME/workspace
+FILES=/mnt/iPhone
+
+mkdir -p "$WS" "$HOME/.claude"
+cd "$WS" || cd "$HOME" || cd /
+
+# The app's file library (Documents) is mounted at /mnt/iPhone. CLAUDE.md lives there so the app can edit it.
+[ -e "$WS/lilygo-files" ] || ln -s "$FILES" "$WS/lilygo-files"
+if [ -f "$FILES/Agent/CLAUDE.md" ]; then
+    [ "$(readlink "$WS/CLAUDE.md")" = "$FILES/Agent/CLAUDE.md" ] || { rm -f "$WS/CLAUDE.md"; ln -s "$FILES/Agent/CLAUDE.md" "$WS/CLAUDE.md"; }
+fi
+# Claude Code settings tuned for the phone (permissions for lilygo, no auto-updates, ...).
+[ -f "$HOME/.claude/settings.json" ] || cp "$SHARE/claude-settings.json" "$HOME/.claude/settings.json"
+# Trust the workspace once, so Claude Code doesn't ask on every start.
+[ -f "$HOME/.claude.json" ] || printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$WS" >"$HOME/.claude.json"
+
+o=$'\e[38;5;208m' b=$'\e[38;5;117m' p=$'\e[38;5;218m' d=$'\e[2m' B=$'\e[1m' r=$'\e[0m'
+clear
+cat <<EOF
+${o}      ╭─────────╮${r}
+${o}      │ ${p}◕${o}  ‿  ${p}◕${o} │${r}   ${B}EmbedLink Agent${r}
+${o}      ╰──┬───┬──╯${r}   ${d}Claude Code × LilyGO T-Embed${r}
+${b}       ╭─┴───┴─╮${r}
+${b}       │ ${o}≋≋≋${b}  │${r}   ${d}workspace${r}  ~/workspace
+${b}       ╰───────╯${r}   ${d}your files${r} ~/workspace/lilygo-files
+EOF
+echo
+
+if lilygo ping >/dev/null 2>&1; then
+    echo "  ${b}●${r} bridge to EmbedLink is up  ${d}($(lilygo status 2>/dev/null | head -n 1))${r}"
+else
+    echo "  ${p}●${r} bridge to EmbedLink is down ${d}— lilygo commands won't work until you restart the Agent tab${r}"
+fi
+
+if ! command -v claude >/dev/null 2>&1; then
+    echo
+    echo "  ${o}Claude Code isn't installed in this Debian yet.${r}"
+    echo "  Installing it now (needs internet, takes a few minutes on a phone)…"
+    if curl -fsSL https://claude.ai/install.sh | bash; then
+        hash -r
+    else
+        echo "  ${p}Install failed.${r} Try again later with: ${B}curl -fsSL https://claude.ai/install.sh | bash${r}"
+    fi
+fi
+
+if command -v claude >/dev/null 2>&1; then
+    echo
+    echo "  ${d}Starting Claude Code… (slow the first time: it runs in an emulator)${r}"
+    echo "  ${d}First run: pick a theme, then log in with your Claude account (tap the link, paste the code back).${r}"
+    echo
+    claude
+    echo
+    echo "  ${d}Claude Code exited. You're in bash: type ${r}${B}claude${r}${d} to talk again, ${r}${B}lilygo help${r}${d} for device commands.${r}"
+fi
+exec /bin/bash -l

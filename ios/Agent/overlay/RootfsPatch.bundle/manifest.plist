@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>files</key>
+	<array>
+		<dict>
+			<key>dst</key>
+			<string>/usr/local/bin/lilygo</string>
+			<key>mode</key>
+			<string>0755</string>
+			<key>src</key>
+			<string>files/usr/local/bin/lilygo</string>
+		</dict>
+		<dict>
+			<key>dst</key>
+			<string>/usr/local/bin/embedlink-agent</string>
+			<key>mode</key>
+			<string>0755</string>
+			<key>src</key>
+			<string>files/usr/local/bin/embedlink-agent</string>
+		</dict>
+		<dict>
+			<key>dst</key>
+			<string>/etc/profile.d/embedlink.sh</string>
+			<key>mode</key>
+			<string>0644</string>
+			<key>src</key>
+			<string>files/etc/profile.d/embedlink.sh</string>
+		</dict>
+		<dict>
+			<key>dst</key>
+			<string>/usr/local/share/embedlink/claude-settings.json</string>
+			<key>mode</key>
+			<string>0644</string>
+			<key>src</key>
+			<string>files/usr/local/share/embedlink/claude-settings.json</string>
+		</dict>
+	</array>
+	<key>version</key>
+	<integer>100</integer>
+</dict>
+</plist>

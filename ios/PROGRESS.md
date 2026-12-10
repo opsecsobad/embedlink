@@ -202,3 +202,19 @@ version in System Monitor.
 - BruceMenuTree.swift + emulator.html: Pixie moved to between Wire Tools and iPhone.
 - Version 0.7.1 (build 14). 104 Core tests pass on Linux.
 - On dev; promote dev→main + release v0.7.1 on the user's word after phone verification.
+
+## 2026-12-10 · Agent tab (Claude Code × LinuxKit) · in progress on `dev`
+- Done: **Agent** tab (6th tab; custom `ElTabBar` because UITabBar hides tab 6 behind "More"). Start boots the
+  embedded LinuxKit Debian (`LKHost`), then shows LinuxKit's xterm.js terminal full screen running
+  `/usr/local/bin/embedlink-agent` → Claude Code (preinstalled in the rootfs; the user logs in with their Claude
+  account on first start). Landing page: animated mascot, status pills, prompt ideas (tap = copy), CLAUDE.md
+  editor (Documents/Agent/CLAUDE.md, reset to default), "what the agent did" log.
+- `lilygo` CLI in Debian → loopback bridge (`AgentBridgeServer`, NWListener 127.0.0.1, random port, bearer token in
+  Documents/.agent/bridge.env) → `AppModel.agentRun`: status, connect, sh, menu, tree, run, stop, nav, wardrive
+  start/stop/status, gps, wifi scan, bt scan, ir/sub/nfc (captures auto-saved), led, tone, say, files, fs
+  ls/get/put/rm, sys, toast, log. `toggleWardrive` refactored onto `startWardrive(mode:)`/`stopWardrive()`.
+- Sandbox: Debian sees only its rootfs and the app's Documents at /mnt/iPhone (~/workspace/lilygo-files).
+  Claude Code settings allow `lilygo` without prompts, deny reading the bridge token; auto-updates/telemetry off.
+- Verified (Linux): 112 Core tests incl. 8 `AgentBridgeTests`; `lilygo` exit-code mapping against a stub server.
+- Unverified: everything LinuxKit/Xcode (CI builds it), the rootfs build (CI, arm64 Docker), and all of it on
+  the iPhone (boot time, memory with EmbedLink + emulator in one process, OAuth login flow, keyboard layout).

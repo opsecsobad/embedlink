@@ -14,6 +14,14 @@ ios/
     Storage/             file store (ir/, sub/, nfc/, wd/ in Documents), Flipper .ir/.sub parsers
     Audio/               silent keep-alive loop, alarm player, mic analyzer (FFT → 8 LED levels)
     Resources/           Assets, IR DB subset, sounds
+    Features/Agent/      Agent tab (Claude Code in embedded LinuxKit Debian), AgentBridgeServer (127.0.0.1)
+  Agent/                 everything the Agent tab needs besides Swift:
+    LinuxKitBridge/      LKHost.{h,m}: boots LinuxKit, hands out its terminal VC (only header Swift sees)
+    overlay/             RootfsPatch.bundle: lilygo CLI, embedlink-agent launcher, Claude Code settings.
+                         Applied to existing installs when manifest `version` grows: BUMP IT on every change.
+    rootfs/              build.sh + agent-setup.sh: Debian (LinuxKit Debian edition) + Claude Code + agent layer
+    scripts/             build-linuxkit.sh: LinuxKit static libs (macOS/Xcode only)
+    vendor.env           pinned LinuxKit fork + commit (GPL-3.0)
   EmbedLinkTests/        parser + protocol tests
   PROGRESS.md
 ```
@@ -34,10 +42,22 @@ ios/
 
 ## Building the .ipa (there's no Mac here)
 
-The machine is Linux with no Xcode. Route: **GitHub Actions `macos-latest`** in the project's **private GitHub repo** (the user approved creating it on 2026-12-04). The workflow lives at the repo root, `../.github/workflows/ios.yml`, with `working-directory: ios`. `xcodegen generate` → `xcodebuild -scheme EmbedLink -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO` → zip `Payload/EmbedLink.app` into `EmbedLink.ipa` → upload as an artifact. SideStore signs it on the phone.
-- The repo is the root project repo (`/home/larp/projects/lilygo`, branch `main`). Push to `origin main` when a milestone builds, then check the Actions run with `gh run list` / `gh run view --log-failed` and fix until it produces the `EmbedLink.ipa` artifact. Download it with `gh run download` into `ios/dist/` (gitignored). The repo must stay **private**; never change its visibility.
+The machine is Linux with no Xcode. Route: **GitHub Actions `macos-latest`** in the project's GitHub repo (public since 2026-12-10). The workflow lives at the repo root, `../.github/workflows/ios.yml`, with `working-directory: ios`. `xcodegen generate` → `xcodebuild -scheme EmbedLink -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO` → zip `Payload/EmbedLink.app` into `EmbedLink.ipa` → upload as an artifact. SideStore signs it on the phone.
+- The repo is the root project repo (`/home/larp/projects/lilygo`, branch `main`). Push to `origin main` when a milestone builds, then check the Actions run with `gh run list` / `gh run view --log-failed` and fix until it produces the `EmbedLink.ipa` artifact. Download it with `gh run download` into `ios/dist/` (gitignored). The repo is **public**: never commit secrets or personal data.
 - Optional local alternative to evaluate and document (don't install system-wide without asking): **xtool** (SwiftPM-based iOS builds on Linux, needs Xcode.xip from the user's Apple account) or Docker. If a route works fully locally, use it.
 - Since you can't compile UIKit/SwiftUI here: keep the code conservative and compile-clean, and put logic (framing, parsers, protocol models) in a plain Swift package target. **Build and test that part on Linux** with a Swift toolchain (for example the official `swift` Docker image; Docker is installed) so at least the core is verified.
+
+## Agent tab (LinuxKit + Claude Code)
+
+- LinuxKit (`opsecsobad/ios-linuxkit`, branch `debian-edition`, iSH-derived, GPL-3.0) is linked as static libs
+  (`libish`, `libish_emu`, `libfakefs`, `libiSHApp`, `libarchive`), built by `Agent/scripts/build-linuxkit.sh` in CI.
+  Its storyboards + xterm.js assets are app resources (project.yml). The kernel boots once per process (Start).
+- `lilygo` (bash + curl in Debian) → `http://127.0.0.1:<port>/v1/run` with a bearer token from
+  `Documents/.agent/bridge.env` (Documents = `/mnt/iPhone` in Debian) → `AppModel.agentRun` (EmbedLinkCore,
+  tested on Linux in `AgentBridgeTests`). No new BLE messages: every command maps onto existing ones.
+- CLAUDE.md for the agent: `Documents/Agent/CLAUDE.md` (default text in `AgentWorkspace.defaultClaudeMD`,
+  editable in the app, symlinked into `~/workspace`).
+- Debugging on the phone: LinuxKit logs with `NSLog` (`[LKHost]`, `[RootfsPatch]`); `idevicesyslog -p EmbedLink`.
 
 ## Rules
 

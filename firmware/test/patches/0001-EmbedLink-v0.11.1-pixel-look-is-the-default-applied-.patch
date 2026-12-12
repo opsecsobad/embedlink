@@ -1,0 +1,83 @@
+From c2f65813753fc190671f0d919d772242c1a3e0d7 Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sat, 12 Dec 2026 22:55:27 +0100
+Subject: [PATCH] EmbedLink v0.11.1: pixel look is the default (applied once at
+ first boot)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/modules/iphone/el_link.cpp | 7 +++++--
+ src/modules/iphone/el_look.cpp | 1 +
+ src/modules/iphone/embedlink.h | 5 +++--
+ 3 files changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 3e906404..49d336ae 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -269,7 +269,8 @@ void loadCfg() {
+         s_cfg.callName = d["callName"] | s_cfg.callName.c_str();
+         s_cfg.portalTemplate = d["portal"] | s_cfg.portalTemplate.c_str();
+         s_cfg.usbBoot = d["usbBoot"] | s_cfg.usbBoot;
+-        s_cfg.look = d["look"] | s_cfg.look.c_str();
++        s_cfg.look = d["look2"] | s_cfg.look.c_str(); // "look2": pixel became the default after v0.11.0
++        s_cfg.lookSet = d["lookSet"] | s_cfg.lookSet;
+         s_cfg.lockOn = d["lockOn"] | s_cfg.lockOn;
+         s_cfg.lockCode = d["lockCode"] | s_cfg.lockCode.c_str();
+         if (s_cfg.lockCode.length() != 4) s_cfg.lockOn = false;
+@@ -288,7 +289,8 @@ void saveCfg() {
+     d["callName"] = s_cfg.callName;
+     d["portal"] = s_cfg.portalTemplate;
+     d["usbBoot"] = s_cfg.usbBoot;
+-    d["look"] = s_cfg.look;
++    d["look2"] = s_cfg.look;
++    d["lookSet"] = s_cfg.lookSet;
+     d["lockOn"] = s_cfg.lockOn;
+     d["lockCode"] = s_cfg.lockCode;
+     File f = LittleFS.open(EL_CFG_PATH, FILE_WRITE);
+@@ -922,6 +924,7 @@ void boot() {
+     bootEarly(); // no-op when the early hook ran
+     s_bruceReady = true;
+     if (s_jobTask) xTaskNotifyGive(s_jobTask);
++    if (!s_cfg.lookSet) applyLook(s_cfg.look); // v0.11.1: the pixel look on first boot
+     if (s_cfg.usbBoot) usbStart(); // v0.10: cable link at boot (after Bruce's setup, so its USB checks ran)
+ }
+ 
+diff --git a/src/modules/iphone/el_look.cpp b/src/modules/iphone/el_look.cpp
+index 401c06c8..0b3efc50 100644
+--- a/src/modules/iphone/el_look.cpp
++++ b/src/modules/iphone/el_look.cpp
+@@ -43,6 +43,7 @@ static void pfill(int x, int y, int w, int h, uint16_t c, int s = 2) {
+ // ------------------------------------------------------------------ look
+ void applyLook(const String &look) {
+     cfg().look = look == "pixel" ? "pixel" : "stock";
++    cfg().lookSet = true;
+     saveCfg();
+     if (pixel()) {
+         uint16_t sec = P_CREAM, bg = P_NIGHT;
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 028d5636..12205ec5 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -10,7 +10,7 @@
+ #include <functional>
+ #include <vector>
+ 
+-#define EMBEDLINK_VERSION "0.11.0"
++#define EMBEDLINK_VERSION "0.11.1"
+ #define EMBEDLINK_PROTO 1
+ 
+ // iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
+@@ -32,7 +32,8 @@ struct Config {
+     String callName = "Mom";
+     String portalTemplate = "";
+     bool usbBoot = false;            // v0.10: switch USB to the iPhone cable link at boot
+-    String look = "stock";          // v0.11: stock | pixel
++    String look = "pixel";          // v0.11: pixel (default) | stock
++    bool lookSet = false;            // the look was applied once (later colour changes in Bruce are kept)
+     bool lockOn = false;             // v0.11: 4-digit safe code at boot / on the lock screen
+     String lockCode = "";
+ };
+-- 
+2.56.1
+

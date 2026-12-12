@@ -1,0 +1,483 @@
+From 13dee39cd041548bc2cba2077b07fc3dabfe1cfd Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sun, 13 Dec 2026 00:58:52 +0100
+Subject: [PATCH] EmbedLink v0.12.1 (dev): cable charging low/power bank +
+ battery cut-off, Charge iPhone, charging bolt, reliable Back = lock screen,
+ cable drop reasons
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/display.cpp                 |  3 +-
+ src/hal/power/pmic.cpp               | 10 +++
+ src/hal/power/pmic.h                 |  1 +
+ src/modules/iphone/el_apps.cpp       |  6 ++
+ src/modules/iphone/el_apps.h         |  3 +-
+ src/modules/iphone/el_internal.h     |  3 +-
+ src/modules/iphone/el_link.cpp       |  4 ++
+ src/modules/iphone/el_look.cpp       | 52 ++++++++++++++-
+ src/modules/iphone/el_proto.cpp      |  8 +++
+ src/modules/iphone/el_usbhost.cpp    | 96 +++++++++++++++++++++++++---
+ src/modules/iphone/embedlink.h       |  5 +-
+ src/modules/iphone/embedlink_hooks.h |  2 +
+ 12 files changed, 176 insertions(+), 17 deletions(-)
+
+diff --git a/src/core/display.cpp b/src/core/display.cpp
+index 8fcced8a..0e82e93f 100644
+--- a/src/core/display.cpp
++++ b/src/core/display.cpp
+@@ -1483,7 +1483,8 @@ void drawBatteryStatus(uint8_t bat) {
+     int textY = BORDER_PAD_X; // top-align with the clock/version text drawn at BORDER_PAD_X
+ 
+     tft.setTextSize(FP);
+-    if (charging) {
++    if (EMBEDLINK_BATT_TEXT(bat, charging, battX - textGap, textY)) { // EmbedLink: pixel look shows "⚡23%"
++    } else if (charging) {
+         tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+         tft.drawRightString("CHG", battX - textGap, textY, 1);
+     } else {
+diff --git a/src/hal/power/pmic.cpp b/src/hal/power/pmic.cpp
+index 1dc5dd13..57ee61a0 100644
+--- a/src/hal/power/pmic.cpp
++++ b/src/hal/power/pmic.cpp
+@@ -105,6 +105,16 @@ void hal_pmic_enable_otg() {
+ #endif
+ }
+ 
++// EmbedLink: OTG output current cap (500..2150 mA in the chip's steps), so a linked iPhone charges slowly.
++void hal_pmic_set_boost_limit(uint16_t ma) {
++#if defined(PMIC_BQ25896)
++    static const uint16_t steps[] = {500, 750, 1200, 1400, 1650, 1875, 2150};
++    int i = 0;
++    while (i < 6 && steps[i + 1] <= ma) i++;
++    ppm.setBoostCurrentLimit((XPowersPPM::BoostCurrentLimit)i);
++#endif
++}
++
+ void hal_pmic_disable_otg() {
+ #if defined(PMIC_BQ25896)
+     ppm.disableOTG();
+diff --git a/src/hal/power/pmic.h b/src/hal/power/pmic.h
+index fc91b2ac..de972ec5 100644
+--- a/src/hal/power/pmic.h
++++ b/src/hal/power/pmic.h
+@@ -19,6 +19,7 @@ int hal_pmic_get_batt_voltage_mv();
+ void hal_pmic_disable_bat_load();
+ int hal_pmic_get_input_current_limit_ma();
+ void hal_pmic_set_input_current_limit(uint16_t ma); // EmbedLink: iPhone cable link
++void hal_pmic_set_boost_limit(uint16_t ma);         // EmbedLink: cap the 5V out that charges the iPhone
+ int hal_pmic_get_charger_constant_curr_ma();
+ int hal_pmic_get_system_voltage_mv();
+ int hal_pmic_get_ntc_percent();
+diff --git a/src/modules/iphone/el_apps.cpp b/src/modules/iphone/el_apps.cpp
+index 3c687351..adddb021 100644
+--- a/src/modules/iphone/el_apps.cpp
++++ b/src/modules/iphone/el_apps.cpp
+@@ -537,6 +537,12 @@ void appPhoneLink() {
+             else displayError("USB busy: reboot first", true);
+         }));
+         if (!usbStarted() || hostOn()) o.push_back(Option("iPhone cable (no adapter)", []() { appUsbHostProbe(); }));
++        o.push_back(Option(String("Cable charging: ") + (cfg().cablePower ? "Power bank" : "Low"), []() {
++            cfg().cablePower = !cfg().cablePower;
++            saveCfg();
++            cableApplyPower();
++        }));
++        if (!hostOn()) o.push_back(Option("Charge iPhone (power bank)", []() { appPowerBank(); }));
+         o.push_back(Option(String("USB cable at boot: ") + (cfg().usbBoot ? "ON" : "OFF"), []() {
+             cfg().usbBoot = !cfg().usbBoot;
+             saveCfg();
+diff --git a/src/modules/iphone/el_apps.h b/src/modules/iphone/el_apps.h
+index af3e04a3..eb477d3c 100644
+--- a/src/modules/iphone/el_apps.h
++++ b/src/modules/iphone/el_apps.h
+@@ -13,6 +13,7 @@ void appPhoneKeyboard(); // v0.11
+ void appScrollWheel();
+ void appLockLook();
+ void lockNow();
+-void appUsbHostProbe(); // experiment: T-Embed as USB host for a plain Lightning cable
++void appUsbHostProbe();
++void appPowerBank(); // v0.12: charge the iPhone from the T-Embed (OTG 5 V, no data) // experiment: T-Embed as USB host for a plain Lightning cable
+ } // namespace EL
+ #endif
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index f0a62136..64c17109 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -82,7 +82,8 @@ bool hostOn();
+ bool hostLinked();
+ bool hostWrite(const uint8_t *data, size_t len);
+ String hostState();
+-bool hostStart();                                // el_usb.cpp: link worker, ~20 Hz
++bool hostStart();
++void cableApplyPower(); // re-applies cfg().cablePower to the 5 V output                                // el_usb.cpp: link worker, ~20 Hz
+ 
+ // el_proto.cpp
+ void dispatch(JsonDocument &doc, const String &line); // quick, called from the link worker
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 49d336ae..7b474e30 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -269,6 +269,8 @@ void loadCfg() {
+         s_cfg.callName = d["callName"] | s_cfg.callName.c_str();
+         s_cfg.portalTemplate = d["portal"] | s_cfg.portalTemplate.c_str();
+         s_cfg.usbBoot = d["usbBoot"] | s_cfg.usbBoot;
++        s_cfg.cablePower = d["cablePower"] | s_cfg.cablePower;
++        s_cfg.cableStop = d["cableStop"] | s_cfg.cableStop;
+         s_cfg.look = d["look2"] | s_cfg.look.c_str(); // "look2": pixel became the default after v0.11.0
+         s_cfg.lookSet = d["lookSet"] | s_cfg.lookSet;
+         s_cfg.lockOn = d["lockOn"] | s_cfg.lockOn;
+@@ -289,6 +291,8 @@ void saveCfg() {
+     d["callName"] = s_cfg.callName;
+     d["portal"] = s_cfg.portalTemplate;
+     d["usbBoot"] = s_cfg.usbBoot;
++    d["cablePower"] = s_cfg.cablePower;
++    d["cableStop"] = s_cfg.cableStop;
+     d["look2"] = s_cfg.look;
+     d["lookSet"] = s_cfg.lookSet;
+     d["lockOn"] = s_cfg.lockOn;
+diff --git a/src/modules/iphone/el_look.cpp b/src/modules/iphone/el_look.cpp
+index e05e8229..5cd1af4d 100644
+--- a/src/modules/iphone/el_look.cpp
++++ b/src/modules/iphone/el_look.cpp
+@@ -30,6 +30,31 @@ static const uint16_t P_SHELL = 0x398A; // #3a3355
+ static const uint16_t P_EDGE = 0x4A0E;  // #4b4370
+ 
+ static bool pixel() { return cfg().look == "pixel"; }
++static bool charging() { return isCharging && isCharging(); }
++// 5 x 8 pixel lightning bolt, top-left at (x, y)
++static void drawBolt(int x, int y, uint16_t c) {
++    static const uint8_t rows[8] = {0b00110, 0b01100, 0b11000, 0b11111, 0b00110, 0b01100, 0b11000, 0b10000};
++    for (int r = 0; r < 8; r++)
++        for (int b = 0; b < 5; b++)
++            if (rows[r] >> (4 - b) & 1) tft.drawPixel(x + b, y + r, c);
++}
++// Right-aligned "23%" at (rx, y) with a bolt before it while charging; returns the left edge used.
++static int battLabel(int bat, bool chg, int rx, int y, uint16_t fg, uint16_t bg) {
++    String t = String(bat) + "%";
++    int w = tft.textWidth(t);
++    tft.fillRect(rx - w - 9, y - 1, w + 9, 10, bg);
++    tft.setTextColor(fg, bg);
++    tft.drawRightString(t, rx, y, 1);
++    if (!chg) return rx - w;
++    drawBolt(rx - w - 8, y, fg == P_INK ? P_INK : P_MINT);
++    return rx - w - 8;
++}
++bool battText(int bat, bool chg, int rightX, int y) {
++    if (!pixel()) return false; // stock look: Bruce's own "CHG"
++    tft.setTextSize(1);
++    battLabel(bat, chg, rightX, y, bruceConfig.priColor, bruceConfig.bgColor);
++    return true;
++}
+ static uint16_t cBg() { return pixel() ? P_NIGHT : bruceConfig.bgColor; }
+ static uint16_t cFg() { return pixel() ? P_CREAM : bruceConfig.secColor; }
+ static uint16_t cAcc() { return pixel() ? P_EMBER : bruceConfig.priColor; }
+@@ -74,10 +99,11 @@ static void listHeader() {
+     }
+     tft.setTextColor(cAcc(), cBg());
+     tft.drawCentreString("Bruce", tftWidth / 2, 6, 1);
+-    tft.setTextColor(linkReady() ? EL_COLOR : P_HAZE, cBg());
+     int bat = getBattery();
+-    String r = String(linkReady() ? "iPhone  " : "") + (bat > 0 ? String(bat) + "%" : "");
+-    tft.drawRightString(r, tftWidth - 8, 6, 1);
++    int rx = tftWidth - 8;
++    if (bat > 0) rx = battLabel(bat, charging(), rx, 6, linkReady() ? EL_COLOR : P_HAZE, cBg()) - 10;
++    tft.setTextColor(linkReady() ? EL_COLOR : P_HAZE, cBg());
++    if (linkReady()) tft.drawRightString("iPhone", rx, 6, 1);
+     for (int x = 4; x < tftWidth - 4; x += 4) tft.drawPixel(x, L_TOP - 3, P_EDGE);
+ }
+ 
+@@ -320,6 +346,7 @@ static void drawLockInfo() {
+     String st = (bat > 0 ? String(bat) + "%   " : String("")) + (linkReady() ? "iPhone linked" : "no iPhone");
+     tft.setTextColor(linkReady() ? EL_COLOR : P_HAZE, P_NIGHT);
+     tft.drawCentreString(st, tftWidth / 2, 96, 1);
++    if (bat > 0 && charging()) drawBolt(tftWidth / 2 - tft.textWidth(st) / 2 - 9, 96, P_MINT);
+     pfill(tftWidth / 2 - 70, 124, 140, 22, P_EMBER, 3);
+     tft.setTextColor(P_INK, P_EMBER);
+     tft.drawCentreString(cfg().lockOn ? "Press to unlock" : "Press to open", tftWidth / 2, 131, 1);
+@@ -370,8 +397,27 @@ bool mainMenuEsc() {
+             return true;
+         }
+     }
++#ifdef T_EMBED_1101
++    // Read the Back button (GPIO 6, active low) ourselves: on a dimmed screen Bruce turns the first press into a
++    // wake-up and never sets EscPress, so Back only sometimes locked. Only a fresh press counts: a press still held
++    // from leaving a submenu (Bruce repeats EscPress every 200 ms while held) mustn't lock right away.
++    static bool wasDown = true;
++    static uint32_t lastCall = 0;
++    bool down = digitalRead(6) == LOW;
++    if (millis() - lastCall > 150) wasDown = down; // we were away from the main menu: no edge
++    lastCall = millis();
++    bool press = down && !wasDown;
++    wasDown = down;
++    EscPress = false; // Bruce's own flag (repeats while held) is not used on the main menu
++    if (!press) return false;
++#else
+     if (!check(EscPress)) return false;
++#endif
+     lockScreen();
++#ifdef T_EMBED_1101
++    lastCall = millis();
++    wasDown = true; // the press that unlocked/closed the lock screen may still be down
++#endif
+     return true;
+ }
+ 
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index 8a38190f..fbdea744 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -154,6 +154,8 @@ static void cfgToJson(JsonObject o) {
+     o["look"] = c.look; // v0.11
+     o["lock.on"] = c.lockOn;
+     o["wheel.via"] = wheelVia();
++    o["cable.power"] = cfg().cablePower ? "bank" : "low";
++    o["cable.stop"] = cfg().cableStop;
+ }
+ 
+ // v0.6: Evil Portal reads this to auto-load the phone's chosen template without the on-screen picker.
+@@ -254,6 +256,12 @@ static void cfgSet(JsonDocument &d) {
+         remoteUnlock();
+         if (id) replyOk(id);
+         return;
++    } else if (k == "cable.power") { // v0.12: "low" (500 mA) | "bank" (1.4 A) for the no-adapter cable
++        c.cablePower = String(v | "low") == "bank" ? 1 : 0;
++        cableApplyPower();
++    } else if (k == "cable.stop") { // v0.12: stop powering the iPhone below this T-Embed battery %
++        int pct = v | 20;
++        c.cableStop = pct < 5 ? 5 : pct > 90 ? 90 : pct;
+     } else if (k == "wheel.via") { // v0.11: auto | cable | ble
+         setWheelVia(v | "auto");
+         if (id) replyOk(id);
+diff --git a/src/modules/iphone/el_usbhost.cpp b/src/modules/iphone/el_usbhost.cpp
+index 6ae19c80..f0c0dcdc 100644
+--- a/src/modules/iphone/el_usbhost.cpp
++++ b/src/modules/iphone/el_usbhost.cpp
+@@ -16,6 +16,7 @@
+ #include "core/display.h"
+ #include "core/mykeyboard.h"
+ #include "hal/power/pmic.h"
++#include "core/utils.h" // getBattery
+ #include <globals.h>
+ #if __has_include("usb/usb_host.h")
+ #include "usb/usb_host.h"
+@@ -87,6 +88,19 @@ static uint32_t s_ack = 0;
+ static uint32_t s_lastTry = 0;
+ static uint16_t s_nextSport = 1;
+ static uint32_t s_rxTotal = 0, s_txTotal = 0;
++static uint16_t s_conns = 0, s_drops = 0;
++static String s_why = ""; // why the last app connection ended (shown on the status screen)
++
++static volatile bool s_lowBatt = false; // powering the iPhone stopped to save the T-Embed's battery
++static bool s_bankOn = false;            // standalone "Charge iPhone" screen
++static uint16_t cableMa() { return cfg().cablePower ? 1400 : 500; }
++void cableApplyPower() {
++    if (s_on || s_bankOn) hal_pmic_set_boost_limit(s_bankOn ? 1400 : cableMa());
++}
++static bool battLow() {
++    int b = getBattery();
++    return b > 0 && b < cfg().cableStop;
++}
+ 
+ static void put16(uint8_t *p, uint16_t v) { p[0] = v >> 8, p[1] = v; }
+ static void put32(uint8_t *p, uint32_t v) { p[0] = v >> 24, p[1] = v >> 16, p[2] = v >> 8, p[3] = v; }
+@@ -161,8 +175,9 @@ static void connectTo(uint16_t port) {
+     s_lastTry = millis();
+     sendCtl(TH_SYN);
+ }
+-static void dropConn(bool tell) {
++static void dropConn(bool tell, const char *why = nullptr) {
+     bool was = s_state == M_CONNECTED;
++    if (was && why) s_why = why, s_drops++;
+     if (s_state == M_CONNECTING || s_state == M_CONNECTED) s_state = M_READY;
+     s_lastTry = millis();
+     if (was && tell) usbLinkLost();
+@@ -188,6 +203,7 @@ static void onTcp(const uint8_t *th, const uint8_t *pl, size_t n) {
+                 return;
+             }
+             s_state = M_CONNECTED;
++            s_conns++;
+             Serial.println("[EmbedLink] iPhone app connected over the cable (usbmux)");
+         } else {
+             if (s_dport == LOCKDOWN_PORT) s_lockdown = 0;
+@@ -200,7 +216,7 @@ static void onTcp(const uint8_t *th, const uint8_t *pl, size_t n) {
+             s_ack = seq + n + 1;
+             sendCtl(TH_RST);
+         }
+-        dropConn(true);
++        dropConn(true, flags & TH_RST ? "app reset it" : "app closed it");
+         return;
+     }
+     if (n) {
+@@ -333,9 +349,17 @@ static bool openDev(uint8_t addr) {
+ }
+ 
+ static void muxTask(void *) {
+-    uint32_t versionAt = 0;
++    uint32_t versionAt = 0, battAt = 0;
+     for (;;) {
+         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
++        if (!s_lowBatt && millis() - battAt > 15000) { // protect the T-Embed: the iPhone drinks its battery
++            battAt = millis();
++            if (battLow()) {
++                s_lowBatt = true;
++                hal_pmic_disable_otg(); // the iPhone drops off; the link goes back to Bluetooth
++                Serial.println("[EmbedLink] cable: T-Embed battery low, stopped powering the iPhone");
++            }
++        }
+         if (s_gone) {
+             s_gone = false;
+             closeDev();
+@@ -392,7 +416,11 @@ bool hostWrite(const uint8_t *data, size_t len) {
+         size_t k = len < max ? len : max;
+         uint32_t t0 = millis(); // respect the phone's receive window
+         while (s_peerWin && s_seq - s_peerAck + k > s_peerWin && s_state == M_CONNECTED && millis() - t0 < 2000) delay(2);
+-        if (s_state != M_CONNECTED || !sendTcp(TH_ACK | TH_PSH, data, k, s_seq)) return false;
++        if (s_state != M_CONNECTED) return false;
++        if (!sendTcp(TH_ACK | TH_PSH, data, k, s_seq)) {
++            s_why = "USB write failed";
++            return false;
++        }
+         s_seq = s_seq + k;
+         s_txTotal += k;
+         data += k, len -= k;
+@@ -400,6 +428,7 @@ bool hostWrite(const uint8_t *data, size_t len) {
+     return true;
+ }
+ String hostState() {
++    if (s_lowBatt) return "stopped: T-Embed battery below " + String(cfg().cableStop) + "%";
+     switch (s_state) {
+         case M_WAIT: return "plug in the iPhone";
+         case M_FOUND:
+@@ -417,7 +446,9 @@ bool hostStart() {
+     if (usbStarted()) return false; // the port is already a USB device until a reboot
+     s_rx = (uint8_t *)ps_malloc(RXCAP);
+     if (!s_rx) return s_err = "no PSRAM", false;
+-    hal_pmic_enable_otg(); // 5 V out on USB-C: the iPhone needs bus power to talk
++    if (battLow()) return s_err = "T-Embed battery below " + String(cfg().cableStop) + "%: charge it first", false;
++    hal_pmic_set_boost_limit(cableMa()); // before the iPhone sees 5 V: low = 500 mA, the chip's minimum
++    hal_pmic_enable_otg();               // 5 V out on USB-C: the iPhone needs bus power to talk
+     delay(200);
+     usb_host_config_t hc = {};
+     hc.skip_phy_setup = false;
+@@ -454,7 +485,8 @@ void appUsbHostProbe() {
+     while (!check(EscPress) && !check(SelPress)) {
+         if (millis() - t > 300) {
+             t = millis();
+-            String now = hostState() + s_info + s_devMsg + String(s_lockdown) + String(s_rxTotal) + String(s_txTotal);
++            String now = String(getBattery()) + hostState() + s_info + s_devMsg + s_why + String(s_lockdown) + String(s_rxTotal) + String(s_txTotal) +
++                         String(s_conns) + String((int)s_state);
+             if (now != last) {
+                 last = now;
+                 drawMainBorderWithTitle("iPhone cable");
+@@ -466,18 +498,62 @@ void appUsbHostProbe() {
+                 line(34, hostState(), s_state == M_CONNECTED ? TFT_GREEN : s_state == M_FAIL ? TFT_RED : EL_COLOR);
+                 line(50, "Device: " + (s_info.length() ? s_info : String("-")), TFT_LIGHTGREY);
+                 line(62, String("usbmux: ") + (s_lockdown == 1 ? "works" : s_lockdown == 0 ? "refused" : "-"), TFT_LIGHTGREY);
+-                line(74, "App port " + String(EL_MUX_PORT) + ": " + (s_state == M_CONNECTED ? "connected" : "waiting"),
++                line(74, "App port " + String(EL_MUX_PORT) + ": " + (s_state == M_CONNECTED ? "connected" : s_state == M_CONNECTING ? "knocking" : "waiting"),
+                      TFT_LIGHTGREY);
+-                line(86, "Bytes in/out: " + String(s_rxTotal) + " / " + String(s_txTotal), TFT_LIGHTGREY);
+-                if (s_devMsg.length()) line(98, "iPhone: " + s_devMsg, TFT_YELLOW);
+-                line(118, "The T-Embed powers the iPhone: watch its battery.", TFT_DARKGREY);
++                line(86, "Bytes in/out: " + String(s_rxTotal) + " / " + String(s_txTotal) + "  links " + String(s_conns),
++                     TFT_LIGHTGREY);
++                if (s_why.length()) line(98, "Last drop: " + s_why + " (" + String(s_drops) + "x)", TFT_YELLOW);
++                if (s_devMsg.length()) line(108, "iPhone: " + s_devMsg, TFT_YELLOW);
++                line(118, String("Charging the iPhone: ") + (cfg().cablePower ? "power bank (1.4 A)" : "low (0.5 A)") +
++                              ", stops at " + String(cfg().cableStop) + "%", TFT_DARKGREY);
+                 line(130, "Back = keep running. Reboot to turn off.", TFT_DARKGREY);
+             }
+         }
+         delay(30);
+     }
+ }
++// Phone Link › "Charge iPhone (power bank)": 5 V out at 1.4 A, no data, until Back or the cut-off.
++void appPowerBank() {
++    if (s_on) {
++        cfg().cablePower = 1;
++        saveCfg();
++        cableApplyPower();
++        return (void)displaySuccess("Cable link now charges at 1.4 A", true);
++    }
++    if (battLow()) return (void)displayError("T-Embed battery below " + String(cfg().cableStop) + "%", true);
++    s_bankOn = true;
++    hal_pmic_set_boost_limit(1400);
++    hal_pmic_enable_otg();
++    String last;
++    uint32_t t = 0;
++    bool low = false;
++    while (!check(EscPress) && !check(SelPress)) {
++        if (millis() - t > 1000) {
++            t = millis();
++            int b = getBattery();
++            low = battLow();
++            String now = String(b) + (low ? "L" : "");
++            if (now != last) {
++                last = now;
++                drawMainBorderWithTitle("Charge iPhone");
++                tft.setTextSize(1);
++                tft.setTextColor(low ? TFT_YELLOW : EL_COLOR, bruceConfig.bgColor);
++                tft.drawString(low ? "Stopped: battery low" : "Charging the iPhone (1.4 A)", 10, 40, 1);
++                tft.setTextColor(TFT_LIGHTGREY, bruceConfig.bgColor);
++                tft.drawString("T-Embed battery: " + String(b) + "%", 10, 58, 1);
++                tft.drawString("Stops by itself at " + String(cfg().cableStop) + "%.", 10, 72, 1);
++                tft.drawString("Press to stop.", 10, 96, 1);
++            }
++            if (low) hal_pmic_disable_otg();
++        }
++        delay(30);
++    }
++    hal_pmic_disable_otg();
++    s_bankOn = false;
++}
+ #else
++void cableApplyPower() {}
++void appPowerBank() { displayError("Not on this board", true); }
+ bool hostOn() { return false; }
+ bool hostLinked() { return false; }
+ bool hostWrite(const uint8_t *, size_t) { return false; }
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 9c4d56b2..430c73e5 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -31,6 +31,8 @@ struct Config {
+     String alarmSound = "siren";     // siren | voice | horn
+     String callName = "Mom";
+     String portalTemplate = "";
++    uint8_t cablePower = 0;          // v0.12: no-adapter cable charges the iPhone: 0 = low (500 mA), 1 = power bank
++    uint8_t cableStop = 20;          // v0.12: stop powering the iPhone below this T-Embed battery %
+     bool usbBoot = false;            // v0.10: switch USB to the iPhone cable link at boot
+     String look = "pixel";          // v0.11: pixel (default) | stock
+     bool lookSet = false;            // the look was applied once (later colour changes in Bruce are kept)
+@@ -197,7 +199,8 @@ int shellRun(const String &line, std::function<void(const String &)> out);
+ String screenName();
+ // v0.11 look + lock (el_look.cpp)
+ void drawMainList(int index); // list main menu renderer (UI thread)
+-bool mainMenuEsc();           // main-menu hook: boot lock + Back = lock screen
++bool mainMenuEsc();
++bool battText(int bat, bool charging, int rightX, int y); // status bar battery text in the pixel look (bolt when charging)           // main-menu hook: boot lock + Back = lock screen
+ void applyLook(const String &look);
+ 
+ void setScreenName(const String &name);
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index 2f52a853..a6124e4c 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -35,6 +35,7 @@
+ // v0.11: main menu Back = lock screen (and the boot lock); list main-menu renderer
+ #define EMBEDLINK_MAIN_ESC() (EL::mainMenuEsc())
+ #define EMBEDLINK_MAIN_LIST(idx) EL::drawMainList(idx)
++#define EMBEDLINK_BATT_TEXT(bat, chg, rx, y) (EL::battText(bat, chg, rx, y))
+ // A file picked on the iPhone is copied to LittleFS (fs/path are updated) and a
+ // temporarily resumed link is released, for features that open it later
+ // (Bad BLE / BadUSB open the payload after the HID stack is up).
+@@ -65,6 +66,7 @@
+ #define EMBEDLINK_MENU_TICK(opts, type, title, idx)
+ #define EMBEDLINK_MAIN_ESC() false
+ #define EMBEDLINK_MAIN_LIST(idx)
++#define EMBEDLINK_BATT_TEXT(bat, chg, rx, y) false
+ #define EMBEDLINK_MATERIALIZE(fs, path)
+ #define EMBEDLINK_PORTAL_TEMPLATE() String("")
+ #define EMBEDLINK_PORTAL_SSID() String("")
+-- 
+2.56.1
+

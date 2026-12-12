@@ -19,6 +19,35 @@ struct EmbedLinkApp: App {
         let agent = AgentController()
         agent.model = model
         _agent = State(initialValue: agent)
+        Self.pixelAppearance()
+    }
+
+    /// v0.11 pixel look for the UIKit parts SwiftUI doesn't style: navigation bars and segmented controls.
+    @MainActor
+    private static func pixelAppearance() {
+        let nav = UINavigationBarAppearance()
+        nav.configureWithOpaqueBackground()
+        nav.backgroundColor = UIColor(Pix.night)
+        nav.shadowColor = .clear
+        let cream = UIColor(Pix.cream)
+        if let f = UIFont(name: "PixelifySans-SemiBold", size: 18) { nav.titleTextAttributes = [.font: f, .foregroundColor: cream] }
+        if let f = UIFont(name: "PixelifySans-SemiBold", size: 34) { nav.largeTitleTextAttributes = [.font: f, .foregroundColor: cream] }
+        if let f = UIFont(name: "PixelifySans-Regular", size: 17) {
+            let b = UIBarButtonItemAppearance()
+            b.normal.titleTextAttributes = [.font: f]
+            nav.buttonAppearance = b
+            nav.backButtonAppearance = b
+        }
+        UINavigationBar.appearance().standardAppearance = nav
+        UINavigationBar.appearance().scrollEdgeAppearance = nav
+        UINavigationBar.appearance().compactAppearance = nav
+        let seg = UISegmentedControl.appearance()
+        seg.selectedSegmentTintColor = UIColor(Pix.ember)
+        seg.backgroundColor = UIColor(Pix.dusk)
+        if let f = UIFont(name: "PixelifySans-Regular", size: 14) {
+            seg.setTitleTextAttributes([.font: f, .foregroundColor: cream], for: .normal)
+            seg.setTitleTextAttributes([.font: f, .foregroundColor: UIColor(Pix.night)], for: .selected)
+        }
     }
 
     var body: some Scene {
@@ -28,6 +57,7 @@ struct EmbedLinkApp: App {
                 .environment(agent)
                 .preferredColorScheme(.dark)
                 .tint(Color.elAccent)
+                .font(Pix.font(17))
                 .onAppear { model.autoConnectIfNeeded() }
                 .onOpenURL { url in importURL(url) }
         }

@@ -10,18 +10,18 @@ struct SaveSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Save capture").font(.title3.weight(.bold)).padding(.bottom, 2)
-            Text(pending.capture.meta).font(.footnote).foregroundStyle(Color.elMute).padding(.bottom, 12)
+            Text("Save capture").font(Pix.font(20, .bold)).padding(.bottom, 2)
+            Text(pending.capture.meta).font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.bottom, 12)
             TextField("Name", text: $name)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(10)
-                .background(Color.elCard2, in: RoundedRectangle(cornerRadius: 10))
+                .background(Color.elCard2, in: PixelFrame(step: 3))
                 .padding(.bottom, 12)
-            Text("Save to").font(.footnote).foregroundStyle(Color.elMute).padding(.horizontal, 2).padding(.bottom, 6)
+            Text("Save to").font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.horizontal, 2).padding(.bottom, 6)
             Seg(options: StorageLocation.segOptions, selection: location) { location = $0 }
                 .padding(.bottom, 6)
-            Text(hint).font(.footnote).foregroundStyle(Color.elMute).padding(.horizontal, 2).padding(.bottom, 14)
+            Text(hint).font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.horizontal, 2).padding(.bottom, 14)
             HStack(spacing: 10) {
                 BigButton(title: "Discard", secondary: true) { model.discardSave() }
                 BigButton(title: "Save") { model.commitSave(name: name, location: location) }

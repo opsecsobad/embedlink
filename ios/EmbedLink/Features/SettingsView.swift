@@ -19,9 +19,9 @@ struct SettingsView: View {
             let u = model.littlefsUsage
             Card {
                 HStack {
-                    Text("LittleFS on T-Embed").font(.body.weight(.semibold))
+                    Text("LittleFS on T-Embed").font(Pix.font(17, .semibold))
                     Spacer()
-                    Text(String(format: "%.1f / %.1f MB", u.used, u.total)).font(.footnote).foregroundStyle(Color.elMute)
+                    Text(String(format: "%.1f / %.1f MB", u.used, u.total)).font(Pix.font(14)).foregroundStyle(Color.elMute)
                 }
                 Meter(value: u.total > 0 ? u.used / u.total : 0, color: .elYellow).padding(.top, 8)
             }
@@ -60,7 +60,7 @@ struct SettingsView: View {
                 RowDivider()
                 Button { showLog = true } label: {
                     RowView(title: "Link log", subtitle: "\(model.linkLog.count) lines") {
-                        Image(systemName: "chevron.right").foregroundStyle(Color.elMute).font(.footnote.weight(.bold))
+                        Image(systemName: "chevron.right").foregroundStyle(Color.elMute).font(Pix.font(14, .bold))
                     }
                     .contentShape(Rectangle())
                 }
@@ -69,14 +69,14 @@ struct SettingsView: View {
 
             SectionHeader("WiGLE")
             Card {
-                Text("API token (Encoded for use)").font(.footnote).foregroundStyle(Color.elMute).padding(.bottom, 6)
+                Text("API token (Encoded for use)").font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.bottom, 6)
                 SecureField("Optional — from wigle.net › Account", text: $model.wigleToken)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(10)
-                    .background(Color.elCard2, in: RoundedRectangle(cornerRadius: 10))
+                    .background(Color.elCard2, in: PixelFrame(step: 3))
                 Text("Only used for “Upload to WiGLE”. Stored on this iPhone only.")
-                    .font(.footnote).foregroundStyle(Color.elMute).padding(.top, 6)
+                    .font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.top, 6)
             }
 
             SectionHeader("Demo")
@@ -104,7 +104,7 @@ struct SimulatorPanel: View {
 
     var body: some View {
         Card {
-            Text("Simulated T-Embed actions").font(.body.weight(.semibold)).padding(.bottom, 8)
+            Text("Simulated T-Embed actions").font(Pix.font(17, .semibold)).padding(.bottom, 8)
             FlowLayout(spacing: 8) {
                 Chip(title: "📢 Find Phone") { mock.simulateRingPhone() }
                 Chip(title: "📞 Fake Call") { mock.simulateFakeCall(name: model.callName, delay: 3) }
@@ -114,10 +114,10 @@ struct SimulatorPanel: View {
                 Chip(title: "🔁 Reboot") { mock.simulateReboot() }
             }
             Text(String(format: "Phone ↔ T-Embed distance: %.1f m", phoneDistance))
-                .font(.footnote).foregroundStyle(Color.elMute).padding(.top, 12)
+                .font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.top, 12)
             Slider(value: $phoneDistance, in: 0.3...16)
             Text(String(format: "Distance to tracked device: %.1f m", trackedDistance))
-                .font(.footnote).foregroundStyle(Color.elMute).padding(.top, 4)
+                .font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.top, 4)
             Slider(value: $trackedDistance, in: 0.2...20)
         }
         .onAppear {
@@ -150,7 +150,7 @@ struct LinkLogView: View {
                 }
                 .onAppear { if let last = model.linkLog.last { proxy.scrollTo(last.id, anchor: .bottom) } }
             }
-            .background(Color.black)
+            .background(Pix.night)
             .navigationTitle("Link log")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

@@ -28,8 +28,8 @@ struct FinderView: View {
                                     Meter(value: Heat.of(rssi: d.rssi), color: .heat(Heat.of(rssi: d.rssi))).frame(width: 120)
                                 }
                                 Spacer()
-                                Text("\(d.rssi) dBm").font(.footnote).foregroundStyle(Color.elMute)
-                                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Color.elMute)
+                                Text("\(d.rssi) dBm").font(Pix.font(14)).foregroundStyle(Color.elMute)
+                                Image(systemName: "chevron.right").font(Pix.font(14, .bold)).foregroundStyle(Color.elMute)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -94,19 +94,19 @@ struct TrackingView: View {
                     .rotationEffect(.degrees(-90))
                     .shadow(color: .heat(q).opacity(0.6), radius: 10)
                 VStack(spacing: 2) {
-                    Text(Heat.label(q)).font(.headline).foregroundStyle(Color.heat(q))
+                    Text(Heat.label(q)).font(Pix.font(18, .semibold)).foregroundStyle(Color.heat(q))
                     Text("\(track.rssi) dBm").font(.system(size: 30, weight: .bold))
-                    Text(track.distanceText).font(.footnote).foregroundStyle(Color.elMute)
+                    Text(track.distanceText).font(Pix.font(14)).foregroundStyle(Color.elMute)
                 }
             }
             .frame(width: 220, height: 220)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .animation(.easeOut(duration: 0.3), value: q)
-            Text(track.trendText).font(.title3.weight(.bold)).frame(maxWidth: .infinity)
+            Text(track.trendText).font(Pix.font(20, .bold)).frame(maxWidth: .infinity)
             Card {
                 Text("Walk around. The T-Embed's LED ring shows the same heat and it clicks faster as you get closer, so you can keep your phone in your pocket.")
-                    .font(.footnote).foregroundStyle(Color.elMute)
+                    .font(Pix.font(14)).foregroundStyle(Color.elMute)
             }
             BigButton(title: "Stop tracking", secondary: true) { model.stopTracking() }
         }

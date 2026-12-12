@@ -2,6 +2,7 @@ import Foundation
 import Network
 import Observation
 import UIKit
+import UserNotifications
 import EmbedLinkCore
 
 /// Agent tab: boots the embedded Debian (LinuxKit) on Start. Debian's init starts `embedlink-agentd`, which signs
@@ -21,7 +22,53 @@ final class AgentController {
         case failed(String)
     }
 
-    private(set) var phase: Phase = .asleep
+    private(set) var phase: Phase = .asleep {
+        didSet { phaseChanged(from: oldValue) }
+    }
+    /// v0.11 progress: when the current wake-up stage began (the percentage follows typical times inside it).
+    private(set) var stageSince = Date()
+    private(set) var bootWasFirst = false
+
+    var stage: AgentProgress.Stage? {
+        switch phase {
+        case .asleep, .failed: return nil
+        case .booting: return .booting(firstStart: bootWasFirst)
+        case .starting(let m): return AgentProgress.startingStage(message: m)
+        case .login: return .waitingForSignIn
+        case .checking: return .checking
+        case .running: return .running
+        }
+    }
+
+    private func phaseChanged(from old: Phase) {
+        let oldStage: AgentProgress.Stage? = {
+            switch old {
+            case .asleep, .failed: return nil
+            case .booting: return .booting(firstStart: bootWasFirst)
+            case .starting(let m): return AgentProgress.startingStage(message: m)
+            case .login: return .waitingForSignIn
+            case .checking: return .checking
+            case .running: return .running
+            }
+        }()
+        if oldStage != stage { stageSince = Date() }
+        switch phase {
+        case .running: if case .running = old {} else { notify("Claude is ready", "Open the Claude app and pick “\(Self.sessionName)”.") }
+        case .login: if case .login = old {} else { notify("Claude needs you", "Sign in once to finish waking Claude up.") }
+        case .failed(let m): notify("Claude couldn't wake up", m)
+        default: break
+        }
+    }
+
+    /// A local notification, so you hear about it with EmbedLink in the background.
+    private func notify(_ title: String, _ body: String) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "agent-\(title)", content: c, trigger: nil))
+    }
     private(set) var startedAt: Date?
     private(set) var bridgePort: UInt16 = 0
 
@@ -51,6 +98,8 @@ final class AgentController {
         guard let model else { return }
         if case .booting = phase { return }
         startedAt = Date()
+        bootWasFirst = firstStart
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         AgentWorkspace.installClaudeMD(in: docs)
         model.setAgentAwake(true)
         if LKHost.shared.state == .running {

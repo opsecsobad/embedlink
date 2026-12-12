@@ -16,7 +16,7 @@ struct AddFilesButton: ViewModifier {
                     Button { picking = true } label: {
                         Image(systemName: "plus.circle.fill")
                             .symbolRenderingMode(.hierarchical)
-                            .font(.title3)
+                            .font(Pix.font(20))
                     }
                     .accessibilityLabel(label)
                 }

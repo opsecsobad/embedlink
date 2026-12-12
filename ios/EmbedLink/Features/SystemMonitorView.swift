@@ -42,8 +42,8 @@ struct SystemMonitorView: View {
         Card {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(s.screen ?? "T-Embed").font(.headline)
-                    Text(subtitle(s)).font(.footnote).foregroundStyle(Color.elMute)
+                    Text(s.screen ?? "T-Embed").font(Pix.font(18, .semibold))
+                    Text(subtitle(s)).font(Pix.font(14)).foregroundStyle(Color.elMute)
                     if let fw = model.deviceInfo?.firmware, !fw.isEmpty {
                         Text(fw).font(.caption2.monospaced()).foregroundStyle(Color.elMute.opacity(0.8))
                             .lineLimit(2).minimumScaleFactor(0.7)
@@ -69,12 +69,12 @@ struct SystemMonitorView: View {
     private func cpuCard(_ s: SystemSnapshot) -> some View {
         Card {
             HStack {
-                Label("CPU", systemImage: "cpu").font(.subheadline.weight(.semibold))
+                Label("CPU", systemImage: "cpu").font(Pix.font(15, .semibold))
                 Spacer()
                 Text(SysFormat.percent(s.cpuLoad)).font(.title3.monospacedDigit().weight(.semibold))
             }
             if s.coreLoad.isEmpty {
-                Text("Per-core load needs the dev firmware").font(.footnote).foregroundStyle(Color.elMute).padding(.top, 6)
+                Text("Per-core load needs the dev firmware").font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.top, 6)
             } else {
                 ForEach(Array(s.coreLoad.enumerated()), id: \.offset) { i, load in
                     LabeledMeter(label: "Core \(i)", value: (load ?? 0) / 100, text: SysFormat.percent(load),
@@ -88,7 +88,7 @@ struct SystemMonitorView: View {
                 .frame(height: 54)
                 .padding(.top, 10)
                 Text("Core 0 runs Bluetooth and the phone link, core 1 runs Bruce's UI.")
-                    .font(.caption2).foregroundStyle(Color.elMute).padding(.top, 4)
+                    .font(Pix.font(11)).foregroundStyle(Color.elMute).padding(.top, 4)
             }
         }
     }
@@ -98,7 +98,7 @@ struct SystemMonitorView: View {
     private func memoryCard(_ s: SystemSnapshot) -> some View {
         Card {
             HStack {
-                Label("Memory", systemImage: "memorychip").font(.subheadline.weight(.semibold))
+                Label("Memory", systemImage: "memorychip").font(Pix.font(15, .semibold))
                 Spacer()
                 Text("\(SysFormat.bytes(s.internalFree)) free").font(.subheadline.monospacedDigit()).foregroundStyle(Color.elMute)
             }
@@ -113,7 +113,7 @@ struct SystemMonitorView: View {
             Sparkline(series: [(model.sysHistory.map { sample in sample.internalFree.map { Double($0) } }, pressureColor(s.memoryPressure))], maxValue: nil)
                 .frame(height: 44)
                 .padding(.top, 10)
-            Text("Internal free over time").font(.caption2).foregroundStyle(Color.elMute).padding(.top, 2)
+            Text("Internal free over time").font(Pix.font(11)).foregroundStyle(Color.elMute).padding(.top, 2)
             VStack(spacing: 4) {
                 KV("Largest internal block", SysFormat.bytes(s.internalLargestBlock))
                 KV("Largest DMA block", SysFormat.bytes(s.dmaLargestBlock))
@@ -128,7 +128,7 @@ struct SystemMonitorView: View {
 
     private func storageCard(_ s: SystemSnapshot) -> some View {
         Card {
-            Label("Storage", systemImage: "internaldrive").font(.subheadline.weight(.semibold))
+            Label("Storage", systemImage: "internaldrive").font(Pix.font(15, .semibold))
             LabeledMeter(label: "LittleFS", value: s.littlefsFraction ?? 0,
                          text: "\(SysFormat.bytes(s.littlefsUsed)) / \(SysFormat.bytes(s.littlefsTotal))", color: .elYellow)
                 .padding(.top, 8)
@@ -137,7 +137,7 @@ struct SystemMonitorView: View {
                              text: "\(SysFormat.bytes(s.sdUsed)) / \(SysFormat.bytes(s.sdTotal))", color: .elAccent)
                     .padding(.top, 8)
             } else {
-                Text("No SD card").font(.footnote).foregroundStyle(Color.elMute).padding(.top, 6)
+                Text("No SD card").font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.top, 6)
             }
         }
     }
@@ -147,9 +147,9 @@ struct SystemMonitorView: View {
     private func linkCard(_ s: SystemSnapshot) -> some View {
         Card {
             HStack {
-                Label("Phone link", systemImage: "antenna.radiowaves.left.and.right").font(.subheadline.weight(.semibold))
+                Label("Phone link", systemImage: "antenna.radiowaves.left.and.right").font(Pix.font(15, .semibold))
                 Spacer()
-                Text(s.link.state).font(.footnote).foregroundStyle(Color.elMute)
+                Text(s.link.state).font(Pix.font(14)).foregroundStyle(Color.elMute)
             }
             VStack(spacing: 4) {
                 KV("Signal", s.link.rssi.map { "\($0) dBm" } ?? "–")
@@ -179,7 +179,7 @@ struct SystemMonitorView: View {
                         Text(svc.name).foregroundStyle(svc.on ? Color.white : Color.elMute)
                         Spacer()
                         Text(svc.detail.isEmpty ? (svc.on ? "running" : "off") : svc.detail)
-                            .font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
+                            .font(Pix.font(14)).foregroundStyle(Color.elMute).lineLimit(1)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -225,7 +225,7 @@ private struct TaskRowView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.name).font(.system(.subheadline, design: .monospaced))
-                Text(detail).font(.caption).foregroundStyle(Color.elMute).lineLimit(1)
+                Text(detail).font(Pix.font(12)).foregroundStyle(Color.elMute).lineLimit(1)
             }
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 2) {
@@ -271,7 +271,7 @@ private struct PressureBadge: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .foregroundStyle(color)
-            .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .background(color.opacity(0.16), in: PixelFrame(step: 3))
     }
 }
 
@@ -283,7 +283,7 @@ private struct LabeledMeter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(label).font(.footnote)
+                Text(label).font(Pix.font(14))
                 Spacer()
                 Text(text).font(.footnote.monospacedDigit()).foregroundStyle(Color.elMute)
             }
@@ -301,7 +301,7 @@ private struct KV: View {
     }
     var body: some View {
         HStack {
-            Text(k).font(.footnote).foregroundStyle(Color.elMute)
+            Text(k).font(Pix.font(14)).foregroundStyle(Color.elMute)
             Spacer()
             Text(v).font(.footnote.monospacedDigit())
         }
@@ -320,7 +320,7 @@ private struct Sparkline: View {
             let top = maxValue ?? max(1, (all.max() ?? 1) * 1.1)
             let bottom: Double = maxValue == nil ? max(0, (all.min() ?? 0) * 0.9) : 0
             ZStack {
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.elCard2.opacity(0.5))
+                PixelFrame(step: 3).fill(Color.elCard2.opacity(0.5))
                 ForEach(Array(series.enumerated()), id: \.offset) { _, s in
                     path(s.0, size: g.size, top: top, bottom: bottom)
                         .stroke(s.1, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))

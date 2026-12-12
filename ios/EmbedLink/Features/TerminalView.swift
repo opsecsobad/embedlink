@@ -52,8 +52,8 @@ struct TerminalView: View {
                 .foregroundStyle(Color.elMute)
                 .padding(10)
             }
-            .background(Color(hex: "#0a0a0a"), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.elCard2, lineWidth: 1))
+            .background(Color(hex: "#0a0a0a"), in: PixelFrame(step: 3))
+            .overlay(PixelFrame(step: 3).stroke(Color.elCard2, lineWidth: 1))
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
         }

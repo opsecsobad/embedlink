@@ -152,7 +152,7 @@ struct AgentView: View {
             Button("Try again") { agent.start() }.buttonStyle(PixelButtonStyle())
         case .booting, .starting, .checking:
             VStack(spacing: 12) {
-                MarchingBlocks()
+                AgentProgressView()
                 Button("Put back to sleep") { agent.stop() }.buttonStyle(PixelButtonStyle(kind: .text))
             }
         case .login(let url, _):
@@ -627,5 +627,48 @@ struct ClaudeMDEditor: View {
     private func load() {
         AgentWorkspace.installClaudeMD(in: agent.docs)
         text = (try? String(contentsOf: agent.claudeMDURL, encoding: .utf8)) ?? AgentWorkspace.defaultClaudeMD
+    }
+}
+
+
+/// v0.11: steps, a bar and a percentage while Claude wakes up. A notification says when it's ready.
+struct AgentProgressView: View {
+    @Environment(AgentController.self) private var agent
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let stage = agent.stage ?? .booting(firstStart: true)
+            let t = ctx.date.timeIntervalSince(agent.stageSince)
+            let p = AgentProgress.progress(stage, secondsInStage: t)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Waking up").font(Pix.font(16, .semibold)).foregroundStyle(Pix.cream)
+                    Spacer()
+                    Text("\(Int(p.percent))%").font(Pix.font(24, .bold)).foregroundStyle(Pix.ember).monospacedDigit()
+                }
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Pix.ink)
+                        Rectangle().fill(Pix.ember).frame(width: g.size.width * p.percent / 100)
+                    }
+                }
+                .frame(height: 14)
+                ForEach(Array(AgentProgress.steps.enumerated()), id: \.offset) { i, name in
+                    if !(i == 0 && !agent.bootWasFirst) {
+                        HStack(spacing: 8) {
+                            Rectangle().fill(i < p.step ? Pix.mint : i == p.step ? Pix.ember : Pix.dusk).frame(width: 8, height: 8)
+                            Text(name).font(Pix.font(14)).foregroundStyle(i <= p.step ? Pix.cream : Pix.haze)
+                            Spacer()
+                            Text(i < p.step ? "done" : i == p.step ? AgentProgress.eta(stage, secondsInStage: t) : "")
+                                .font(Pix.font(12)).foregroundStyle(Pix.haze)
+                        }
+                    }
+                }
+                Text("You get a notification when Claude is ready, even with EmbedLink in the background.")
+                    .font(Pix.font(12)).foregroundStyle(Pix.haze)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Waking up, \(Int(p.percent)) percent")
+        }
     }
 }

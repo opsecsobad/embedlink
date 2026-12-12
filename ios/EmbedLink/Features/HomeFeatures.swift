@@ -12,9 +12,9 @@ struct FindPhoneView: View {
     var body: some View {
         Page(title: "Find my Phone") {
             Card {
-                Text("How it works").font(.body.weight(.semibold))
+                Text("How it works").font(Pix.font(17, .semibold))
                 Text("On the T-Embed open **iPhone › Find Phone** and click the knob. Your iPhone's volume goes to 100% and the alarm plays, even on silent. Your volume is put back when you stop it.")
-                    .font(.footnote).foregroundStyle(Color.elMute).padding(.top, 4)
+                    .font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.top, 4)
             }
             SectionHeader("Alarm sound")
             FlowLayout {
@@ -39,7 +39,7 @@ struct FindPhoneView: View {
                 }
                 RowDivider()
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Distance: \(Int(meters)) m").font(.footnote).foregroundStyle(Color.elMute)
+                    Text("Distance: \(Int(meters)) m").font(Pix.font(14)).foregroundStyle(Color.elMute)
                     Slider(value: $meters, in: 2...30, step: 1, onEditingChanged: { editing in
                         if !editing { model.setLeash(model.leashOn, meters: Int(meters)) }
                     })
@@ -82,10 +82,10 @@ struct SubGhzView: View {
             }
             Card {
                 VStack(spacing: 6) {
-                    Text("CC1101 · AM650 · internal antenna").font(.footnote).foregroundStyle(Color.elMute)
+                    Text("CC1101 · AM650 · internal antenna").font(Pix.font(14)).foregroundStyle(Color.elMute)
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(model.subFreq).font(.system(size: 34, weight: .bold))
-                        Text("MHz").font(.body).foregroundStyle(Color.elMute)
+                        Text("MHz").font(Pix.font(17)).foregroundStyle(Color.elMute)
                     }
                     BigButton(title: model.subListening ? "● Listening…" : "● Record signal",
                               color: model.subListening ? .elRed : Color(hex: "#d4a900")) { model.recordSub() }
@@ -122,13 +122,13 @@ struct NFCView: View {
             BigButton(title: model.nfcReading ? "Hold card near T-Embed…" : "Read card", color: Color(hex: "#28b14c")) { model.readNFC() }
             if let c = model.lastCard {
                 Card {
-                    Text(c.type).font(.body.weight(.semibold))
+                    Text(c.type).font(Pix.font(17, .semibold))
                     VStack(spacing: 0) {
                         RowView(title: "UID") { Text(c.uid).font(.system(.footnote, design: .monospaced)) }
                         RowDivider()
                         RowView(title: "ATQA / SAK") { Text("\(c.atqa) / \(c.sak)").font(.system(.footnote, design: .monospaced)) }
                     }
-                    .background(Color.elCard2, in: RoundedRectangle(cornerRadius: 12))
+                    .background(Color.elCard2, in: PixelFrame(step: 3))
                     .padding(.top, 8)
                 }
             }
@@ -150,13 +150,13 @@ struct NFCView: View {
             SectionHeader("NFC business card")
             Card {
                 Text("Write a link to a cheap NTAG sticker. When friends tap it with their phone, your profile opens.")
-                    .font(.footnote).foregroundStyle(Color.elMute).padding(.bottom, 8)
+                    .font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.bottom, 8)
                 TextField("instagram.com/yourhandle", text: $model.nfcURL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(10)
-                    .background(Color.elCard2, in: RoundedRectangle(cornerRadius: 10))
+                    .background(Color.elCard2, in: PixelFrame(step: 3))
                 BigButton(title: model.nfcWriting ? "Hold sticker near T-Embed…" : "Write to tag") { model.writeNFC() }
                     .padding(.top, 10)
             }
@@ -175,14 +175,14 @@ struct VisualizerView: View {
             HStack(spacing: 12) {
                 IconSquare(symbol: "mic.fill", color: model.vizOn ? Color(hex: "#ff9f0a") : Color(hex: "#3a3a3c"))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Listen with iPhone mic").font(.body.weight(.semibold))
-                    Text("Works with any music in the room").font(.footnote).foregroundStyle(Color.elMute)
+                    Text("Listen with iPhone mic").font(Pix.font(17, .semibold))
+                    Text("Works with any music in the room").font(Pix.font(14)).foregroundStyle(Color.elMute)
                 }
                 Spacer()
                 Toggle("", isOn: Binding(get: { model.vizOn }, set: { _ in model.toggleViz() })).labelsHidden()
             }
             .padding(14)
-            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.elCard, in: PixelFrame(step: 3))
 
             HStack(alignment: .bottom, spacing: 4) {
                 ForEach(Array(model.vizBands.enumerated()), id: \.offset) { _, v in
@@ -194,7 +194,7 @@ struct VisualizerView: View {
             }
             .frame(height: 126, alignment: .bottom)
             .padding(12)
-            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.elCard, in: PixelFrame(step: 3))
             .animation(.linear(duration: 0.05), value: model.vizBands)
 
             SectionHeader("LED ring mode")
@@ -223,18 +223,18 @@ struct KnobView: View {
         Page(title: "Knob") {
             Seg(options: [(KnobMode.volume, "🔊 Volume"), (.camera, "📸 Shutter")], selection: model.knobMode) { model.setKnobMode($0) }
             HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 10)
+                PixelFrame(step: 3)
                     .fill(LinearGradient(colors: [.elAccent, .elPurple], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: 56, height: 56)
                     .overlay(Image(systemName: model.knobMode == .camera ? "camera.fill" : "speaker.wave.2.fill").foregroundStyle(.white))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(model.knobMode == .camera ? "Camera shutter" : "System volume").font(.body.weight(.semibold))
-                    Text("\(Int(volume.level * 100))%").font(.footnote).foregroundStyle(Color.elMute)
+                    Text(model.knobMode == .camera ? "Camera shutter" : "System volume").font(Pix.font(17, .semibold))
+                    Text("\(Int(volume.level * 100))%").font(Pix.font(14)).foregroundStyle(Color.elMute)
                     Meter(value: Double(volume.level)).padding(.top, 4)
                 }
             }
             .padding(14)
-            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.elCard, in: PixelFrame(step: 3))
             Footnote("The T-Embed connects as a Bluetooth media remote, so this works in any app and this app doesn't need to be open. " +
                      (model.knobMode == .camera
                         ? "Open the Camera app, then click the knob to take a photo (it sends Volume Up)."
@@ -254,10 +254,10 @@ struct FakeCallView: View {
         @Bindable var model = model
         Page(title: "Fake Call") {
             Card {
-                Text("Caller name").font(.footnote).foregroundStyle(Color.elMute).padding(.bottom, 6)
+                Text("Caller name").font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.bottom, 6)
                 TextField("Mom", text: $model.callName)
                     .padding(10)
-                    .background(Color.elCard2, in: RoundedRectangle(cornerRadius: 10))
+                    .background(Color.elCard2, in: PixelFrame(step: 3))
             }
             HStack(spacing: 10) {
                 BigButton(title: "Ring now", color: Color(hex: "#2fa84f")) { model.fakeCall(delay: 0) }

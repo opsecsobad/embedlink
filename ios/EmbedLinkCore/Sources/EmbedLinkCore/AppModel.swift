@@ -60,7 +60,7 @@ public struct LogLine: Equatable, Identifiable, Sendable {
 @MainActor
 @Observable
 public final class AppModel {
-    public enum Tab: String, CaseIterable, Sendable { case home, remotes, finder, wardrive, terminal, agent }
+    public enum Tab: String, CaseIterable, Sendable { case home, remotes, finder, wardrive, terminal, screen, agent }
 
     public enum LinkStatus: Equatable, Sendable {
         case disconnected, unavailable(String), scanning, connecting, handshaking, connected
@@ -76,6 +76,17 @@ public final class AppModel {
     @ObservationIgnored var hwTransport: DualTransport?
     /// The physical link in use while connected (Bluetooth or the USB cable).
     public internal(set) var linkMedium: LinkMedium?
+    // v0.11 Phone Keyboard / payloads / Screen tab / look + lock (AppModel+Pixel.swift)
+    public var kbdOS: KeyboardOS = .windows
+    public var kbdLive = true
+    public internal(set) var kbdTyped = ""
+    public internal(set) var payloads: [String] = []
+    public internal(set) var payloadRunning: String?
+    public internal(set) var screenFrame: ScreenFrame?
+    public internal(set) var screenFPS: Double = 0
+    public internal(set) var screenError: String?
+    @ObservationIgnored var mouseAcc: (dx: Double, dy: Double, w: Double) = (0, 0, 0)
+    @ObservationIgnored var mouseFlushAt: Date = .distantPast
     @ObservationIgnored var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var userWantsConnection = false
     @ObservationIgnored var wasConnected = false

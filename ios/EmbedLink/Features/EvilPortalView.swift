@@ -15,7 +15,7 @@ struct EvilPortalView: View {
         Page(title: "Evil Portal") {
             if model.deviceInfo?.has("portal") == false {
                 Card { Text("Update the T-Embed firmware to launch Evil Portal from the phone.")
-                    .font(.footnote).foregroundStyle(Color.elMute) }
+                    .font(Pix.font(14)).foregroundStyle(Color.elMute) }
             }
 
             SectionHeader("Access point")
@@ -25,22 +25,22 @@ struct EvilPortalView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .padding(12)
-                        .background(Color.elBG, in: RoundedRectangle(cornerRadius: 12))
+                        .background(Color.elBG, in: PixelFrame(step: 3))
                         .disabled(model.portalOn)
                     if model.portalOn {
                         HStack(spacing: 8) {
                             Circle().fill(model.portalReleased ? Color.elYellow : Color.elGreen).frame(width: 8, height: 8)
                             Text("Up: “\(model.portalSSID)”\(model.portalIP.isEmpty ? "" : " · \(model.portalIP)")")
-                                .font(.footnote).foregroundStyle(Color.elMute)
+                                .font(Pix.font(14)).foregroundStyle(Color.elMute)
                         }
                         if model.portalReleased {
                             // v0.7.1: the link was dropped to give the AP all the RAM, so the phone can't send Stop.
                             Text("BLE released so the portal gets all the RAM — the custom page loads and the AP starts fast. Stop it on the T-Embed (press the knob); the app reconnects automatically when it stops.")
-                                .font(.caption).foregroundStyle(Color.elYellow)
+                                .font(Pix.font(12)).foregroundStyle(Color.elYellow)
                         } else if model.linkLimited {
                             // Older firmware (≤ v0.7.0) kept the link up but STOP-only.
                             Text("Link limited to STOP — Wi-Fi is low on memory. The T-Embed stays connected and only accepts Stop; it goes back to normal when you stop the portal.")
-                                .font(.caption).foregroundStyle(Color.elYellow)
+                                .font(Pix.font(12)).foregroundStyle(Color.elYellow)
                         }
                         if model.portalReleased {
                             Footnote("Stop on the device.")
@@ -63,7 +63,7 @@ struct EvilPortalView: View {
 
             SectionHeader(model.portalCreds.isEmpty ? "Captured credentials" : "Captured credentials (\(model.portalCreds.count))")
             if model.portalCreds.isEmpty {
-                Card { Text("Nothing captured yet.").font(.footnote).foregroundStyle(Color.elMute) }
+                Card { Text("Nothing captured yet.").font(Pix.font(14)).foregroundStyle(Color.elMute) }
             } else {
                 Rows {
                     ForEach(Array(model.portalCreds.enumerated()), id: \.element.id) { i, cred in
@@ -72,7 +72,7 @@ struct EvilPortalView: View {
                             ForEach(Array(cred.fields.enumerated()), id: \.offset) { _, f in
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(f.0.isEmpty ? "value" : f.0)
-                                        .font(.caption.weight(.semibold)).foregroundStyle(Color.elMute)
+                                        .font(Pix.font(12, .semibold)).foregroundStyle(Color.elMute)
                                         .frame(width: 92, alignment: .leading)
                                     Text(f.1).font(.callout.monospaced()).textSelection(.enabled)
                                     Spacer(minLength: 0)

@@ -12,7 +12,7 @@ struct DirectConsole: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(model.directTitle.isEmpty ? "Output" : model.directTitle)
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Color.elMute)
+                        .font(Pix.font(14, .semibold)).foregroundStyle(Color.elMute)
                     Spacer()
                     if model.directRunning {
                         ProgressView().scaleEffect(0.8)
@@ -29,7 +29,7 @@ struct DirectConsole: View {
                 }
                 .frame(maxHeight: 160)
                 .padding(10)
-                .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                .background(Color.black.opacity(0.35), in: PixelFrame(step: 3))
             }
         }
     }
@@ -115,7 +115,7 @@ struct WiFiDirectPanel: View {
                         HStack(spacing: 12) {
                             HStack(spacing: 2) {
                                 ForEach(0..<4, id: \.self) { b in
-                                    RoundedRectangle(cornerRadius: 1)
+                                    PixelFrame(step: 3)
                                         .fill(b < ap.bars ? Color.elAccent : Color.elMute.opacity(0.25))
                                         .frame(width: 3, height: 5 + CGFloat(b) * 3)
                                 }
@@ -124,10 +124,10 @@ struct WiFiDirectPanel: View {
                                 Text(ap.ssid.isEmpty ? "‹hidden›" : ap.ssid).lineLimit(1)
                                 Text([ap.security, ap.channel.map { "ch.\($0)" }, ap.rssi.map { "\($0) dBm" }]
                                     .compactMap { $0 }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(Color.elMute).lineLimit(1)
+                                    .font(Pix.font(12)).foregroundStyle(Color.elMute).lineLimit(1)
                             }
                             Spacer(minLength: 8)
-                            if ap.locked { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.elMute) }
+                            if ap.locked { Image(systemName: "lock.fill").font(Pix.font(12)).foregroundStyle(Color.elMute) }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 12)
                     }

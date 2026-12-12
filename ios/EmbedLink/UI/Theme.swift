@@ -22,16 +22,16 @@ extension Color {
         self.init(.sRGB, red: r, green: g, blue: b, opacity: 1)
     }
 
-    static let elBG = Color.black
-    static let elCard = Color(hex: "#1c1c1e")
-    static let elCard2 = Color(hex: "#2c2c2e")
+    static let elBG = Pix.night
+    static let elCard = Pix.dusk
+    static let elCard2 = Pix.shellEdge
     static let elAccent = Color(hex: "#ff7a1a")
     static let elBlue = Color(hex: "#0a84ff")
-    static let elGreen = Color(hex: "#30d158")
-    static let elRed = Color(hex: "#ff453a")
+    static let elGreen = Pix.mint
+    static let elRed = Pix.rose
     static let elPurple = Color(hex: "#bf5af2")
     static let elYellow = Color(hex: "#ffd60a")
-    static let elMute = Color(hex: "#8e8e93")
+    static let elMute = Pix.haze
 
     /// Finder heat 0…1 → blue…red (emulator `heatCol`).
     static func heat(_ q: Double) -> Color {
@@ -55,7 +55,7 @@ struct Card<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding)
-            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Color.elCard, in: PixelFrame(step: 3))
     }
 }
 
@@ -64,8 +64,8 @@ struct Rows<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Color.elCard, in: PixelFrame(step: 3))
+            .clipShape(PixelFrame(step: 3))
     }
 }
 
@@ -81,7 +81,7 @@ struct RowView<Trailing: View>: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                if let subtitle, !subtitle.isEmpty { Text(subtitle).font(.footnote).foregroundStyle(Color.elMute) }
+                if let subtitle, !subtitle.isEmpty { Text(subtitle).font(Pix.font(14)).foregroundStyle(Color.elMute) }
             }
             Spacer(minLength: 8)
             trailing
@@ -107,7 +107,7 @@ struct IconSquare: View {
             .font(.system(size: size * 0.5, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(color, in: PixelFrame(step: 3))
     }
 }
 
@@ -115,8 +115,8 @@ struct SectionHeader: View {
     var text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text.uppercased())
-            .font(.footnote.weight(.semibold))
+        Text(text)
+            .font(Pix.font(14, .semibold))
             .foregroundStyle(Color.elMute)
             .padding(.horizontal, 4)
             .padding(.top, 14)
@@ -129,7 +129,7 @@ struct Footnote: View {
     var text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.footnote).foregroundStyle(Color.elMute).padding(.horizontal, 4)
+        Text(text).font(Pix.font(14)).foregroundStyle(Color.elMute).padding(.horizontal, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -141,12 +141,12 @@ struct PillButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.footnote.weight(.semibold))
+                .font(Pix.font(14, .semibold))
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .foregroundStyle(accent ? Color.elAccent : Color.white)
-                .background(accent ? Color.elAccent.opacity(0.16) : Color.elCard2, in: Capsule())
+                .foregroundStyle(accent ? Color.elAccent : Pix.cream)
+                .background(accent ? Color.elAccent.opacity(0.16) : Color.elCard2, in: PixelFrame(step: 2))
         }
         .buttonStyle(.plain)
     }
@@ -163,11 +163,11 @@ struct BigButtonLabel: View {
             if let systemImage { Image(systemName: systemImage) }
             Text(title)
         }
-        .font(.body.weight(.semibold))
+        .font(Pix.font(17, .semibold))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
-        .foregroundStyle(secondary ? Color.elAccent : Color.white)
-        .background(secondary ? Color.elCard : color, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .foregroundStyle(secondary ? Color.elAccent : Pix.night)
+        .background(secondary ? Color.elCard : color, in: PixelFrame(step: 3))
     }
 }
 
@@ -192,11 +192,11 @@ struct Chip: View {
     var action: (() -> Void)? = nil
     var body: some View {
         let label = Text(title)
-            .font(.footnote)
+            .font(Pix.font(14))
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .foregroundStyle(on ? Color.black : Color(hex: "#d1d1d6"))
-            .background(on ? Color.elAccent : Color.elCard2, in: Capsule())
+            .foregroundStyle(on ? Pix.ink : Pix.cream)
+            .background(on ? Color.elAccent : Color.elCard2, in: PixelFrame(step: 2))
         if let action {
             Button(action: action) { label }.buttonStyle(.plain)
         } else {
@@ -215,18 +215,18 @@ struct Seg<T: Hashable>: View {
             ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
                 Button { onSelect(opt.0) } label: {
                     Text(opt.1)
-                        .font(.footnote.weight(.semibold))
+                        .font(Pix.font(14, .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                         .foregroundStyle(.white)
                         .background(opt.0 == selection ? Color(hex: "#636366") : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    in: PixelFrame(step: 3))
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(2)
-        .background(Color.elCard, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(Color.elCard, in: PixelFrame(step: 3))
     }
 }
 
@@ -256,7 +256,7 @@ struct WhereBadge: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .foregroundStyle(colors.1)
-        .background(colors.0, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .background(colors.0, in: PixelFrame(step: 3))
         if let onTap, location != .sd {
             Button(action: onTap) { label }.buttonStyle(.plain).accessibilityHint("Move file")
         } else {
@@ -342,4 +342,30 @@ struct Page<Content: View>: View {
 extension StorageLocation {
     /// Seg labels used in Settings and the save sheet.
     static let segOptions: [(StorageLocation, String)] = [(.device, "💾 Device"), (.phone, "📱 iPhone"), (.both, "Both")]
+}
+
+/// v0.11 list theme row: small pixel icon, title, subtitle, chevron (Flipper-style lists).
+struct PixListRowLabel: View {
+    var title: String
+    var subtitle: String
+    var symbol: String
+    var color: Color
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(color)
+                .frame(width: 34, height: 34)
+                .background(Pix.ink, in: PixelFrame(step: 3))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(Pix.font(17, .semibold)).foregroundStyle(Pix.cream)
+                Text(subtitle).font(Pix.font(13)).foregroundStyle(Pix.haze).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Text(">").font(Pix.font(18, .bold)).foregroundStyle(Pix.haze)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
+    }
 }

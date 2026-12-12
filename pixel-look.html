@@ -1,0 +1,1084 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EmbedLink in pixels</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Tokens: the Agent (Claude) page's palette, ios/EmbedLink/Features/Agent/AgentView.swift `Pix` */
+:root{
+  --night:#1a1433; --dusk:#2d2459; --ink:#120d24; --ember:#ff7a1a; --ember-deep:#c2500f;
+  --cream:#ffe9c9; --mint:#74f0b8; --rose:#ff8aa8; --haze:#9a90c9; --shell:#3a3355; --shell-edge:#4b4370;
+  --iphone:#5ac8fa; --s:4px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--night)}
+body{font-family:"Pixelify Sans",system-ui,sans-serif;color:var(--cream);background:var(--night);
+  font-size:18px;line-height:1.45;-webkit-font-smoothing:antialiased}
+a{color:var(--ember)}
+:focus-visible{outline:3px solid var(--ember);outline-offset:3px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+
+/* stepped corners, the PixelFrame shape */
+.pf{clip-path:polygon(0 calc(var(--s)*2),var(--s) calc(var(--s)*2),var(--s) var(--s),calc(var(--s)*2) var(--s),calc(var(--s)*2) 0,
+  calc(100% - var(--s)*2) 0,calc(100% - var(--s)*2) var(--s),calc(100% - var(--s)) var(--s),calc(100% - var(--s)) calc(var(--s)*2),100% calc(var(--s)*2),
+  100% calc(100% - var(--s)*2),calc(100% - var(--s)) calc(100% - var(--s)*2),calc(100% - var(--s)) calc(100% - var(--s)),calc(100% - var(--s)*2) calc(100% - var(--s)),
+  calc(100% - var(--s)*2) 100%,calc(var(--s)*2) 100%,calc(var(--s)*2) calc(100% - var(--s)),var(--s) calc(100% - var(--s)),var(--s) calc(100% - var(--s)*2),0 calc(100% - var(--s)*2))}
+.line{padding:3px;background:var(--dusk)}
+.line>*{background:var(--night)}
+
+/* ---------- hero */
+.hero{padding:44px 0 30px}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:40px;align-items:end}
+#habitat{width:100%;aspect-ratio:96/40;image-rendering:pixelated;display:block;background:var(--dusk)}
+.hero h1{font-size:64px;line-height:1;font-weight:700;letter-spacing:-.5px;margin-bottom:18px}
+.hero p{max-width:34ch;color:var(--cream)}
+.hero p+p{color:var(--haze);margin-top:12px;font-size:16px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:22px;font-size:15px;color:var(--haze)}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.legend i{width:12px;height:12px;display:inline-block}
+
+h2{font-size:40px;line-height:1.1;font-weight:700;margin-bottom:10px}
+.lede{max-width:62ch;color:var(--haze);margin-bottom:26px}
+section{padding:46px 0}
+section+section{border-top:4px dashed var(--dusk)}
+
+/* ---------- phones */
+.phones{display:flex;gap:26px;overflow-x:auto;padding:6px 4px 22px;scroll-snap-type:x mandatory}
+.phone{flex:0 0 300px;scroll-snap-align:start}
+.phone .cap{font-size:16px;color:var(--haze);margin-top:12px}
+.body{--s:6px;background:var(--ink);padding:9px;height:624px}
+.screen{--s:5px;background:var(--night);height:100%;display:flex;flex-direction:column;overflow:hidden;position:relative}
+.sb{display:flex;justify-content:space-between;padding:9px 18px 2px;font-size:14px;color:var(--cream)}
+.content{flex:1;overflow:hidden;padding:6px 14px 0}
+.t1{font-size:32px;font-weight:700;margin:4px 0 12px}
+.card{--s:3px;background:var(--dusk);padding:12px}
+.muted{color:var(--haze)}
+.small{font-size:13px}
+.row{display:flex;align-items:center;gap:10px}
+.grow{flex:1;min-width:0}
+.tabbar{display:flex;gap:2px;padding:8px 2px 12px;background:var(--ink);border-top:3px solid var(--dusk)}
+.tab{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:9px;color:var(--haze);flex:1;min-width:0}
+.tab.on{color:var(--ember)}
+.tab svg{display:block}
+.btn{--s:3px;display:inline-block;background:var(--ember);color:var(--ink);font-family:inherit;font-weight:600;font-size:15px;
+  padding:8px 14px;border:0;box-shadow:inset 0 -4px 0 var(--ember-deep);cursor:pointer}
+.btn.quiet{background:var(--dusk);color:var(--cream);box-shadow:inset 0 -4px 0 var(--ink)}
+.chip{--s:2px;display:inline-block;white-space:nowrap;padding:3px 9px;font-size:13px;background:var(--dusk);color:var(--cream)}
+.chip.mint{background:var(--mint);color:var(--ink)}
+.chip.on{background:var(--ember);color:var(--ink)}
+.dot{width:8px;height:8px;display:inline-block;flex:none}
+
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}
+/* list theme: one row per feature, the selected row framed like on the device */
+.mlist{margin-top:10px}
+.mrow{--s:3px;display:flex;align-items:center;gap:11px;padding:7px 9px;font-size:15px}
+.mrow .ic{--s:2px;width:30px;height:30px;background:var(--dusk);display:flex;align-items:center;justify-content:center;flex:none}
+.mrow .grow span{display:block;font-size:12px;color:var(--haze);line-height:1.2}
+.mrow.sel{background:var(--ember);color:var(--ink)}
+.mrow.sel .grow span{color:var(--ink);opacity:.75}
+.mrow.sel .ic{background:var(--ink)}
+.mirror{width:100%;aspect-ratio:320/170;image-rendering:pixelated;display:block;background:#000;cursor:pointer}
+.navback{font-size:14px;color:var(--ember);margin:2px 0 -6px}
+.pad{--s:4px;background:var(--dusk);height:150px;position:relative;touch-action:none;cursor:crosshair;
+  background-image:radial-gradient(var(--shell) 1px,transparent 1.5px);background-size:12px 12px}
+.pad .cur{position:absolute;width:10px;height:10px;background:var(--ember);transform:translate(-5px,-5px);left:50%;top:50%}
+.pad .hint{position:absolute;left:10px;bottom:8px;font-size:12px;color:var(--haze)}
+.padbtns{display:grid;grid-template-columns:1fr 54px 1fr;gap:4px;margin-top:4px}
+.padbtns .key{height:30px;font-size:13px;cursor:pointer}
+.kb{display:grid;gap:4px;margin-top:8px}
+.kb .r{display:flex;gap:3px;justify-content:center}
+.kb .key{height:36px;min-width:23px;flex:1;font-size:12px;cursor:pointer;padding:0 2px;user-select:none}
+.kb .key.w{flex:1.6}.kb .key.sp{flex:5}
+.key:active{transform:translateY(2px);box-shadow:inset 0 -2px 0 var(--ink)}
+.typed{--s:3px;background:var(--ink);padding:6px 9px;font-size:13px;margin-top:8px;white-space:nowrap;overflow:hidden;color:var(--cream)}
+.seg{--s:3px;display:grid;grid-template-columns:1fr 1fr;background:var(--ink);padding:3px;gap:3px;margin:8px 0}
+.seg button{--s:2px;font-family:inherit;font-size:14px;border:0;padding:7px;background:transparent;color:var(--haze);cursor:pointer}
+.seg button.on{background:var(--ember);color:var(--ink);font-weight:600}
+.pl{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:2px solid var(--dusk);font-size:14px}
+.pl:last-child{border:0}
+.pl .grow span{display:block;font-size:12px;color:var(--haze)}
+.prog{height:8px;background:var(--ink);margin-top:8px;position:relative}.prog i{position:absolute;inset:0 58% 0 0;background:var(--mint)}
+.map3{display:grid;gap:8px;margin-top:10px}
+.map3 .row{font-size:14px}
+.app-grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:48px;align-items:start}
+.phone.big{flex:none;width:340px}
+.phone.big .body{height:720px}
+.phone.big .content{overflow-y:auto;scrollbar-width:none;padding-bottom:12px}
+.phone.big .content::-webkit-scrollbar{display:none}
+.guide h3{font-size:22px;font-weight:600;margin:0 0 10px}
+.guide h3+*{margin-bottom:26px}
+.jumps{display:flex;flex-wrap:wrap;gap:8px}
+.jumps .btn.on{background:var(--ember);color:var(--ink);box-shadow:inset 0 -4px 0 var(--ember-deep)}
+.notes{list-style:none;display:grid;gap:10px;max-width:60ch;color:var(--haze);font-size:16px}
+.notes li{padding-left:18px;position:relative}
+.notes li::before{content:"";position:absolute;left:0;top:.55em;width:8px;height:8px;background:var(--ember)}
+.notes b{color:var(--cream);font-weight:600}
+button.tab{background:none;border:0;font-family:inherit;cursor:pointer}
+button.mrow{width:100%;background:none;border:0;font-family:inherit;color:inherit;text-align:left;cursor:pointer}
+button.mrow.sel{background:var(--ember);color:var(--ink)}
+button.key,button.chip{border:0;font-family:inherit;cursor:pointer}
+.navback{background:none;border:0;font-family:inherit;font-size:14px;color:var(--ember);cursor:pointer;padding:2px 0}
+.seg.three{grid-template-columns:1fr 1fr 1fr}
+.toggles{display:grid;grid-template-columns:1fr 1.3fr;gap:8px;margin:6px 0 8px}
+.tgl{--s:3px;border:0;font-family:inherit;font-size:15px;font-weight:600;color:var(--ink);padding:9px 8px;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;gap:7px;transition:background-color .15s}
+.tgl.os-win{background:#5ac8fa;box-shadow:inset 0 -4px 0 #2b8fbf}
+.tgl.os-mac{background:#a9a7b8;box-shadow:inset 0 -4px 0 #6f6c82}
+.tgl.os-linux{background:var(--ember);box-shadow:inset 0 -4px 0 var(--ember-deep)}
+.tgl.mode-live{background:var(--mint);box-shadow:inset 0 -4px 0 #3fb886}
+.tgl.mode-compose{background:#ff5a5a;box-shadow:inset 0 -4px 0 #c23434}
+.tgl:active{transform:translateY(2px)}
+.seg{margin:6px 0}
+.kb .key.mod{background:var(--edge,#4b4370)}
+.kb .key.on{background:var(--ember);color:var(--ink);box-shadow:inset 0 -3px 0 var(--ember-deep)}
+.kb .key.super{background:var(--ink);color:var(--iphone);gap:3px;flex:1.5}
+.kb .key.super.on{background:var(--iphone);color:var(--ink)}
+.kb .key svg{flex:none}
+.chips{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;margin-top:8px;padding-bottom:2px}
+.chips::-webkit-scrollbar{display:none}
+.chips .chip{flex:none;font-size:12px;padding:4px 8px}
+.chips .chip span{color:var(--haze)}
+.chips .chip.sup{background:var(--ink);color:var(--iphone)}
+.draft{--s:3px;background:var(--ink);display:flex;gap:6px;align-items:center;padding:5px 5px 5px 9px;margin-top:8px}
+.draft .dtext{flex:1;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.draft .btn{padding:5px 10px;font-size:13px}
+.btn[disabled]{opacity:.45;cursor:default}
+.tiny{font-size:11px;margin-top:6px}
+.toast{--s:3px;position:absolute;left:50%;bottom:84px;transform:translate(-50%,10px);background:var(--cream);color:var(--ink);font-size:13px;
+  padding:7px 12px;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;white-space:nowrap;font-weight:600}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.full .toast{bottom:20px}
+.banner{--s:4px;position:absolute;left:10px;right:10px;top:8px;background:var(--dusk);padding:10px 12px;z-index:5;transform:translateY(-140%);
+  transition:transform .3s;display:grid;gap:2px;font-size:13px;box-shadow:0 0 0 3px var(--ink)}
+.banner b{font-weight:600;font-size:14px;color:var(--mint)}
+.banner span{color:var(--cream)}
+.banner.show{transform:translateY(0)}
+.agprog{margin-top:12px}
+.pbar{height:14px;background:var(--ink);margin-top:6px;position:relative}
+.pbar i{position:absolute;left:0;top:0;bottom:0;transition:width .2s}
+.steps{display:grid;gap:5px;margin-top:10px;font-size:13px}
+.st{display:flex;align-items:center;gap:8px}
+.st .dot{background:var(--dusk)} .st.ok .dot{background:var(--mint)} .st.now .dot{background:var(--ember)}
+.st .muted{margin-left:auto;font-size:12px}
+.st:not(.ok):not(.now){color:var(--haze)}
+.notif{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:14px}
+.notif .grow span{display:block;font-size:12px;color:var(--haze)}
+.tg{--w:44px;width:var(--w);height:24px;background:var(--ink);border:0;position:relative;cursor:pointer;flex:none}
+.tg i{position:absolute;top:3px;left:3px;width:18px;height:18px;background:var(--haze);transition:left .15s}
+.tg.on{background:var(--mint)} .tg.on i{left:23px;background:var(--ink)}
+@media (max-width:900px){.app-grid{grid-template-columns:1fr}.phone.big{width:min(340px,100%)}}
+.ctl{display:grid;grid-template-columns:1fr 1.3fr 1fr;gap:8px;margin-top:12px}
+.ctl .btn{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 6px}
+.tile{--s:3px;background:var(--dusk);padding:10px;min-height:78px;display:flex;flex-direction:column;gap:6px}
+.tile b{font-weight:600;font-size:15px}
+.tile .muted{font-size:12px;line-height:1.25}
+.sect{font-size:17px;font-weight:600;margin:14px 0 6px}
+.list .li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;font-size:14px;border-bottom:2px solid var(--dusk)}
+.list .li:last-child{border:0}
+
+/* remotes */
+.search{--s:3px;background:var(--dusk);padding:8px 10px;font-size:14px;color:var(--haze);margin-bottom:10px}
+.remote{--s:4px;background:var(--dusk);padding:14px 12px;display:grid;gap:12px}
+.dpad{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,48px);gap:4px;justify-content:center}
+.key{--s:3px;background:var(--shell);color:var(--cream);display:flex;align-items:center;justify-content:center;font-size:14px;
+  box-shadow:inset 0 -4px 0 var(--ink)}
+.key.ok{background:var(--ember);color:var(--ink);box-shadow:inset 0 -4px 0 var(--ember-deep)}
+.rockers{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.rocker{display:grid;gap:4px}
+.rocker .key{height:38px}
+
+/* finder */
+#gauge{width:100%;image-rendering:pixelated;display:block}
+
+/* wardrive */
+#map{width:100%;image-rendering:pixelated;display:block}
+.xp{height:14px;background:var(--ink);position:relative;margin-top:6px}
+.xp i{position:absolute;inset:0 38% 0 0;background:repeating-linear-gradient(90deg,var(--mint) 0 10px,transparent 10px 12px)}
+.badges{display:flex;gap:8px;margin-top:8px}
+.badge{--s:3px;width:52px;height:52px;background:var(--dusk);display:flex;align-items:center;justify-content:center}
+.badge.off{opacity:.45}
+
+/* terminal */
+.term{--s:3px;background:var(--ink);padding:10px;font-size:13px;line-height:1.5;height:398px;overflow:hidden;white-space:pre}
+.term .p{color:var(--ember)} .term .o{color:var(--cream)} .term .d{color:var(--haze)} .term .g{color:var(--mint)}
+.cursor{display:inline-block;width:8px;height:14px;background:var(--ember);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* ---------- device */
+.dev-grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:40px;align-items:center}
+.stills{margin-top:40px}
+.tembed{--s:10px;background:var(--shell);padding:22px 22px 26px;width:max-content;box-shadow:inset 6px 6px 0 var(--shell-edge),inset -6px -8px 0 #2a2442}
+.bezel{--s:6px;background:var(--ink);padding:10px}
+#lcd{display:block;width:640px;height:340px;image-rendering:pixelated;background:#000}
+.knobrow{display:flex;align-items:center;gap:26px;margin-top:22px}
+.knob{position:relative;width:132px;height:132px;flex:none;cursor:grab;touch-action:none}
+.knob .ring{position:absolute;inset:0}
+.knob .cap{--s:8px;position:absolute;inset:26px;background:#6a628f;box-shadow:inset 0 -8px 0 #4b4370}
+.knob .tick{position:absolute;left:50%;top:30px;width:8px;height:16px;margin-left:-4px;background:var(--cream);transform-origin:4px 36px}
+.knob:focus-visible{outline:3px solid var(--ember);outline-offset:6px}
+.devhelp{font-size:15px;color:var(--haze);max-width:30ch}
+.devhelp kbd{font-family:inherit;background:var(--dusk);color:var(--cream);padding:0 6px}
+.stills{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:22px}
+.still canvas{width:100%;aspect-ratio:320/170;image-rendering:pixelated;display:block;background:#000}
+.still .cap{font-size:15px;color:var(--haze);margin-top:8px}
+
+.cost{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:40px}
+.cost .card{--s:4px;padding:18px}
+.cost h3{font-size:21px;font-weight:600;margin-bottom:6px}
+.cost p{font-size:15px;color:var(--haze)}
+.cost .tag{display:inline-block;margin-bottom:10px}
+
+ol.ask{list-style:none;counter-reset:q;display:grid;gap:14px;max-width:70ch}
+ol.ask li{counter-increment:q;display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:start}
+ol.ask li::before{content:counter(q);--s:3px;background:var(--ember);color:var(--ink);font-weight:700;height:36px;display:flex;align-items:center;justify-content:center;
+  clip-path:polygon(0 6px,3px 6px,3px 3px,6px 3px,6px 0,calc(100% - 6px) 0,calc(100% - 6px) 3px,calc(100% - 3px) 3px,calc(100% - 3px) 6px,100% 6px,100% calc(100% - 6px),calc(100% - 3px) calc(100% - 6px),calc(100% - 3px) calc(100% - 3px),calc(100% - 6px) calc(100% - 3px),calc(100% - 6px) 100%,6px 100%,6px calc(100% - 3px),3px calc(100% - 3px),3px calc(100% - 6px),0 calc(100% - 6px))}
+ol.ask b{font-weight:600}
+ol.ask span{color:var(--haze);display:block;font-size:16px}
+footer{padding:30px 0 50px;color:var(--haze);font-size:14px}
+
+@media (max-width:1060px){
+  .dev-grid{grid-template-columns:1fr}
+}
+@media (max-width:760px){
+  .hero-grid{grid-template-columns:1fr}
+  .hero h1{font-size:46px}
+  h2{font-size:32px}
+  #lcd{width:calc(100vw - 112px);height:auto;aspect-ratio:320/170}
+  .tembed{width:100%;padding:14px 14px 18px}
+  .knobrow{flex-wrap:wrap;gap:16px}
+  .cost{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){.cursor{animation:none}}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap hero-grid">
+    <div class="pf" style="--s:6px;background:var(--ink);padding:5px">
+      <canvas id="habitat" class="pf" width="96" height="40" role="img" aria-label="The Claude creature waving next to an iPhone and a T-Embed, both drawn in the new pixel look"></canvas>
+    </div>
+    <div>
+      <h1>EmbedLink in pixels</h1>
+      <p>The Claude page's night sky, carried through the whole app and onto the T-Embed's 320 × 170 screen.</p>
+      <p>Bruce's menus keep their names and order. New on top: a Screen tab, a lock with a safe code, and your phone as a keyboard, mouse and scroll wheel.</p>
+      <div class="legend" aria-label="Colors">
+        <span><i style="background:var(--ember)"></i>Actions and selection</span>
+        <span><i style="background:var(--mint)"></i>On, linked, done</span>
+        <span><i style="background:var(--rose)"></i>Problems</span>
+        <span><i style="background:var(--iphone)"></i>iPhone additions on the device</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="app">
+  <div class="wrap">
+    <h2>iPhone app</h2>
+    <p class="lede">Tap through it. Every page picks up the Agent page's pieces: Pixelify Sans, stepped corners, dusk cards, ember buttons with a pressed-down edge, and small pixel icons. The tabs at the bottom work, and so do the rows, keys and buttons.</p>
+    <div class="app-grid">
+      <figure class="phone big" id="iphone">
+        <div class="body pf"><div class="screen pf">
+          <div class="sb"><span>9:41</span><span>87%</span></div>
+          <div id="banner" class="banner pf" role="status"></div>
+          <div class="content"></div>
+          <div class="tabwrap"></div>
+          <div id="toast" class="toast pf" role="status"></div>
+        </div></div>
+      </figure>
+      <div class="guide">
+        <h3>Jump to</h3>
+        <div class="jumps">
+          <button class="btn quiet pf" data-jump="home">Home</button>
+          <button class="btn quiet pf" data-jump="kbd">Keyboard and mouse</button>
+          <button class="btn quiet pf" data-jump="payloads">Payloads</button>
+          <button class="btn quiet pf" data-jump="wheel">Scroll wheel</button>
+          <button class="btn quiet pf" data-jump="screen">Screen</button>
+          <button class="btn quiet pf" data-jump="agent">Agent</button>
+          <button class="btn quiet pf" data-jump="remotes">Remotes</button>
+          <button class="btn quiet pf" data-jump="terminal">Terminal</button>
+        </div>
+        <h3>Keyboard and mouse</h3>
+        <ul class="notes">
+          <li>Tap the left button to switch the computer's system: blue for Windows, gray for macOS, orange for Linux. All three use the English (US) layout, so set the computer to English (US) as well.</li>
+          <li>Each has its own special key, in blue: <b>Win</b>, <b>⌘</b> or <b>Super</b>. Tap it, then a letter, for a shortcut. Tap it twice to press it on its own. The chips above the keys hold the common shortcuts for that system, like Win + R, ⌘ + Space or Ctrl + Alt + T.</li>
+          <li>Tap the right button to switch how text goes out. Green <b>Send as I type</b> sends every key at once. Red <b>Type, then send</b> collects text in a box until you press Send. Shortcuts always go straight away.</li>
+          <li>What you type also shows on the T-Embed's Phone Keyboard screen below, when it's open.</li>
+        </ul>
+        <h3>Agent</h3>
+        <ul class="notes">
+          <li>Wake up shows the current step and a percentage. Unpacking Debian reports real progress; the other steps use typical times on a phone.</li>
+          <li>With the switch on, a notification says when Claude is ready, even with EmbedLink in the background. The preview runs 60× faster than a real first wake-up.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="hid">
+  <div class="wrap">
+    <h2>Keyboard, mouse and scroll wheel</h2>
+    <p class="lede">Two new entries in the T-Embed's iPhone menu. Plug the T-Embed into a computer and your phone becomes its keyboard and trackpad. Or turn the knob to scroll TikTok on the phone itself.</p>
+    <div class="stills" id="stills2"></div>
+  </div>
+</section>
+
+<section id="device">
+  <div class="wrap">
+    <h2>T-Embed</h2>
+    <p class="lede">Drawn at the panel's real 320 × 170 pixels and scaled up 2×, so what you see is what the screen can show. The menus are Bruce's own, with the iPhone entries still in blue.</p>
+    <div class="dev-grid">
+      <div>
+        <div class="tembed pf">
+          <div class="bezel pf"><canvas id="lcd" width="320" height="170" role="img" aria-label="T-Embed screen"></canvas></div>
+          <div class="knobrow">
+            <div class="knob" id="knob" tabindex="0" role="slider" aria-label="Rotary knob: turn to move, press to open" aria-valuetext="WiFi">
+              <svg class="ring" id="ring" viewBox="0 0 33 33" shape-rendering="crispEdges"></svg>
+              <div class="cap pf"></div>
+              <div class="tick" id="tick"></div>
+            </div>
+            <p class="devhelp">It starts locked. Press the knob, then turn it to 2, 5, 8, 0, pressing after each. Scroll or drag to turn, click or <kbd>Enter</kbd> to press, <kbd>Esc</kbd> to go back.</p>
+          </div>
+        </div>
+      </div>
+      <div class="devside"><h3 style="font-size:24px;font-weight:600;margin-bottom:8px">Try it</h3><p class="muted" style="max-width:36ch">Get the code wrong once to see the slots shake. After it opens, Back on the main menu locks it again. The Screen tab in the phone row above mirrors this screen live, and its buttons turn this knob.</p></div>
+    </div>
+    <div class="stills" id="stills"></div>
+
+    <div class="cost">
+      <div class="card pf">
+        <span class="chip mint pf tag">Uses a Bruce setting</span>
+        <h3>List menu</h3>
+        <p>Bruce already lets you pick the menu layout (Config › Display &amp; UI › Menu Layout: Carousel or Grid). List becomes a third choice, so nothing is renamed or reordered.</p>
+      </div>
+      <div class="card pf">
+        <span class="chip pf tag">New</span>
+        <h3>Lock screen and safe code</h3>
+        <p>Off until you set a code, from the app or from iPhone › Phone Link. Forgot it? The paired app can clear it over the cable or Bluetooth. Stored hashed, never sent in plain text.</p>
+      </div>
+      <div class="card pf">
+        <span class="chip pf tag">New, cable only</span>
+        <h3>Screen tab</h3>
+        <p>The firmware sends only the screen rows that changed, compressed. Menus barely change between frames, so the cable keeps up at about 15 frames a second. Bluetooth is too slow for this.</p>
+      </div>
+    </div>
+    <div class="cost" style="margin-top:18px">
+      <div class="card pf"><h3>Colors</h3><p>The night theme as a second UI Theme next to Default.</p></div>
+      <div class="card pf"><h3>Pixel font</h3><p>Pixelify Sans as a bitmap font, about 20 KB of flash. The firmware is at 88 % of its partition.</p></div>
+      <div class="card pf"><h3>Frames and the creature</h3><p>Stepped corners and the creature on Phone Link, behind the theme.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="ask">
+  <div class="wrap">
+    <h2>Your call on the firmware</h2>
+    <p class="lede">Tell me what to keep or change before I touch the code.</p>
+    <ol class="ask">
+      <li><div><b>When does it lock?</b><span>At boot and on Back from the main menu, as shown. It could also lock after the screen dims.</span></div></li>
+      <li><div><b>Unlock from the phone?</b><span>The app could open the safe when it links over the cable or Bluetooth, so you only type the code when the phone isn't around.</span></div></li>
+      <li><div><b>Wrong codes</b><span>Right now it just shakes and lets you retry. A short wait after five wrong tries is the other option.</span></div></li>
+      <li><div><b>Ship it?</b><span>Say the word and I build it: list layout, lock and safe, theme, Screen tab, then flash it.</span></div></li>
+    </ol>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">Preview only. Fonts: Pixelify Sans (SIL OFL), the same file the app bundles.</div></footer>
+
+<script>
+const C={night:'#1a1433',dusk:'#2d2459',ink:'#120d24',ember:'#ff7a1a',deep:'#c2500f',cream:'#ffe9c9',mint:'#74f0b8',rose:'#ff8aa8',
+  haze:'#9a90c9',shell:'#3a3355',edge:'#4b4370',knob:'#6a628f',iphone:'#5ac8fa',scr:'#2b6f8f'};
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- pixel sprites: one string per row, '.' empty, letters map to colors */
+const ICON={
+ home:['....X....','...XXX...','..XXXXX..','.XXXXXXX.','XXXXXXXXX','.XX...XX.','.XX.X.XX.','.XX.X.XX.','.XXXXXXX.'],
+ remote:['..XXXXX..','..X...X..','..X.X.X..','..X...X..','..XX.XX..','..X...X..','..XX.XX..','..X...X..','..XXXXX..'],
+ finder:['X.......X','.X.....X.','X.X...X.X','.X.X.X.X.','X.X.X.X.X','.X.X.X.X.','X.X...X.X','.X.....X.','X.......X'],
+ pin:['..XXXXX..','.XXXXXXX.','XXX...XXX','XXX...XXX','XXXXXXXXX','.XXXXXXX.','..XXXXX..','...XXX...','....X....'],
+ term:['XXXXXXXXX','X.......X','X.X.....X','X..X....X','X.X..XX.X','X.......X','XXXXXXXXX','.........','.........'],
+ agent:['..X.X.X..','...XXX...','..X.X.X..','.........','..XXXXX..','.XXXXXXX.','.X.XXX.X.','.XXXXXXX.','..X...X..'],
+ phone:['.XXXXXX.','.X....X.','.X....X.','.X....X.','.X....X.','.X....X.','.XXXXXX.','.XXX.XX.','.XXXXXX.'],
+ wave:['.........','.XX......','X..X.....','....X...X','.....X.X.','......X..','.........','XXXXXXXXX','.........'],
+ nfc:['XXXXXXXXX','X.......X','X.XX.X..X','X.X.XX..X','X.X..X..X','X.......X','X..XXXX.X','X.......X','XXXXXXXXX'],
+ bars:['.......X.','.......X.','....X..X.','....X..X.','.X..X..X.','.X..X..X.','.X..X..X.','.X..X..X.','XXXXXXXXX'],
+ knob:['..XXXXX..','.X.....X.','X...X...X','X...X...X','X...X...X','X.......X','X.......X','.X.....X.','..XXXXX..'],
+ call:['XX.......','XXX......','XX.......','.XX......','..XX.....','...XX..XX','....XXXXX','.....XXX.','.........'],
+ screen:['XXXXXXXXX','X.......X','X.XXXXX.X','X.X...X.X','X.XXXXX.X','X.......X','XXXXXXXXX','...XXX...','..XXXXX..'],
+ kbd:['XXXXXXXXX','X.X.X.X.X','XXXXXXXXX','X.X.X.X.X','XXXXXXXXX','X.XXXXX.X','XXXXXXXXX'],
+ chev:['X...','XX..','.XX.','..XX','.XX.','XX..','X...'],
+ lock:['..XXX..','.X...X.','.X...X.','XXXXXXX','XXX.XXX','XXX.XXX','XXXXXXX'],
+ gear:['...X.X...','.X.XXX.X.','..XXXXX..','XXXX.XXXX','.XX...XX.','XXXX.XXXX','..XXXXX..','.X.XXX.X.','...X.X...'],
+};
+function svgSprite(rows,color,scale){
+  const h=rows.length,w=rows[0].length;let r='';
+  rows.forEach((row,y)=>{[...row].forEach((ch,x)=>{if(ch!=='.')r+=`<rect x="${x}" y="${y}" width="1" height="1"/>`})});
+  return `<svg width="${w*scale}" height="${h*scale}" viewBox="0 0 ${w} ${h}" fill="${color}" shape-rendering="crispEdges" aria-hidden="true">${r}</svg>`;
+}
+
+/* ---------- habitat (hero): creature + iPhone + T-Embed, 96 x 40 cells */
+const BODY=['.....S.S.S.....','......SSS......','.....SSSSS.....','......SSS......','.....S.S.S.....','...............',
+ '...OOOOOOOOO...','..OOOOOOOOOOO..','.OOOOOOOOOOOOO.','.OOOOOOOOOOOOO.','.OOOOOOOOOOOOO.','.OOOOOOOOOOOOO.','.OOOOOOOOOOOOO.','..OOOOOOOOOOO..','...DDDDDDDDD...','...DD.....DD...'];
+const STARS=[[5,3],[13,8],[24,2],[33,6],[44,3],[52,9],[61,4],[70,2],[79,7],[88,3],[91,11],[29,12],[57,14]];
+function sprite(g,rows,x,y,map){rows.forEach((r,j)=>[...r].forEach((ch,i)=>{if(ch!=='.'&&map[ch]){g.fillStyle=map[ch];g.fillRect(x+i,y+j,1,1)}}))}
+function habitat(f,id='habitat'){
+  const cv=document.getElementById(id);if(!cv)return;const g=cv.getContext('2d');
+  g.fillStyle=C.dusk;g.fillRect(0,0,96,40);
+  STARS.forEach(([x,y],i)=>{g.fillStyle=(f+i*3)%12===0?C.cream:'rgba(154,144,201,.55)';g.fillRect(x,y,1,1)});
+  g.fillStyle='rgba(18,13,36,.55)';g.fillRect(0,34,96,6);
+  g.fillStyle='rgba(154,144,201,.25)';for(let x=(f>>1)%4;x<96;x+=4)g.fillRect(x,35,1,1);
+  // creature, happy
+  const x=10,y=17+(f%2),wave=f%4<2,rows=BODY.slice();if(f%2)rows[15]='....DD...DD....';
+  sprite(g,rows,x,y,{S:f%4<2?C.cream:C.mint,O:C.ember,D:C.deep});
+  g.fillStyle=C.ember;g.fillRect(x-1,y+(wave?8:11),1,2);g.fillRect(x+15,y+11,1,2);
+  g.fillStyle=C.ink;[[3,10],[4,9],[5,10],[9,10],[10,9],[11,10],[6,12],[7,13],[8,12]].forEach(([a,b])=>g.fillRect(x+a,y+b,1,1));
+  g.fillStyle=C.rose;g.fillRect(x+2,y+11,2,1);g.fillRect(x+11,y+11,2,1);
+  // iPhone showing the pixel Home
+  const px=36,py=9;g.fillStyle=C.ink;g.fillRect(px,py,14,25);g.fillStyle=C.night;g.fillRect(px+1,py+2,12,20);
+  g.fillStyle=C.cream;g.fillRect(px+2,py+3,6,1);
+  g.fillStyle=C.dusk;g.fillRect(px+2,py+5,10,3);g.fillStyle=C.mint;g.fillRect(px+3,py+6,1,1);
+  [[2,9],[7,9],[2,13],[7,13]].forEach(([a,b],i)=>{g.fillStyle=C.dusk;g.fillRect(px+a,py+b,5,3);g.fillStyle=[C.rose,'#ffd60a',C.mint,C.iphone][i];g.fillRect(px+a+1,py+b+1,1,1)});
+  g.fillStyle=C.ember;g.fillRect(px+2,py+18,10,2);g.fillStyle=C.dusk;g.fillRect(px+5,py+23,4,1);
+  // cable between them, data blinking along it
+  for(let i=0;i<14;i++){g.fillStyle=C.shell;g.fillRect(50+i,30,1,1)}
+  const k=(f%14);g.fillStyle=C.mint;g.fillRect(50+k,30,1,1);
+  // T-Embed
+  const dx=64,dy=13;g.fillStyle=C.shell;g.fillRect(dx,dy,24,21);g.fillStyle=C.edge;g.fillRect(dx,dy,24,1);g.fillRect(dx,dy,1,21);
+  g.fillStyle=C.ink;g.fillRect(dx+2,dy+2,20,8);g.fillStyle=C.night;g.fillRect(dx+3,dy+3,18,6);
+  g.fillStyle=C.iphone;g.fillRect(dx+9,dy+4,4,4);g.fillStyle=C.night;g.fillRect(dx+10,dy+5,2,2);
+  g.fillStyle=C.ember;g.fillRect(dx+4,dy+5,2,2);g.fillRect(dx+16,dy+5,2,2);
+  const cx=dx+12,cy=dy+15;g.fillStyle=C.knob;g.fillRect(cx-3,cy-3,6,6);g.fillStyle=C.edge;g.fillRect(cx-3,cy+2,6,1);
+  const leds=[[0,-5],[4,-4],[5,0],[4,4],[0,5],[-4,4],[-5,0],[-4,-4]];
+  leds.forEach(([a,b],i)=>{g.fillStyle=(i===(f>>1)%8)?C.ember:'#4b4370';g.fillRect(cx+a,cy+b,1,1)});
+}
+
+/* ---------- phones */
+/* ---------- the interactive iPhone: one phone, every page, tap through it */
+const TABS=[['home','Home'],['remote','Remotes'],['finder','Finder'],['pin','Wardrive'],['term','Terminal'],['screen','Screen'],['agent','Agent']];
+const TABPAGE=['home','remotes','finder','wardrive','terminal','screen','agent'];
+function SPR(n){return ICON[n]}
+function tabbar(on){return `<nav class="tabbar">${TABS.map(([ic,l],i)=>`<button class="tab${i===on?' on':''}" data-tab="${i}" aria-label="${l}">${svgSprite(SPR(ic),i===on?C.ember:C.haze,2.5)}<span>${l}</span></button>`).join('')}</nav>`}
+const mrow=(go,ic,col,t,sub,sel)=>`<button class="mrow pf${sel?' sel':''}" data-go="${go}" data-title="${t}"><span class="ic pf">${svgSprite(SPR(ic),sel?C.ember:col,2.5)}</span><span class="grow">${t}<span>${sub}</span></span>${svgSprite(ICON.chev,sel?C.ink:C.haze,2)}</button>`;
+const navback=(to,label)=>`<button class="navback" data-go="${to}">‹ ${label}</button>`;
+
+/* keyboards: English (US) for all three, the bottom row and shortcuts follow the computer's OS */
+const OS={
+ win:{name:'Windows',enter:'Enter',super:{k:'win',label:'Win'},
+   bottom:['Esc','Ctrl','win','Alt','space','Tab'],
+   chips:[['win','Start menu'],['win+R','Run'],['win+D','Desktop'],['win+L','Lock'],['win+E','Explorer'],['Ctrl+Alt+Del',''],['Ctrl+Shift+Esc','Task Manager'],['Alt+Tab',''],['Alt+F4','Close'],['Ctrl+C',''],['Ctrl+V','']]},
+ mac:{name:'macOS',enter:'return',super:{k:'cmd',label:'⌘'},
+   bottom:['esc','⌃','⌥','cmd','space','tab'],
+   chips:[['cmd+Space','Spotlight'],['cmd+Tab','Switch app'],['cmd+Q','Quit'],['⌃+cmd+Q','Lock'],['⇧+cmd+3','Screenshot'],['⌥+cmd+Esc','Force quit'],['cmd+W',''],['cmd+C',''],['cmd+V','']]},
+ linux:{name:'Linux',enter:'Enter',super:{k:'super',label:'Super'},
+   bottom:['Esc','Ctrl','super','Alt','space','Tab'],
+   chips:[['super','Activities'],['Ctrl+Alt+T','Terminal'],['Alt+F2','Run'],['super+L','Lock'],['Alt+Tab',''],['Ctrl+Alt+F3','TTY'],['PrtSc',''],['Ctrl+Shift+C',''],['Ctrl+Shift+V','']]},
+};
+const SUPERICON={
+ win:['XXX.XXX','XXX.XXX','XXX.XXX','.......','XXX.XXX','XXX.XXX','XXX.XXX'],
+ cmd:['XX...XX','X.X.X.X','XXXXXXX','..X.X..','XXXXXXX','X.X.X.X','XX...XX'],
+ super:['...X...','..XXX..','.XX.XX.','XX...XX','.XX.XX.','..XXX..','...X...'],
+};
+const SHIFTNUM={'1':'!','2':'@','3':'#','4':'$','5':'%','6':'^','7':'&','8':'*','9':'(','0':')',',':'<','.':'>'};
+const MODS=['Ctrl','Alt','⌃','⌥','win','cmd','super','⇧'];
+const kb={os:'win',mode:'live',mods:new Set(),draft:'',out:'hello from my phone',lastMod:null};
+let kbdOS='Windows';
+function superKey(k,cls){return `<button class="key pf mod super${kb.mods.has(k)?' on':''}" data-kk="${k}" aria-label="${OS[kb.os].super.label} key">${svgSprite(SUPERICON[k],kb.mods.has(k)?C.ink:C.iphone,2)}</button>`}
+function keyHTML(k){
+  if(k==='win'||k==='cmd'||k==='super')return superKey(k);
+  const shift=kb.mods.has('⇧'),isMod=MODS.includes(k),on=kb.mods.has(k);
+  let label=k==='space'?'space':k.length===1?(shift?(SHIFTNUM[k]||k.toUpperCase()):k):k;
+  const cls=k==='space'?' sp':k.length>1?' w':'';
+  return `<button class="key pf${cls}${isMod?' mod':''}${on?' on':''}" data-kk="${k}">${label}</button>`;
+}
+function keyboardHTML(){
+  const o=OS[kb.os];
+  const rows=[['1','2','3','4','5','6','7','8','9','0'],['q','w','e','r','t','y','u','i','o','p'],['a','s','d','f','g','h','j','k','l','⏎'],['⇧','z','x','c','v','b','n','m',',','.','⌫'],o.bottom];
+  return `<div class="kb">${rows.map(r=>`<div class="r">${r.map(k=>k==='⏎'?`<button class="key pf w" data-kk="⏎">${o.enter}</button>`:keyHTML(k)).join('')}</div>`).join('')}</div>`;
+}
+function kbOutput(){return kb.mode==='live'
+  ? `<div class="typed pf" id="typed"><span class="muted">On the computer:</span> ${esc(kb.out.slice(-34))}<span class="cursor"></span></div>`
+  : `<div class="draft pf"><div class="dtext" id="draft">${kb.draft?esc(kb.draft):'<span class="muted">Type, then press Send</span>'}</div><button class="btn pf" data-act="send"${kb.draft?'':' disabled'}>Send</button></div>`}
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+const PAGES={
+ home:()=>`
+ <div class="t1">EmbedLink</div>
+ <div class="card pf"><div class="row">
+   <div style="width:44px;height:44px;background:${C.shell};display:flex;align-items:center;justify-content:center" class="pf">${svgSprite(['XXXXXXX','X.....X','XXXXXXX','.......','..XXX..','.X...X.','..XXX..'],C.iphone,4)}</div>
+   <div class="grow"><b style="font-weight:600">T-Embed CC1101 Plus</b>
+     <div class="row small" style="gap:6px;margin-top:3px"><span class="chip mint pf">USB cable</span><span class="muted">Battery 87%</span></div></div>
+ </div></div>
+ <div class="mlist">
+  ${mrow('kbd','kbd',C.iphone,'Keyboard and mouse','Control a computer',ph.last==='kbd')}
+  ${mrow('wheel','knob',C.mint,'Scroll wheel','Scroll TikTok with the knob',ph.last==='wheel')}
+  ${mrow('generic','phone',C.rose,'Find Phone','Alarm and leash',ph.last==='Find Phone')}
+  ${mrow('generic','wave','#ffd60a','Sub-GHz','Record and replay',ph.last==='Sub-GHz')}
+  ${mrow('generic','nfc',C.mint,'NFC','Read and write tags',ph.last==='NFC')}
+  ${mrow('generic','bars','#c79bff','Visualizer','LED ring and strips',ph.last==='Visualizer')}
+  ${mrow('generic','knob',C.iphone,'Knob','Volume and shutter',ph.last==='Knob')}
+  ${mrow('generic','call',C.mint,'Fake Call','Escape button',ph.last==='Fake Call')}
+  ${mrow('generic','gear',C.haze,'Storage and settings','Default save: Device',ph.last==='Storage and settings')}
+ </div>
+ <div class="sect">Activity</div>
+ <div class="list small"><div class="li"><span>Link moved to USB cable</span><span class="muted">9:39</span></div><div class="li"><span>Saved LG_TV.ir to iPhone</span><span class="muted">9:31</span></div></div>`,
+
+ generic:()=>`${navback('home','Home')}<div class="t1" style="font-size:26px">${esc(ph.title)}</div>
+ <div class="card pf"><p class="small">Same feature as today, in the new look: pixel font, dusk cards, ember buttons.</p></div>
+ <button class="btn pf" style="margin-top:12px" data-act="toast" data-msg="${esc(ph.title)} started on the T-Embed">Start</button>`,
+
+ kbd:()=>{const o=OS[kb.os];return `
+ <div class="row" style="justify-content:space-between">${navback('home','Home')}<button class="navback" data-go="payloads">Payloads ›</button></div>
+ <div class="row" style="gap:8px;margin:2px 0 6px"><b style="font-size:20px;font-weight:700" class="grow">Keyboard and mouse</b><span class="chip mint pf">Computer</span></div>
+ <div class="toggles">
+   <button class="tgl pf os-${kb.os}" data-act="cycleos" aria-label="Computer system: ${o.name}. Tap to change.">${svgSprite(SUPERICON[o.super.k],C.ink,2)}${o.name}</button>
+   <button class="tgl pf mode-${kb.mode}" data-act="cyclemode" aria-label="${kb.mode==='live'?'Send as I type':'Type, then send'}. Tap to change.">${kb.mode==='live'?'Send as I type':'Type, then send'}</button>
+ </div>
+ <div class="pad pf" id="pad" role="application" aria-label="Trackpad: drag to move the mouse, tap to click"><div class="cur" id="padcur"></div><span class="hint">Drag to move, tap to click</span></div>
+ <div class="padbtns"><button class="key pf" data-act="toast" data-msg="Left click">Left</button><button class="key pf" data-act="toast" data-msg="Scrolling: drag on the pad">Scroll</button><button class="key pf" data-act="toast" data-msg="Right click">Right</button></div>
+ ${kbOutput()}
+ <div class="chips">${o.chips.map(([c,l])=>`<button class="chip pf${c.includes(o.super.k)?' sup':''}" data-chip="${c}" data-msg="${l}">${c.includes(o.super.k)?svgSprite(SUPERICON[o.super.k],C.iphone,1.5)+' ':''}${chipLabel(c)}${l?` <span>${l}</span>`:''}</button>`).join('')}</div>
+ ${keyboardHTML()}
+ <p class="tiny muted">English (US) layout. Tap ${o.super.label} twice to press it on its own.</p>`},
+
+ payloads:()=>`${navback('kbd','Keyboard and mouse')}
+ <div class="t1" style="font-size:26px">Payloads</div>
+ ${ph.run?`<div class="card pf"><div class="row small"><b class="grow" style="font-weight:600">Running ${esc(ph.run.name)}</b><span class="muted">line ${ph.run.line} of 12</span></div><div class="prog"><i style="right:${100-ph.run.line/12*100}%"></i></div>
+   <div class="row" style="gap:8px;margin-top:10px"><button class="btn pf" style="background:${C.rose};box-shadow:inset 0 -4px 0 #c25a74" data-act="stoprun">Stop</button><span class="small muted">Typed as ${OS[kb.os].name}, English (US)</span></div></div>`
+  :`<div class="card pf small muted">Pick a payload to run it on the computer the T-Embed is plugged into.</div>`}
+ <div class="sect">On this iPhone</div>
+ <div>${ph.payloads.map(([n,d])=>`<div class="pl">${svgSprite(ICON.term,C.ember,2)}<div class="grow">${esc(n)}<span>${esc(d)}</span></div><button class="btn quiet pf" data-run="${esc(n)}">Run</button></div>`).join('')}</div>
+ <div class="row" style="gap:8px;margin-top:12px"><button class="btn pf" data-act="import">Import payload</button><button class="btn quiet pf" data-act="toast" data-msg="New payload: opens the editor">New</button></div>
+ <p class="small muted" style="margin-top:10px">Ducky Script, run by Bruce's BadUSB. Files from Files, AirDrop or a share sheet.</p>`,
+
+ wheel:()=>`${navback('home','Home')}
+ <div class="t1" style="font-size:26px">Scroll wheel</div>
+ <div class="seg pf">${[['cable','USB cable'],['ble','Bluetooth']].map(([k,l])=>`<button class="${ph.wheel===k?'on':''}" data-wheel="${k}">${l}</button>`).join('')}</div>
+ <div class="card pf" style="display:flex;gap:12px;align-items:center">
+   ${svgSprite(['..XXXXX..','.X.....X.','X...X...X','X...X...X','X...X...X','X.......X','X.......X','.X.....X.','..XXXXX..'],C.ember,6)}
+   <div class="map3">
+     <div class="row"><span class="dot" style="background:${C.ember}"></span>Turn: next or previous video</div>
+     <div class="row"><span class="dot" style="background:${C.mint}"></span>OK: like (double tap)</div>
+     <div class="row"><span class="dot" style="background:${C.haze}"></span>Hold OK: pause</div>
+   </div>
+ </div>
+ <button class="btn pf" style="margin-top:12px" data-act="wheelstart">Start on the T-Embed</button>
+ <div class="card pf" style="margin-top:12px"><b style="font-weight:600;font-size:15px">One-time setup</b>
+   <p class="small muted" style="margin-top:4px">Turn on AssistiveTouch: Settings › Accessibility › Touch › AssistiveTouch. iPhones only take a mouse with it on.${ph.wheel==='ble'?' Over Bluetooth, forget and pair the T-Embed once so the phone sees its new mouse.':''}</p></div>`,
+
+ remotes:()=>`
+ <div class="t1">Remotes</div>
+ <div class="search pf">Search 4,812 remotes</div>
+ <div class="remote pf">
+   <div class="row"><b class="grow" style="font-weight:600">Living room TV</b><span class="chip pf">LG_TV.ir</span></div>
+   <div class="row" style="justify-content:space-between"><button class="key pf" data-act="toast" data-msg="Sent Power" style="width:62px;height:34px;background:${C.rose};color:${C.ink};box-shadow:inset 0 -4px 0 #c25a74">Power</button><span class="small muted">Sends one signal</span></div>
+   <div class="dpad"><span></span>${['Up'].map(k=>`<button class="key pf" data-act="toast" data-msg="Sent ${k}">${k}</button>`)}<span></span><button class="key pf" data-act="toast" data-msg="Sent Left">Left</button><button class="key ok pf" data-act="toast" data-msg="Sent OK">OK</button><button class="key pf" data-act="toast" data-msg="Sent Right">Right</button><span></span><button class="key pf" data-act="toast" data-msg="Sent Down">Down</button><span></span></div>
+   <div class="rockers">${[['Vol +','Vol −'],['Mute','Input'],['Ch +','Ch −']].map(p=>`<div class="rocker">${p.map(k=>`<button class="key pf" data-act="toast" data-msg="Sent ${k}">${k}</button>`).join('')}</div>`).join('')}</div>
+ </div>`,
+
+ finder:()=>`
+ <div class="t1">Finder</div>
+ <div class="card pf"><div class="row small"><span class="grow">Tracking <b style="font-weight:600">AirPods Pro</b></span><span class="muted">−58 dBm</span></div></div>
+ <canvas id="gauge" width="68" height="44" style="margin-top:14px" role="img" aria-label="Signal gauge, warm"></canvas>
+ <div style="font-size:38px;font-weight:700;color:${C.ember};text-align:center;line-height:1;margin-top:4px">Warmer</div>
+ <p class="small muted" style="text-align:center;margin-top:6px">About 2 m. The T-Embed ticks faster as you get closer.</p>`,
+
+ wardrive:()=>`
+ <div class="t1">Wardrive</div>
+ <canvas id="map" class="pf" width="68" height="44" style="--s:3px" role="img" aria-label="Map with networks found"></canvas>
+ <div class="card pf" style="margin-top:10px"><div class="row small"><b class="grow" style="font-weight:600">Level 7</b><span class="muted">620 / 1000 XP</span></div><div class="xp"><i></i></div>
+ <div class="row small" style="margin-top:8px;gap:12px"><span><span class="dot" style="background:${C.mint}"></span> 214 WPA2</span><span><span class="dot" style="background:${C.rose}"></span> 9 open</span><span><span class="dot" style="background:#ffd60a"></span> 31 BLE</span></div></div>
+ <div class="row" style="gap:8px;margin-top:10px"><button class="btn pf" data-act="toast" data-msg="Wardriving started">Start</button><button class="btn quiet pf" data-act="toast" data-msg="Exported WiGLE CSV">Export WiGLE CSV</button></div>`,
+
+ terminal:()=>`
+ <div class="t1">Terminal</div>
+ <div class="term pf" id="term">${ph.term.join('\n')}\n<span class="p">tembed:~$</span> <span class="cursor"></span></div>
+ <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap">${['ls','top','df','uptime'].map(c=>`<button class="chip pf" data-cmd="${c}">${c}</button>`).join('')}</div>`,
+
+ screen:()=>`
+ <div class="t1">Screen</div>
+ <div class="row small" style="gap:8px"><span class="chip mint pf">USB cable</span><span class="muted">Live, about 15 frames a second</span></div>
+ <div class="pf" style="--s:4px;background:${C.ink};padding:6px;margin-top:12px"><canvas class="mirror" id="mirror" width="320" height="170" role="img" aria-label="Live copy of the T-Embed screen. Tap to press the knob."></canvas></div>
+ <div class="ctl">
+   <button class="btn quiet pf" data-k="-1" aria-label="Turn the knob left">${svgSprite(['..X','.XX','XXX','.XX','..X'],C.cream,3)}</button>
+   <button class="btn pf" data-k="press">Press</button>
+   <button class="btn quiet pf" data-k="1" aria-label="Turn the knob right">${svgSprite(['X..','XX.','XXX','XX.','X..'],C.cream,3)}</button>
+ </div>
+ <button class="btn quiet pf" data-k="back" style="width:100%;margin-top:8px">Back</button>
+ <p class="small muted" style="margin-top:12px">Tap the picture to press, swipe on it to turn. Over Bluetooth this tab asks you to plug in the cable.</p>`,
+
+ agent:()=>{const a=agentState(),pct=Math.round(a.pct);return `
+ <div class="t1">Claude</div>
+ <div class="pf" style="--s:4px;background:${C.ink};padding:4px"><canvas id="habitat2" class="pf" width="96" height="40" style="width:100%;image-rendering:pixelated;display:block"></canvas></div>
+ <div class="card pf" style="margin-top:10px">${a.done?"I'm awake. Open the Claude app and pick “T-Embed agent”.":ph.agentT0?esc(a.step.say):"Zzz… Wake me up and I'll show up in your Claude app, ready to drive the T-Embed."}</div>
+ ${ph.agentT0?`<div class="agprog"><div class="row small"><b class="grow" style="font-weight:600">${a.done?'Ready':'Waking up'}</b><span style="color:${a.done?C.mint:C.ember};font-size:20px;font-weight:700">${pct}%</span></div>
+   <div class="pbar"><i style="width:${pct}%;background:${a.done?C.mint:C.ember}"></i></div>
+   <div class="steps">${AGSTEPS.map((s,i)=>`<div class="st ${i<a.i||a.done?'ok':i===a.i?'now':''}"><span class="dot"></span>${s.name}<span class="muted">${i<a.i||a.done?'done':i===a.i?s.eta:''}</span></div>`).join('')}</div></div>`:''}
+ <label class="notif"><span class="grow">Tell me when Claude is ready<span>A notification, even when EmbedLink is in the background</span></span><button class="tg${ph.notify?' on':''}" data-act="notify" aria-pressed="${ph.notify}" aria-label="Notify when ready"><i></i></button></label>
+ <button class="btn pf" style="margin-top:12px" data-act="agent">${ph.agentT0?'Put to sleep':'Wake up'}</button>`},
+};
+const chipLabel=c=>c.replace('win','Win').replace('cmd','⌘').replace('super','Super').replace(/\+/g,' + ');
+
+const ph={page:'home',tab:0,title:'',last:'kbd',wheel:'cable',run:null,agentT0:0,notify:true,
+  payloads:[['hello_world.txt','Opens a text editor and types a line'],['wifi_report.txt','Imported today'],['open_terminal.txt','Opens a terminal']],
+  term:['<span class="p">tembed:~$</span> <span class="o">ls /littlefs/ir</span>','<span class="o">LG_TV.ir      2.0K</span>','<span class="o">Fan_Dyson.ir  1.1K</span>']};
+const OUT={ls:['LG_TV.ir  Fan_Dyson.ir  BadUSB/  portals/'],top:['heap  int 61K free  psram 7.2M','cpu   0: 12%   1: 4%','link  usb cable, hello ok'],df:['littlefs  1.1M used of 10.9M'],uptime:['up 2 h 14 min']};
+
+function showPage(page){
+  ph.page=page;
+  if(TABPAGE.includes(page))ph.tab=TABPAGE.indexOf(page);
+  if(['kbd','wheel'].includes(page))ph.last=page;
+  const root=document.getElementById('iphone');
+  const full=page==='kbd';
+  root.querySelector('.content').innerHTML=PAGES[page]();
+  root.querySelector('.content').scrollTop=0;
+  root.querySelector('.tabwrap').innerHTML=full?'':tabbar(ph.tab);
+  root.classList.toggle('full',full);
+  if(page==='screen'){render();const mv=mirror();let sy=null;
+    mv.addEventListener('pointerdown',e=>{sy=e.clientY});
+    mv.addEventListener('pointerup',e=>{const d=e.clientY-sy;if(Math.abs(d)<12)press();else turn(d<0?1:-1);sy=null})}
+  if(page==='kbd')bindPad();
+  if(page==='finder')gauge(frame);
+  if(page==='wardrive')map(frame);
+  if(page==='agent')habitat(frame,'habitat2');
+  document.querySelectorAll('[data-jump]').forEach(b=>b.classList.toggle('on',b.dataset.jump===page));
+}
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('show'),1400)}
+function bindPad(){
+  const pad=document.getElementById('pad'),cur=document.getElementById('padcur');let down=null;
+  pad.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY};pad.setPointerCapture(e.pointerId)});
+  pad.addEventListener('pointermove',e=>{if(!down&&e.pointerType!=='mouse')return;const r=pad.getBoundingClientRect();cur.style.left=Math.max(0,Math.min(r.width,e.clientX-r.left))+'px';cur.style.top=Math.max(0,Math.min(r.height,e.clientY-r.top))+'px'});
+  pad.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<6)toast('Click');down=null});
+}
+// a key or shortcut reaching the computer: live mode shows it at once, compose mode collects text first
+function sendCombo(label){
+  if(kb.mode==='live'){kb.out+=` [${label}] `;refreshOut()}
+  else toast('Sent '+label+' now (shortcuts never wait)');
+  if(st.view==='kbd')render();
+}
+function typeChar(ch){
+  if(kb.mode==='live'){kb.out=ch==='⌫'?kb.out.slice(0,-1):kb.out+ch;kbdText=kb.out}
+  else kb.draft=ch==='⌫'?kb.draft.slice(0,-1):kb.draft+ch;
+  refreshOut();if(st.view==='kbd')render();
+}
+function refreshOut(){const c=document.getElementById('iphone').querySelector('.content'),y=c.scrollTop;
+  const box=c.querySelector('#typed, .draft');if(box)box.outerHTML=kbOutput();
+  c.querySelectorAll('.kb').forEach(k=>k.outerHTML=keyboardHTML());c.scrollTop=y}
+function keyPress(k){
+  const o=OS[kb.os];
+  if(MODS.includes(k)){
+    if(kb.mods.has(k)){ // second tap: the key on its own (Start menu, Spotlight via chip, Activities)
+      kb.mods.delete(k);if(k!=='⇧'){const lab=k===o.super.k?chipLabel(k):k;sendCombo(lab);toast(lab+' pressed on its own')}
+    }else kb.mods.add(k);
+    refreshOut();return}
+  const combo=[...kb.mods].filter(m=>m!=='⇧');
+  const shift=kb.mods.has('⇧');
+  let ch=k==='space'?' ':k==='⏎'?'\n':k;
+  if(k.length===1&&shift)ch=SHIFTNUM[k]||k.toUpperCase();
+  if(combo.length){sendCombo(chipLabel(combo.join('+'))+' + '+(k.length===1?k.toUpperCase():k));kb.mods.clear();refreshOut();return}
+  kb.mods.delete('⇧');
+  if(['Esc','esc','Tab','tab'].includes(k)){sendCombo(k);refreshOut();return}
+  if(k==='⏎'){if(kb.mode==='live')sendCombo(o.enter);else{kb.draft+='⏎';refreshOut()}return}
+  typeChar(ch);
+}
+function phoneClick(e){
+  const b=e.target.closest('button,[data-kk]');if(!b)return;const d=b.dataset;
+  if(d.tab!==undefined)return showPage(TABPAGE[+d.tab]);
+  if(d.go){if(d.go==='generic'){ph.title=d.title;ph.last=d.title}return showPage(d.go)}
+  if(d.os){kb.os=d.os;kbdOS=OS[d.os].name;kb.mods.clear();if(st.view==='kbd')render();return showPage('kbd')}
+  if(d.mode){kb.mode=d.mode;return showPage('kbd')}
+  if(d.kk)return keyPress(d.kk);
+  if(d.chip){sendCombo(chipLabel(d.chip));toast('Sent '+chipLabel(d.chip)+(d.msg?' ('+d.msg+')':''));return}
+  if(d.k){d.k==='press'?press():d.k==='back'?back():turn(+d.k);return}
+  if(d.cmd){ph.term.push(`<span class="p">tembed:~$</span> <span class="o">${d.cmd}</span>`,...OUT[d.cmd].map(l=>`<span class="d">${l}</span>`));ph.term=ph.term.slice(-12);return showPage('terminal')}
+  if(d.wheel){ph.wheel=d.wheel;return showPage('wheel')}
+  if(d.run){clearInterval(ph.timer);ph.run={name:d.run,line:1};showPage('payloads');
+    ph.timer=setInterval(()=>{if(!ph.run)return clearInterval(ph.timer);ph.run.line++;if(ph.run.line>12){ph.run=null;clearInterval(ph.timer);toast('Payload finished')}if(ph.page==='payloads')showPage('payloads')},reduce?60:450);return}
+  switch(d.act){
+    case 'toast':toast(d.msg);break;
+    case 'cycleos':{const ks=Object.keys(OS);kb.os=ks[(ks.indexOf(kb.os)+1)%ks.length];kbdOS=OS[kb.os].name;kb.mods.clear();if(st.view==='kbd')render();showPage('kbd');break}
+    case 'cyclemode':kb.mode=kb.mode==='live'?'compose':'live';showPage('kbd');break;
+    case 'send':if(kb.draft){kb.out+=kb.draft.replace(/⏎/g,' ['+OS[kb.os].enter+'] ');kbdText=kb.out;toast('Sent '+kb.draft.length+' characters');kb.draft='';refreshOut();if(st.view==='kbd')render()}break;
+    case 'stoprun':ph.run=null;clearInterval(ph.timer);showPage('payloads');toast('Payload stopped');break;
+    case 'import':ph.payloads.push(['imported_'+ph.payloads.length+'.txt','Imported from Files just now']);showPage('payloads');toast('Imported from Files');break;
+    case 'wheelstart':st.view='wheel';st.sub='iPhone';st.parent='list';liked=false;render();toast('Scroll Wheel is on, on the T-Embed');break;
+    case 'agent':if(ph.agentT0){ph.agentT0=0;clearInterval(ph.agTimer)}else{ph.agentT0=performance.now();ph.agTimer=setInterval(agentTick,200)}showPage('agent');break;
+    case 'notify':ph.notify=!ph.notify;showPage('agent');break;
+  }
+}
+
+/* agent wake-up: the daemon's steps, each with a weight; the unpack step reports real bytes on the phone.
+   The preview runs it 60x faster (a first wake-up takes about 12 minutes). */
+const AGSTEPS=[
+ {name:'Unpack Debian',w:45,secs:6,eta:'about 6 min, first time only',say:'Unpacking my little Debian. Only this slow the first time.'},
+ {name:'Boot Debian',w:10,secs:1.5,eta:'about 1 min',say:'Booting up…'},
+ {name:'Start Claude Code',w:25,secs:3,eta:'about 3 min',say:'Starting Claude Code. It takes a few minutes on a phone.'},
+ {name:'Get the sign-in link',w:10,secs:1,eta:'about 1 min',say:'Getting the sign-in link…'},
+ {name:'Connect to the Claude app',w:10,secs:1,eta:'under a minute',say:'Connecting to your Claude app…'},
+];
+function agentState(){
+  if(!ph.agentT0)return{pct:0,i:0,step:AGSTEPS[0],done:false};
+  let t=(performance.now()-ph.agentT0)/1000,pct=0;
+  for(let i=0;i<AGSTEPS.length;i++){const s=AGSTEPS[i];if(t<s.secs)return{pct:pct+s.w*t/s.secs,i,step:s,done:false};t-=s.secs;pct+=s.w}
+  return{pct:100,i:AGSTEPS.length,step:AGSTEPS[AGSTEPS.length-1],done:true};
+}
+function agentTick(){
+  const a=agentState();
+  if(a.done){clearInterval(ph.agTimer);if(ph.notify)banner('Claude is ready','Open the Claude app and pick “T-Embed agent”.')}
+  if(ph.page==='agent')showPage('agent');
+}
+function banner(title,body){const b=document.getElementById('banner');b.innerHTML=`<b>${title}</b><span>${body}</span>`;b.classList.add('show');setTimeout(()=>b.classList.remove('show'),3500)}
+
+
+function gauge(f){
+  const cv=document.getElementById('gauge');if(!cv)return;const g=cv.getContext('2d');g.clearRect(0,0,68,44);
+  const n=17,cx=34,cy=40,R=30,lit=12+(reduce?0:(f>>2)%2);
+  for(let i=0;i<n;i++){const a=Math.PI+i/(n-1)*Math.PI,x=Math.round(cx+Math.cos(a)*R),y=Math.round(cy+Math.sin(a)*R);
+    const q=i/(n-1),col=i<lit?(q<.35?C.iphone:q<.65?'#ffd60a':C.ember):C.dusk;g.fillStyle=col;g.fillRect(x-2,y-2,4,4)}
+  g.fillStyle=C.cream;const a=Math.PI+(lit-.5)/(n-1)*Math.PI;for(let r=0;r<22;r+=2)g.fillRect(Math.round(cx+Math.cos(a)*r)-1,Math.round(cy+Math.sin(a)*r)-1,2,2);
+  g.fillStyle=C.ember;g.fillRect(cx-3,cy-3,6,6);
+}
+function map(f){
+  const cv=document.getElementById('map');if(!cv)return;const g=cv.getContext('2d');g.fillStyle='#231c49';g.fillRect(0,0,68,44);
+  g.fillStyle=C.dusk;[[0,12,68,3],[0,30,68,2],[18,0,3,44],[46,0,2,44],[30,15,2,15]].forEach(r=>g.fillRect(...r));
+  g.fillStyle='#1f3b3a';g.fillRect(52,2,14,9);g.fillStyle='#22406a';g.fillRect(2,34,15,9);
+  let s=7;const rnd=()=>(s=(s*16807)%2147483647)/2147483647;
+  for(let i=0;i<70;i++){const x=Math.floor(rnd()*68),y=Math.floor(rnd()*44),t=rnd();g.fillStyle=t<.8?C.mint:t<.86?C.rose:'#ffd60a';g.fillRect(x,y,1,1)}
+  const p=[[19,40],[19,31],[19,22],[19,13],[30,13],[40,13],[46,13]],k=reduce?6:(f>>2)%p.length;
+  g.fillStyle=C.ember;p.slice(0,k+1).forEach(([x,y])=>g.fillRect(x,y,2,2));g.fillStyle=C.cream;g.fillRect(p[k][0]-1,p[k][1]-1,4,4);g.fillStyle=C.ember;g.fillRect(p[k][0],p[k][1],2,2);
+}
+
+/* ---------- device: 1-bit text from Pixelify Sans, drawn on the 320 x 170 panel */
+const tmp=document.createElement('canvas');tmp.width=320;tmp.height=100;const tg=tmp.getContext('2d',{willReadFrequently:true});
+function text(g,s,x,y,size,color,align='left',weight=500){
+  tg.clearRect(0,0,320,40);tg.font=`${weight} ${size}px "Pixelify Sans"`;tg.textBaseline='top';tg.fillStyle='#fff';
+  const w=Math.ceil(tg.measureText(s).width);tg.fillText(s,0,2);
+  const d=tg.getImageData(0,0,Math.min(320,w+2),size+6).data,W=Math.min(320,w+2);
+  const ox=align==='center'?Math.round(x-w/2):align==='right'?x-w:x;g.fillStyle=color;
+  for(let j=0;j<size+6;j++)for(let i=0;i<W;i++)if(d[(j*W+i)*4+3]>120)g.fillRect(ox+i,y+j-2,1,1);
+  return w;
+}
+function pframe(g,x,y,w,h,col,step=2){ // stepped-corner rectangle outline, 2 px thick
+  g.fillStyle=col;
+  g.fillRect(x+step*2,y,w-step*4,2);g.fillRect(x+step*2,y+h-2,w-step*4,2);
+  g.fillRect(x,y+step*2,2,h-step*4);g.fillRect(x+w-2,y+step*2,2,h-step*4);
+  g.fillRect(x+step,y+step,step+1,2);g.fillRect(x+step,y+step,2,step+1);
+  g.fillRect(x+w-step*2-1,y+step,step+1,2);g.fillRect(x+w-step-2,y+step,2,step+1);
+  g.fillRect(x+step,y+h-step-2,step+1,2);g.fillRect(x+step,y+h-step*2-1,2,step+1);
+  g.fillRect(x+w-step*2-1,y+h-step-2,step+1,2);g.fillRect(x+w-step-2,y+h-step*2-1,2,step+1);
+}
+function pfill(g,x,y,w,h,col,step=2){g.fillStyle=col;g.fillRect(x+step*2,y,w-step*4,h);g.fillRect(x+step,y+step,w-step*2,h-step*2);g.fillRect(x,y+step*2,w,h-step*4)}
+function chrome(g,title,iphone){
+  g.fillStyle=C.night;g.fillRect(0,0,320,170);
+  pframe(g,3,3,314,164,iphone?C.iphone:C.ember,3);
+  text(g,title,14,9,16,iphone?C.iphone:C.cream,'left',600);
+  // clock + battery, top right
+  text(g,'9:41',262,10,13,C.haze,'right');
+  g.fillStyle=C.mint;g.fillRect(270,12,24,10);g.fillStyle=C.night;g.fillRect(272,14,6,6);g.fillStyle=C.mint;g.fillRect(294,15,2,4);
+  g.fillStyle=C.dusk;g.fillRect(12,30,296,2);
+}
+
+const MI=[ // Bruce's T-Embed main menu, in order
+ ['WiFi','wifi'],['BLE','ble'],['RF','rf'],['NRF24','chip'],['LoRa','lora'],['FM','fm'],['IR','ir'],['Ethernet','eth'],['GPS','pin'],['RFID','card'],
+ ['Files','folder'],['JS Interpreter','js'],['Clock','clock'],['Others','dots'],['Wire Tools','wire'],['Pixie','spark'],['iPhone','phone'],['Config','gear']];
+const DI={
+ wifi:['....XXXXX....','..XX.....XX..','.X..XXXXX..X.','X.XX.....XX.X','..X..XXX..X..','....X...X....','......X......','.....XXX.....','......X......'],
+ ble:['....X....','....XX...','.X..X.X..','..X.X..X.','...XXXX..','..X.X..X.','.X..X.X..','....XX...','....X....'],
+ rf:['.............','.XX..........','X..X.......X.','....X.....X..','.....X...X...','......X.X....','.......X.....','.............','XXXXXXXXXXXXX'],
+ chip:['.X.X.X.X.','XXXXXXXXX','.X.....X.','XX.XXX.XX','.X.X.X.X.','XX.XXX.XX','.X.....X.','XXXXXXXXX','.X.X.X.X.'],
+ lora:['X.......X','.X..X..X.','..X.X.X..','....X....','...XXX...','...X.X...','..X...X..','..X...X..','.XXXXXXX.'],
+ fm:['.......XX','.....XX..','XXXXXXXXX','X.......X','X.XXX.X.X','X.XXX...X','X.XXX.X.X','X.......X','XXXXXXXXX'],
+ ir:['...XXX...','..X...X..','..X.X.X..','..X...X..','..XX.XX..','..X...X..','..XX.XX..','..X...X..','..XXXXX..'],
+ eth:['..XXXXX..','..X...X..','XXX...XXX','X.X.X.X.X','X.......X','X.X.X.X.X','X.......X','XXXXXXXXX','...XXX...'],
+ pin:ICON.pin,
+ card:['XXXXXXXXXXX','X.........X','X.XX......X','X.XX..XXX.X','X.........X','X.XXXXXXX.X','X.........X','XXXXXXXXXXX'],
+ folder:['XXXX.......','X...XXXXXXX','X.........X','XXXXXXXXXXX','X.........X','X.........X','X.........X','XXXXXXXXXXX'],
+ js:['XXX..XXXX','..X..X...','..X..X...','..X..XXXX','..X.....X','X.X.....X','XXX..XXXX'],
+ clock:['..XXXXX..','.X.....X.','X...X...X','X...X...X','X...XXX.X','X.......X','X.......X','.X.....X.','..XXXXX..'],
+ dots:['XX..XX..XX','XX..XX..XX','..........','..........','XX..XX..XX','XX..XX..XX','..........','..........','XX..XX..XX','XX..XX..XX'],
+ wire:['XX.......','XX.......','..X......','...X.....','....X....','.....X...','......X..','.......XX','.......XX'],
+ spark:['....X....','....X....','...XXX...','XXXXXXXXX','...XXX...','..X.X.X..','.X..X..X.','....X....','....X....'],
+ phone:ICON.phone, gear:ICON.gear,
+};
+function sprite2(g,rows,cx,cy,scale,col){const h=rows.length,w=rows[0].length,x0=Math.round(cx-w*scale/2),y0=Math.round(cy-h*scale/2);
+ g.fillStyle=col;rows.forEach((r,j)=>[...r].forEach((ch,i)=>{if(ch!=='.')g.fillRect(x0+i*scale,y0+j*scale,scale,scale)}))}
+
+function drawMain(g,idx){ // list layout: icon, name, framed cursor, block scrollbar
+  chrome(g,'Main Menu',false);
+  const rowH=26,vis=5,top=Math.max(0,Math.min(idx-2,MI.length-vis));
+  for(let k=0;k<vis;k++){const i=top+k,it=MI[i],y=35+k*rowH,sel=i===idx,ip=it[0]==='iPhone',col=ip?C.iphone:C.cream;
+    if(sel){pfill(g,10,y,290,rowH-2,C.dusk,3);pframe(g,10,y,290,rowH-2,ip?C.iphone:C.ember,3)}
+    sprite2(g,DI[it[1]],33,y+12,2,sel?(ip?C.iphone:C.ember):(ip?C.iphone:C.haze));
+    text(g,it[0],58,y+4,16,sel?(ip?C.iphone:C.ember):col,'left',sel?600:500);
+    if(sel)sprite2(g,ICON.chev,286,y+12,2,ip?C.iphone:C.ember);
+  }
+  const n=MI.length,h=Math.round(128*vis/n),yy=35+Math.round((128-h)*top/(n-vis));g.fillStyle=C.dusk;g.fillRect(306,35,4,128);g.fillStyle=C.ember;g.fillRect(306,yy,4,h);
+}
+
+/* lock screen: clock, date, link state, padlock */
+function drawLock(g,f){
+  g.fillStyle=C.night;g.fillRect(0,0,320,170);
+  [[20,14],[61,40],[110,10],[200,22],[250,48],[296,16],[280,120],[30,130]].forEach(([x,y],i)=>{g.fillStyle=(f+i*3)%12===0?C.cream:C.dusk;g.fillRect(x,y,2,2)});
+  pframe(g,3,3,314,164,C.dusk,3);
+  text(g,'9:41',160,22,64,C.cream,'center',700);
+  text(g,'Saturday 12 December',160,92,14,C.haze,'center');
+  g.fillStyle=C.mint;g.fillRect(118,116,6,6);text(g,'iPhone linked by cable',130,112,13,C.mint);
+  const blink=reduce||Math.floor(f/2)%2===0;
+  sprite2(g,ICON.lock,160,146,2,C.ember);
+  if(blink){text(g,'Press',138,140,13,C.haze,'right');text(g,'to unlock',182,140,13,C.haze)}
+}
+
+/* the safe: a 0-9 dial turned by the knob, four code slots, a bolted door */
+const CODE=[2,5,8,0];
+const safe={digits:[],angle:0,target:0,anim:null};
+function disc(g,cx,cy,r,col){g.fillStyle=col;for(let y=-r;y<=r;y++){const w=Math.floor(Math.sqrt(r*r-y*y));g.fillRect(cx-w,cy+y,w*2+1,1)}}
+function drawSafe(g,f,now=performance.now()){
+  const a=safe.anim,t=a?(now-a.t0)/a.dur:0;
+  g.fillStyle=C.night;g.fillRect(0,0,320,170);
+  // door: plate with rivets and bolts
+  pfill(g,6,6,308,158,C.shell,4);pframe(g,6,6,308,158,C.edge,4);
+  [[16,16],[296,16],[16,146],[296,146]].forEach(([x,y])=>{g.fillStyle=C.edge;g.fillRect(x,y,6,6);g.fillStyle=C.knob;g.fillRect(x,y,4,4)});
+  const open=a&&a.type==='open'?Math.min(1,t*2):0, bolt=Math.round(open*14);
+  [40,82,124].forEach(y=>{g.fillStyle=C.ink;g.fillRect(300-bolt,y,16,8);g.fillStyle=C.edge;g.fillRect(300-bolt,y,16,2)});
+  // dial
+  const cx=96,cy=88,R=60;
+  disc(g,cx,cy,R+4,C.ink);disc(g,cx,cy,R,C.dusk);disc(g,cx,cy,R-24,C.shell);
+  const ang=safe.angle;
+  for(let i=0;i<40;i++){const deg=ang+i*9,rad=(deg-90)*Math.PI/180,r=i%4===0?R-5:R-4;
+    g.fillStyle=i%4===0?C.cream:C.haze;const sz=i%4===0?3:2;g.fillRect(Math.round(cx+Math.cos(rad)*r)-1,Math.round(cy+Math.sin(rad)*r)-1,sz,sz)}
+  for(let d=0;d<10;d++){const rad=(ang+d*36-90)*Math.PI/180;const under=Math.abs(((ang+d*36)%360+360)%360)<18||Math.abs(((ang+d*36)%360+360)%360-360)<18;
+    text(g,String(d),Math.round(cx+Math.cos(rad)*(R-17)),Math.round(cy+Math.sin(rad)*(R-17))-7,14,under?C.ember:C.cream,'center',600)}
+  // handle on the hub, turning with the dial
+  const hr=(ang-90)*Math.PI/180;for(let r=0;r<30;r+=2){g.fillStyle=C.knob;g.fillRect(Math.round(cx+Math.cos(hr+Math.PI/2)*(r-15))-2,Math.round(cy+Math.sin(hr+Math.PI/2)*(r-15))-2,5,5)}
+  disc(g,cx,cy,6,C.edge);disc(g,cx,cy,3,C.ember);
+  // pointer at the top
+  sprite2(g,['XXXXX','.XXX.','..X..'],cx,cy-R-6,2,C.ember);
+  // code slots
+  const err=a&&a.type==='wrong',okc=a&&a.type==='open';
+  const shake=err&&!reduce?Math.round(Math.sin(t*40)*5*(1-t)):0;
+  text(g,okc?'Open':err?'Wrong code':'Enter code',180,30,16,okc?C.mint:err?C.rose:C.cream,'left',600);
+  for(let i=0;i<4;i++){const x=180+i*30+shake,y=56,filled=i<safe.digits.length,cur=i===safe.digits.length&&!a;
+    pfill(g,x,y,24,30,C.ink,2);pframe(g,x,y,24,30,okc?C.mint:err?C.rose:cur?C.ember:C.edge,2);
+    if(filled){if(i===safe.digits.length-1&&!a)text(g,String(safe.digits[i]),x+12,y+7,16,C.cream,'center',600);else disc(g,x+12,y+15,4,okc?C.mint:err?C.rose:C.cream)}}
+  text(g,'Turn to pick',180,98,13,C.haze);
+  text(g,'Press to set',180,114,13,C.haze);
+  text(g,'Demo code 2580',180,140,13,C.ember);
+}
+// the door splitting open onto the main menu
+const offA=document.createElement('canvas'),offB=document.createElement('canvas');offA.width=offB.width=320;offA.height=offB.height=170;
+function drawOpening(g,f,now){
+  const a=safe.anim,t=Math.min(1,(now-a.t0)/a.dur),p=t<.45?0:Math.pow((t-.45)/.55,2);
+  drawSafe(offA.getContext('2d'),f,now);drawMain(offB.getContext('2d'),st.idx);
+  g.drawImage(offB,0,0);const dx=Math.round(p*165);
+  g.drawImage(offA,0,0,160,170,-dx,0,160,170);g.drawImage(offA,160,0,160,170,160+dx,0,160,170);
+  if(p>0&&p<1){g.fillStyle=C.ink;g.fillRect(160-dx-2,0,2,170);g.fillRect(160+dx,0,2,170)}
+}
+function drawList(g,title,items,idx,opts={}){
+  chrome(g,title,opts.iphone);
+  const rowH=20,vis=6,top=Math.max(0,Math.min(idx-2,items.length-vis));
+  for(let k=0;k<vis&&top+k<items.length;k++){
+    const i=top+k,it=items[i],y=38+k*rowH,sel=i===idx,isIp=it.ip,col=isIp?C.iphone:C.cream;
+    if(sel){pfill(g,10,y,288,rowH-2,isIp?C.iphone:C.ember,2);text(g,it.l,20,y+2,14,C.ink,'left',600)}
+    else text(g,it.l,20,y+2,14,it.dim?C.haze:col,'left',500);
+    if(it.r)text(g,it.r,290,y+3,13,sel?C.ink:C.haze,'right');
+  }
+  // scrollbar of blocks
+  const n=items.length;if(n>vis){const h=Math.max(10,Math.round(120*vis/n)),y=38+Math.round((120-h)*top/(n-vis));g.fillStyle=C.dusk;g.fillRect(306,38,4,120);g.fillStyle=C.ember;g.fillRect(306,y,4,h)}
+}
+const SUB={
+ WiFi:['Connect to Wifi','Start WiFi AP','Wifi Atks','Evil Portal','NetCut','Listen TCP','Client TCP','SOCKS4 Proxy','TelNET','SSH','Sniffer','Jam Detect','Scan Hosts','Wireguard','Responder','Brucegotchi','WiFite','Config','Main Menu'],
+ BLE:['Media Cmds','BLE Scan','iBeacon','Bad BLE','BLE Keyboard','BLE Spam','BLE Suite','Ninebot','Presenter mode','Main Menu'],
+ RF:['Scan/copy','ProtoPirate','Record RAW','Custom SubGhz','Spectrum','RSSI Spectrum','SquareWave Spec','Spectogram','Listen','Bruteforce','Jammer','Config','Main Menu'],
+ IR:['TV-B-Gone','Custom IR','IR Read','Config','Main Menu'],
+ GPS:['Wardriving','GPS Tracker','Config','Main Menu'],
+ RFID:['Read tag','Read EMV','Read 125kHz','SRIX Tool','Scan tags','Load file','Erase data','Emulate NDEF','Write NDEF','Amiibolink','Chameleon','Config','Main Menu'],
+ Files:['LittleFS',{l:'iPhone',ip:1},'WebUI','Connect','Mass Storage','Main Menu'],
+ Others:['QRCodes','Megalodon','Microphone','BadUSB & HID','iButton','Main Menu'],
+ 'Wire Tools':['UART Terminal','I2C Bus','SPI Bus','JTAG Scanner','Multimeter','Main Menu'],
+ iPhone:[{l:'Find Phone',ip:1},{l:'Find Devices',ip:1},{l:'Volume Knob',ip:1},{l:'Camera Shutter',ip:1},{l:'Visualizer',ip:1},{l:'Fake Call',ip:1},{l:'Phone Keyboard',ip:1},{l:'Scroll Wheel',ip:1},{l:'Phone Link',ip:1},'Main Menu'],
+ Config:['Display & UI','LED Config','Audio Config','System Config','Power','Install App Store','About','Main Menu'],
+};
+const norm=a=>a.map(x=>typeof x==='string'?{l:x}:x);
+
+function drawPhoneLink(g,f){
+  chrome(g,'Phone Link',true);
+  // creature, small, at 2 px per cell
+  const rows=BODY.slice(),bob=reduce?0:(f>>1)%2;
+  rows.forEach((r,j)=>[...r].forEach((ch,i)=>{if(ch!=='.'){g.fillStyle=ch==='S'?C.cream:ch==='O'?C.ember:C.deep;g.fillRect(22+i*3,50+bob+j*3,3,3)}}));
+  g.fillStyle=C.ink;[[3,10],[4,9],[5,10],[9,10],[10,9],[11,10],[6,12],[7,13],[8,12]].forEach(([a,b])=>g.fillRect(22+a*3,50+bob+b*3,3,3));
+  g.fillStyle=C.rose;g.fillRect(22+6,50+bob+33,6,3);g.fillRect(22+33,50+bob+33,6,3);
+  text(g,'USB CABLE',84,44,24,C.mint,'left',700);
+  text(g,'Linked to iPhone over the cable',84,74,13,C.cream);
+  text(g,'Bluetooth also on, 2 bonds',84,92,13,C.haze);
+  text(g,'Auto-start on',84,108,13,C.haze);
+  pfill(g,84,128,104,24,C.ember,2);text(g,'Options',136,132,14,C.ink,'center',600);
+  text(g,'Esc to go back',292,134,13,C.haze,'right');
+}
+function drawSave(g){
+  chrome(g,'IR Read',false);
+  text(g,'NEC  a=0x04  c=0x08',160,40,14,C.cream,'center');
+  text(g,'Save signal to',160,58,13,C.haze,'center');
+  const opts=[{l:'LittleFS'},{l:'iPhone',ip:1},{l:'LittleFS + iPhone',ip:1},{l:"Don't save"}];
+  opts.forEach((o,i)=>{const y=78+i*21,sel=i===2;
+    if(sel){pfill(g,64,y,192,19,C.iphone,2);text(g,o.l,160,y+2,14,C.ink,'center',600)}
+    else text(g,o.l,160,y+2,14,o.ip?C.iphone:C.cream,'center')});
+}
+let kbdText='hello from my phone',wheelN=12,liked=false;
+function drawKeyboard(g,f){
+  chrome(g,'Phone Keyboard',true);
+  g.fillStyle=C.mint;g.fillRect(14,42,8,8);text(g,'Computer: USB keyboard + mouse',28,38,14,C.mint);
+  text(g,kbdOS+' keyboard, English (US)',14,58,13,C.haze);
+  pfill(g,12,78,296,30,C.ink,3);
+  const t=kbdText.slice(-30);text(g,t,22,85,16,C.cream,'left',500);
+  if(reduce||Math.floor(f/2)%2===0){const w=tg.measureText(t).width;g.fillStyle=C.ember;g.fillRect(24+Math.ceil(w),86,7,16)}
+  sprite2(g,['X....','XX...','XXX..','XXXX.','XXX..','.X...'],24,128,3,C.cream);
+  text(g,'mouse x 812  y 344',40,121,13,C.haze);
+  text(g,'Esc to stop',300,142,13,C.haze,'right');
+}
+function drawWheel(g,f){
+  chrome(g,'Scroll Wheel',true);
+  // phone with a feed, the current video number
+  pfill(g,22,40,62,112,C.ink,3);pfill(g,27,48,52,92,C.dusk,2);
+  text(g,String(wheelN),53,74,24,C.cream,'center',700);
+  if(liked)sprite2(g,['XX.XX','XXXXX','XXXXX','.XXX.','..X..'],53,118,3,C.rose);
+  text(g,'Over USB cable',100,40,16,C.mint,'left',600);
+  text(g,'Turn: next video',100,66,14,C.cream);
+  text(g,'OK: like',100,86,14,C.cream);
+  text(g,'Hold OK: pause',100,106,14,C.cream);
+  text(g,'Esc to stop',300,142,13,C.haze,'right');
+}
+function drawFinder(g,f){
+  chrome(g,'Find Devices',true);
+  text(g,'AirPods Pro',160,40,16,C.cream,'center',600);
+  const q=.72+(reduce?0:Math.sin(f/3)*.05);
+  for(let i=0;i<24;i++){const on=i/24<q,x=24+i*11.4;const t=i/23,col=t<.35?C.iphone:t<.65?'#ffd60a':C.ember;pfill(g,Math.round(x),70,9,26,on?col:C.dusk,1)}
+  text(g,'WARMER',160,104,24,C.ember,'center',700);
+  text(g,'-58 dBm   about 2 m',160,136,13,C.haze,'center');
+}
+
+/* ---------- live device */
+const lcd=document.getElementById('lcd').getContext('2d');
+const st={view:'lock',idx:16,sub:null,si:0,parent:'main'};
+const mirror=()=>document.getElementById('mirror');
+function render(f=frame){
+  const now=performance.now();
+  if(st.view==='lock')drawLock(lcd,f);
+  else if(st.view==='safe'){if(safe.anim&&safe.anim.type==='open')drawOpening(lcd,f,now);else drawSafe(lcd,f,now)}
+  else if(st.view==='main')drawMain(lcd,st.idx);
+  else if(st.view==='list')drawList(lcd,st.sub,norm(SUB[st.sub]),st.si,{iphone:st.sub==='iPhone'});
+  else if(st.view==='link')drawPhoneLink(lcd,f);
+  else if(st.view==='finder')drawFinder(lcd,f);
+  else if(st.view==='kbd')drawKeyboard(lcd,f);
+  else if(st.view==='wheel')drawWheel(lcd,f);
+  else if(st.view==='leaf'){chrome(lcd,st.leaf,false);text(lcd,'Stock Bruce screen',160,70,16,C.cream,'center',600);text(lcd,'Only colors and font change here',160,94,13,C.haze,'center');text(lcd,'Esc to go back',160,140,13,C.haze,'center')}
+  ring();
+  const m=mirror();if(m){const mg=m.getContext('2d');mg.imageSmoothingEnabled=false;mg.drawImage(lcd.canvas,0,0)}
+  const k=document.getElementById('knob');k.setAttribute('aria-valuetext',st.view==='main'?MI[st.idx][0]:st.view==='list'?norm(SUB[st.sub])[st.si].l:st.view==='safe'?'Code dial at '+dialDigit():st.view);
+}
+let angle=0;
+function turn(d){
+  angle+=d*30;document.getElementById('tick').style.transform=`rotate(${angle}deg)`;
+  if(st.view==='lock'){openSafe();return}
+  if(st.view==='wheel'){wheelN=Math.max(1,wheelN+d);liked=false;render();return}
+  if(st.view==='safe'){if(!safe.anim){safe.target-=d*36;if(reduce)safe.angle=safe.target}render();return}
+  if(st.view==='main')st.idx=(st.idx+d+MI.length)%MI.length;
+  else if(st.view==='list'){const n=SUB[st.sub].length;st.si=(st.si+d+n)%n}
+  render(frame);
+}
+const dialDigit=()=>((Math.round(-safe.target/36))%10+10)%10;
+function openSafe(){st.view='safe';safe.digits=[];safe.anim=null;render()}
+function press(){
+  if(st.view==='lock'){openSafe();return}
+  if(st.view==='wheel'){liked=!liked;render();return}
+  if(st.view==='safe'){
+    if(safe.anim)return;
+    safe.digits.push(dialDigit());
+    if(safe.digits.length===4){
+      const ok=safe.digits.every((d,i)=>d===CODE[i]);
+      safe.anim={type:ok?'open':'wrong',t0:performance.now(),dur:ok?(reduce?1:1500):(reduce?1:700)};
+      if(ok&&!reduce)safe.target-=360;
+    }
+    render();return}
+  if(st.view==='main'){const name=MI[st.idx][0];if(SUB[name]){st.view='list';st.sub=name;st.si=0}else{st.view='leaf';st.leaf=name;st.parent='main'}}
+  else if(st.view==='list'){const it=norm(SUB[st.sub])[st.si];
+    if(it.l==='Main Menu'){st.view='main'}
+    else{st.parent='list';if(it.l==='Phone Link')st.view='link';else if(it.l==='Phone Keyboard')st.view='kbd';else if(it.l==='Scroll Wheel'){st.view='wheel';liked=false}else if(it.l==='Find Devices')st.view='finder';else{st.view='leaf';st.leaf=it.l}}}
+  else back();
+  render(frame);
+}
+function back(){if(st.view==='main'||st.view==='safe'){st.view='lock';render();return}if(st.view==='list')st.view='main';else if(st.view!=='main')st.view=st.parent;render(frame)}
+function ring(){
+  const pos=[[15,1],[25,5],[29,15],[25,25],[15,29],[5,25],[1,15],[5,5]];
+  const sel=st.view==='main'?st.idx%8:st.view==='list'?st.si%8:-1;
+  document.getElementById('ring').innerHTML=pos.map(([x,y],i)=>`<rect x="${x}" y="${y}" width="3" height="3" fill="${i===sel?C.ember:st.view==='link'?C.mint:'#4b4370'}"/>`).join('');
+}
+const knob=document.getElementById('knob');
+let acc=0;knob.addEventListener('wheel',e=>{e.preventDefault();acc+=e.deltaY;if(Math.abs(acc)>40){turn(acc>0?1:-1);acc=0}},{passive:false});
+let drag=null,moved=false;
+knob.addEventListener('pointerdown',e=>{drag={y:e.clientY,x:e.clientX};moved=false;knob.setPointerCapture(e.pointerId)});
+knob.addEventListener('pointermove',e=>{if(!drag)return;const d=(e.clientY-drag.y)+(e.clientX-drag.x);if(Math.abs(d)>24){turn(d>0?1:-1);drag={y:e.clientY,x:e.clientX};moved=true}});
+knob.addEventListener('pointerup',()=>{if(drag&&!moved)press();drag=null});
+knob.addEventListener('keydown',e=>{
+  if(['ArrowDown','ArrowRight'].includes(e.key)){e.preventDefault();turn(1)}
+  else if(['ArrowUp','ArrowLeft'].includes(e.key)){e.preventDefault();turn(-1)}
+  else if(e.key==='Enter'||e.key===' '){e.preventDefault();press()}
+  else if(e.key==='Escape'||e.key==='Backspace'){e.preventDefault();back()}
+});
+
+/* ---------- stills */
+const STILLS=[
+ ['Lock screen: what Back on the main menu shows, and what the T-Embed boots into.',g=>drawLock(g,1)],
+ ['The safe: turn the knob to pick each number, press to set it.',g=>{safe.digits=[2,5];safe.angle=safe.target=-288;drawSafe(g,0);safe.digits=[];safe.angle=safe.target=0}],
+ ['Main menu as a list, the cursor framed in ember.',g=>drawMain(g,0)],
+ ['The iPhone entry keeps its blue in the list.',g=>drawMain(g,16)],
+ ['Phone Link with the creature, linked over the USB cable.',g=>drawPhoneLink(g,0)],
+ ['A save dialog with the iPhone options.',g=>drawSave(g)],
+];
+const STILLS2=[
+ ['iPhone › Phone Keyboard: what your phone types shows up here too.',g=>drawKeyboard(g,0)],
+ ['iPhone › Scroll Wheel: video 12, liked.',g=>{liked=true;drawWheel(g,0);liked=false}],
+ ['The two new entries in the iPhone menu, in blue like the others.',g=>drawList(g,'iPhone',norm(SUB.iPhone),6,{iphone:true})],
+];
+document.getElementById('stills2').innerHTML=STILLS2.map(([c],i)=>`<figure class="still"><div class="pf" style="--s:5px;background:${C.ink};padding:6px"><canvas width="320" height="170" id="stillb${i}" role="img" aria-label="${c}"></canvas></div><figcaption class="cap">${c}</figcaption></figure>`).join('');
+document.getElementById('stills').innerHTML=STILLS.map(([c],i)=>`<figure class="still"><div class="pf" style="--s:5px;background:${C.ink};padding:6px"><canvas width="320" height="170" id="still${i}" role="img" aria-label="${c}"></canvas></div><figcaption class="cap">${c}</figcaption></figure>`).join('');
+
+// ~30 fps while the dial moves or a door animation runs
+function anim(){
+  if(st.view==='safe'){
+    let dirty=false;
+    if(Math.abs(safe.target-safe.angle)>.3){safe.angle+=(safe.target-safe.angle)*(reduce?1:.22);dirty=true}else safe.angle=safe.target;
+    const a=safe.anim;
+    if(a){dirty=true;if(performance.now()-a.t0>=a.dur){
+      if(a.type==='open'){safe.anim=null;safe.angle=safe.target=((safe.target%360)+360)%360;st.view='main'}
+      else{safe.anim=null;safe.digits=[]}}}
+    if(dirty)render();
+  }
+  requestAnimationFrame(anim);
+}
+let frame=0;
+function tick(){
+  habitat(frame);habitat(frame,'habitat2');gauge(frame);map(frame);
+  if(['link','finder','lock','kbd'].includes(st.view))render(frame);
+  frame++;
+}
+document.fonts.load('600 16px "Pixelify Sans"').then(()=>document.fonts.ready).finally(()=>{
+  STILLS.forEach(([,fn],i)=>fn(document.getElementById('still'+i).getContext('2d')));
+  STILLS2.forEach(([,fn],i)=>fn(document.getElementById('stillb'+i).getContext('2d')));
+  document.getElementById('iphone').addEventListener('click',phoneClick);
+  document.querySelectorAll('[data-jump]').forEach(b=>b.addEventListener('click',()=>showPage(b.dataset.jump)));
+  const h=location.hash.slice(1);
+  if(h==='agent-run'){ph.agentT0=performance.now()-9000;ph.agTimer=setInterval(agentTick,200);showPage('agent')}
+  else if(h.startsWith('kbd-')){kb.os=h.slice(4);kbdOS=OS[kb.os].name;showPage('kbd')}
+  else showPage(PAGES[h]&&h!=='generic'?h:'home');
+  render(0);tick();requestAnimationFrame(anim);
+  if(!reduce)setInterval(tick,250);
+});
+habitat(0);
+</script>
+</body>
+</html>

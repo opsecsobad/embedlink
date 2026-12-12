@@ -44,7 +44,7 @@ struct WardriveView: View {
                 .mapStyle(.standard(pointsOfInterest: .excludingAll))
                 .frame(height: 260)
                 if !w.running && w.networks.isEmpty {
-                    Text("Tap Start to begin").font(.subheadline.weight(.semibold)).foregroundStyle(Color.elMute)
+                    Text("Tap Start to begin").font(Pix.font(15, .semibold)).foregroundStyle(Color.elMute)
                         .padding(8).background(.ultraThinMaterial, in: Capsule())
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -58,11 +58,11 @@ struct WardriveView: View {
                 }
                 .font(.system(size: 11))
                 .padding(6)
-                .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                .background(.black.opacity(0.5), in: PixelFrame(step: 3))
                 .padding(8)
             }
             .frame(height: 260)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(PixelFrame(step: 3))
             .onChange(of: model.lastFix) { _, f in
                 guard let f, model.useSimulator, model.wardrive.running else { return }
                 camera = .region(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: f.lat, longitude: f.lon),
@@ -76,14 +76,14 @@ struct WardriveView: View {
             }
             Card {
                 HStack {
-                    Text("Level \(w.level)").font(.body.weight(.semibold))
+                    Text("Level \(w.level)").font(Pix.font(17, .semibold))
                     Spacer()
-                    Text("\(w.xp) XP").font(.footnote).foregroundStyle(Color.elMute)
+                    Text("\(w.xp) XP").font(Pix.font(14)).foregroundStyle(Color.elMute)
                 }
                 Meter(value: w.levelProgress, gradient: [Color(hex: "#64d2ff"), .elPurple]).padding(.top, 8)
                 FlowLayout {
                     if w.achievements.isEmpty {
-                        Text("No achievements yet").font(.footnote).foregroundStyle(Color.elMute)
+                        Text("No achievements yet").font(Pix.font(14)).foregroundStyle(Color.elMute)
                     }
                     ForEach(w.achievements, id: \.self) { a in Chip(title: "🏆 \(a.title)") }
                 }
@@ -133,11 +133,11 @@ struct WardriveView: View {
     private func stat(_ label: String, _ value: Int) -> some View {
         VStack(spacing: 2) {
             Text("\(value)").font(.system(size: 22, weight: .bold))
-            Text(label).font(.footnote).foregroundStyle(Color.elMute)
+            Text(label).font(Pix.font(14)).foregroundStyle(Color.elMute)
         }
         .frame(maxWidth: .infinity)
         .padding(10)
-        .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14))
+        .background(Color.elCard, in: PixelFrame(step: 3))
     }
 }
 

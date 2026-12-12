@@ -240,3 +240,15 @@ version in System Monitor.
 - Verify on hardware: busybox init with our wrapper; `script`/pty and FIFO under LinuxKit; Remote Control's real
   output (the session URL regex; without it the page still says "pick T-Embed agent in the Claude app"); background
   CPU limits while Claude works with the screen off; sign-in code round trip.
+
+## v0.11 (2026-12-12): pixel look everywhere + new pages
+
+- Theme: `Color.el*` now map to the Pix palette, `PixelFrame` replaces rounded rects, Pixelify Sans everywhere
+  (semantic fonts replaced), UIKit nav bars / segmented controls styled in `EmbedLinkApp.pixelAppearance()`.
+  Home is a list (`PixListRowLabel`).
+- `Features/PixelFeatures.swift`: Keyboard and mouse (OS toggle win/mac/linux in blue/gray/orange, live vs compose in
+  green/red, US layout, super keys, shortcut chips, trackpad + scroll strip), Payloads (import, run, stop), Scroll wheel,
+  Lock and look, Screen tab (cable only, `ScreenMirror` rasterizer in Core, tested on Linux).
+- Agent: `AgentProgress` (Core, tested) → steps + percentage on the Agent page; local notifications when Claude is
+  ready / needs sign-in / failed.
+- Core tests: 126 pass on Linux. Unverified on an iPhone: everything above.

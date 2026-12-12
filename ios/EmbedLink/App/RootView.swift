@@ -35,7 +35,7 @@ struct RootView: View {
                 VStack {
                     Spacer()
                     Text(toast.text)
-                        .font(.subheadline.weight(.semibold))
+                        .font(Pix.font(15, .semibold))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
@@ -80,6 +80,7 @@ extension RootView {
         case .finder: NavigationStack { FinderView() }
         case .wardrive: NavigationStack { WardriveView() }
         case .terminal: NavigationStack { TerminalView() }
+        case .screen: NavigationStack { ScreenView() }
         case .agent: NavigationStack { AgentView() }
         }
     }
@@ -96,18 +97,18 @@ struct AlarmOverlayView: View {
             (flash ? Color(hex: "#d70015") : Color(hex: "#ff3b30")).ignoresSafeArea()
             VStack(spacing: 10) {
                 Text(alarm.sound == .voice ? "😱" : "📢").font(.system(size: 64))
-                Text(alarm.title).font(.largeTitle.weight(.heavy)).multilineTextAlignment(.center)
+                Text(alarm.title).font(Pix.font(30, .heavy)).multilineTextAlignment(.center)
                 Text("\(alarm.subtitle) · silent mode bypassed")
                     .opacity(0.85)
                     .multilineTextAlignment(.center)
                     .padding(.bottom, 34)
                 Button(action: stop) {
                     Text("I found it — stop")
-                        .font(.body.weight(.semibold))
+                        .font(Pix.font(17, .semibold))
                         .foregroundStyle(Color(hex: "#d70015"))
                         .frame(width: 220)
                         .padding(.vertical, 14)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                        .background(Color.white, in: PixelFrame(step: 3))
                 }
                 .buttonStyle(.plain)
             }
@@ -136,7 +137,7 @@ struct CallScreen: View {
                 VStack(spacing: 4) {
                     Text(accepted ? String(format: "%02d:%02d", seconds / 60, seconds % 60) : "mobile")
                         .opacity(0.7)
-                        .font(.subheadline)
+                        .font(Pix.font(15))
                     Text(name).font(.system(size: 38))
                 }
                 .padding(.top, 80)
@@ -167,7 +168,7 @@ struct CallScreen: View {
                     .background(color, in: Circle())
             }
             .buttonStyle(.plain)
-            Text(label).font(.footnote)
+            Text(label).font(Pix.font(14))
         }
     }
 }

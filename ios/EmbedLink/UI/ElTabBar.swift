@@ -29,7 +29,7 @@ struct ElTabBar: View {
                             }
                         }
                         Text(tab.title)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(Pix.font(10, .medium))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
@@ -44,7 +44,7 @@ struct ElTabBar: View {
         }
         .padding(.top, 7)
         .padding(.bottom, 2)
-        .background(.bar)
+        .background(Pix.ink)
         .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.5) }
     }
 }
@@ -57,6 +57,7 @@ extension AppModel.Tab {
         case .finder: return "Finder"
         case .wardrive: return "Wardrive"
         case .terminal: return "Terminal"
+        case .screen: return "Screen"
         case .agent: return "Agent"
         }
     }
@@ -68,6 +69,7 @@ extension AppModel.Tab {
         case .finder: return "dot.radiowaves.left.and.right"
         case .wardrive: return "mappin.and.ellipse"
         case .terminal: return "terminal.fill"
+        case .screen: return "display"
         case .agent: return "sparkles"
         }
     }

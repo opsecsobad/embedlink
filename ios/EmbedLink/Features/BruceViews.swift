@@ -69,10 +69,10 @@ struct BruceAppView: View {
         HStack(spacing: 12) {
             IconSquare(symbol: symbol, color: color, size: 44)
             VStack(alignment: .leading, spacing: 3) {
-                Text(path.last ?? title).font(.headline).lineLimit(1)
+                Text(path.last ?? title).font(Pix.font(18, .semibold)).lineLimit(1)
                 HStack(spacing: 6) {
                     Circle().fill(statusColor).frame(width: 7, height: 7)
-                    Text(statusText).font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
+                    Text(statusText).font(Pix.font(14)).foregroundStyle(Color.elMute).lineLimit(1)
                 }
             }
             Spacer()
@@ -82,7 +82,7 @@ struct BruceAppView: View {
             }
         }
         .padding(14)
-        .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.elCard, in: PixelFrame(step: 3))
     }
 
     private var statusText: String {
@@ -142,10 +142,10 @@ struct BruceAppView: View {
                         Text(item.name).lineLimit(2)
                         Spacer(minLength: 8)
                         if BruceNative.match(root + path + [item.name]) != nil {
-                            Text("→ iPhone").font(.caption2.weight(.semibold)).foregroundStyle(Color.elBlue)
+                            Text("→ iPhone").font(Pix.font(11, .semibold)).foregroundStyle(Color.elBlue)
                         }
                         Image(systemName: item.isLeaf ? "play.fill" : "chevron.right")
-                            .font(.footnote.weight(.bold))
+                            .font(Pix.font(14, .bold))
                             .foregroundStyle(item.isLeaf ? Color.elAccent : Color.elMute)
                     }
                     .padding(.horizontal, 14)
@@ -162,13 +162,13 @@ struct BruceAppView: View {
     private func pausedCard(_ app: String) -> some View {
         Card {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "pause.circle.fill").font(.title2).foregroundStyle(Color.elBlue)
+                Image(systemName: "pause.circle.fill").font(Pix.font(22)).foregroundStyle(Color.elBlue)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Link paused").font(.body.weight(.semibold))
+                    Text("Link paused").font(Pix.font(17, .semibold))
                     Text(app == "WiFi"
                          ? "Wi-Fi needs the memory the phone link uses, so the link pauses while WiFi is open. Use the knob on the device; EmbedLink reconnects by itself when you leave WiFi (if you joined a network, once Wi-Fi is off again)."
                          : "Bruce's Bluetooth apps need the T-Embed's radio, so the phone link pauses while BLE is open. Use the knob on the device; EmbedLink reconnects by itself when you leave BLE.")
-                        .font(.footnote).foregroundStyle(Color.elMute)
+                        .font(Pix.font(14)).foregroundStyle(Color.elMute)
                 }
             }
         }
@@ -177,11 +177,11 @@ struct BruceAppView: View {
     private func runningCard(_ r: [String]) -> some View {
         Card {
             HStack(spacing: 10) {
-                Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Color.elAccent)
+                Image(systemName: "play.circle.fill").font(Pix.font(22)).foregroundStyle(Color.elAccent)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(r.last ?? "Feature").font(.body.weight(.semibold))
+                    Text(r.last ?? "Feature").font(Pix.font(17, .semibold))
                     Text("Running on the T-Embed. Use the remote below or the knob.")
-                        .font(.footnote).foregroundStyle(Color.elMute)
+                        .font(Pix.font(14)).foregroundStyle(Color.elMute)
                 }
                 Spacer()
                 PillButton(title: "STOP", accent: true) { Task { await model.stopFeature() } }
@@ -195,7 +195,7 @@ struct BruceAppView: View {
         HStack(spacing: 12) {
             HStack(spacing: 2) {
                 ForEach(0..<4, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 1)
+                    PixelFrame(step: 3)
                         .fill(i < ap.bars ? Color.elAccent : Color.elMute.opacity(0.25))
                         .frame(width: 3, height: 5 + CGFloat(i) * 3)
                 }
@@ -204,11 +204,11 @@ struct BruceAppView: View {
                 Text(ap.ssid.isEmpty ? "‹hidden›" : ap.ssid).lineLimit(1)
                 Text([ap.security, ap.channel.map { "ch.\($0)" }, ap.rssi.map { "\($0) dBm" }]
                     .compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(Color.elMute).lineLimit(1)
+                    .font(Pix.font(12)).foregroundStyle(Color.elMute).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if ap.locked { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.elMute) }
-            Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Color.elMute)
+            if ap.locked { Image(systemName: "lock.fill").font(Pix.font(12)).foregroundStyle(Color.elMute) }
+            Image(systemName: "chevron.right").font(Pix.font(14, .bold)).foregroundStyle(Color.elMute)
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .contentShape(Rectangle())
@@ -239,7 +239,7 @@ struct BruceAppView: View {
                             .frame(width: 7, height: 7)
                         Text(item.element).lineLimit(2)
                         Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Color.elMute)
+                        Image(systemName: "chevron.right").font(Pix.font(14, .bold)).foregroundStyle(Color.elMute)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
@@ -302,7 +302,7 @@ struct BruceAppView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(14)
-            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Color.elCard, in: PixelFrame(step: 3))
         }
     }
 
@@ -311,8 +311,8 @@ struct BruceAppView: View {
             Image(systemName: symbol)
                 .font(.system(size: accent ? 16 : 18, weight: .bold))
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .foregroundStyle(accent ? Color.black : Color.white)
-                .background(accent ? Color.elAccent : Color.elCard2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .foregroundStyle(accent ? Pix.ink : Pix.cream)
+                .background(accent ? Color.elAccent : Color.elCard2, in: PixelFrame(step: 3))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -329,12 +329,12 @@ struct BruceTile: View {
         VStack(alignment: .leading, spacing: 8) {
             IconSquare(symbol: symbol, color: color, size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold)).lineLimit(1)
-                Text(subtitle).font(.footnote).foregroundStyle(Color.elMute).lineLimit(2)
+                Text(title).font(Pix.font(17, .semibold)).lineLimit(1)
+                Text(subtitle).font(Pix.font(14)).foregroundStyle(Color.elMute).lineLimit(2)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
         .padding(12)
-        .background(Color.elCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.elCard, in: PixelFrame(step: 3))
     }
 }

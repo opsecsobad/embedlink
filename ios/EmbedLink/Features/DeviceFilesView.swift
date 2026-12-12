@@ -57,7 +57,7 @@ struct DeviceFilesView: View {
             if model.fsLoading { ProgressView().scaleEffect(0.8) }
         }
         .padding(12)
-        .background(Color.elCard, in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.elCard, in: PixelFrame(step: 3))
     }
 
     @ViewBuilder
@@ -78,11 +78,11 @@ struct DeviceFilesView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(e.name).lineLimit(1)
                             if !e.isDir {
-                                Text(byteString(e.size)).font(.caption).foregroundStyle(Color.elMute)
+                                Text(byteString(e.size)).font(Pix.font(12)).foregroundStyle(Color.elMute)
                             }
                         }
                         Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Color.elMute)
+                        Image(systemName: "chevron.right").font(Pix.font(14, .bold)).foregroundStyle(Color.elMute)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 12)
                     .contentShape(Rectangle())
@@ -136,7 +136,7 @@ private struct FileDetail: View {
                             .font(.system(.footnote, design: .monospaced))
                             .frame(minHeight: 240)
                             .padding(8)
-                            .background(Color.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
+                            .background(Color.black.opacity(0.3), in: PixelFrame(step: 3))
                         PillButton(title: saving ? "Saving…" : "Save to device", accent: true) {
                             saving = true
                             Task { _ = await model.fsSaveText(file.name, edited); text = edited; saving = false }

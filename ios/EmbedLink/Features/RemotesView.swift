@@ -18,7 +18,7 @@ struct RemotesView: View {
                 }
             }
             .padding(10)
-            .background(Color.elCard, in: RoundedRectangle(cornerRadius: 10))
+            .background(Color.elCard, in: PixelFrame(step: 3))
 
             if !model.irSearch.isEmpty {
                 Rows {
@@ -61,7 +61,7 @@ struct RemoteRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(RemoteLayout.displayName(fileName: entry.name))
                 Text(file.map { "\(entry.name) · \($0.signals.count) signals · \($0.protocolSummary)" } ?? "\(entry.name) · \(entry.meta)")
-                    .font(.footnote).foregroundStyle(Color.elMute).lineLimit(1)
+                    .font(Pix.font(14)).foregroundStyle(Color.elMute).lineLimit(1)
             }
             Spacer(minLength: 6)
             WhereBadge(location: entry.location, busy: model.busyFiles.contains(entry.id)) { model.cycleLocation(entry) }
@@ -87,7 +87,7 @@ struct RemoteDetailView: View {
                     Text("Parsed from **\(entry.name)** · \(file.signals.count) signals · \(file.protocolSummary)")
                     WhereBadge(location: entry.location)
                 }
-                .font(.footnote).foregroundStyle(Color.elMute)
+                .font(Pix.font(14)).foregroundStyle(Color.elMute)
                 Footnote("Only the one signal is sent (~12 bytes), not the whole file.")
                 switch layout.kind {
                 case .tv: tv(layout)
@@ -157,10 +157,10 @@ struct RemoteDetailView: View {
 
     private func rocker(top: IRSignal?, topLabel: String, label: String, bottom: IRSignal?, bottomLabel: String) -> some View {
         VStack(spacing: 0) {
-            Button { send(top) } label: { Text(topLabel).font(.title2).frame(width: 64, height: 54) }
+            Button { send(top) } label: { Text(topLabel).font(Pix.font(22)).frame(width: 64, height: 54) }
                 .disabled(top == nil)
-            Text(label).font(.caption.weight(.bold)).foregroundStyle(Color.elMute)
-            Button { send(bottom) } label: { Text(bottomLabel).font(.title2).frame(width: 64, height: 54) }
+            Text(label).font(Pix.font(12, .bold)).foregroundStyle(Color.elMute)
+            Button { send(bottom) } label: { Text(bottomLabel).font(Pix.font(22)).frame(width: 64, height: 54) }
                 .disabled(bottom == nil)
         }
         .buttonStyle(.plain)
@@ -173,7 +173,7 @@ struct RemoteDetailView: View {
             Card {
                 VStack(spacing: 2) {
                     Text("\(model.acStates[entry.id]?.temp ?? 22)°").font(.system(size: 64, weight: .thin))
-                    Text("Cool · Auto fan").font(.footnote).foregroundStyle(Color.elMute)
+                    Text("Cool · Auto fan").font(Pix.font(14)).foregroundStyle(Color.elMute)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -217,12 +217,12 @@ struct RemoteKey: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(.subheadline.weight(.semibold))
+                .font(Pix.font(15, .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .foregroundStyle(.white)
-                .background(power ? Color.elRed : Color.elCard2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(power ? Color.elRed : Color.elCard2, in: PixelFrame(step: 3))
         }
         .buttonStyle(.plain)
     }

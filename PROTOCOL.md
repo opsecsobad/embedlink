@@ -325,3 +325,31 @@ devices. So the cable link is USB MIDI. Nothing above the byte stream changes: s
 - **App:** uses the cable whenever the `EmbedLink` MIDI endpoints exist, Bluetooth otherwise, switching on
   plug/unplug with a fresh `hello`. `hello` reply `caps` gains `"usb"`.
 - The killswitch (`reboot` + `force`) over USB goes through the normal dispatcher (no host-task shortcut).
+
+### 2026-12-12 · both · Phone Keyboard, Scroll Wheel, Screen tab, lock + look, agent progress (v0.11, backward compatible)
+
+New `hello` caps: `kbd`, `scr`, `lock`, `look`. Older firmware answers `err unknown_type` / `bad_args`; the app then
+shows "update the firmware".
+
+1. **Phone Keyboard** (device: iPhone › Phone Keyboard, or `sh menurun iPhone|Phone Keyboard`). The USB port becomes a
+   keyboard + mouse for the computer the T-Embed is plugged into (not possible after the USB cable link took the
+   port: reboot first). Fire-and-forget P→D messages (an `id` gets `ok` / `err hid_off|busy`):
+   - `{"t":"hid","s":"text"}` types text with the English (US) layout.
+   - `{"t":"hid","k":["ctrl","alt","del"]}` presses keys together. Names: ctrl, shift, alt/option, win/cmd/super (GUI),
+     enter, esc, tab, bksp, del, up/down/left/right, home, end, pgup, pgdn, prtsc, space, f1–f12, or one character.
+   - `{"t":"hid","m":[dx,dy],"w":n}` moves the mouse / scrolls; `{"t":"hid","c":"l|r|m|ll"}` clicks (`ll` = double).
+   - `{"t":"hid","os":"win|mac|linux"}` only changes the label on the device screen.
+   - `{"t":"hid.run","id":N,"path":"/payloads/x.txt"}` runs a Ducky script (uploaded first with `fs.put`) through
+     Bruce's own runner; `ok` when it finishes, plus D→P `{"t":"hid.done","path":…}`. `{"t":"hid.stop"}` pauses + cancels.
+2. **Scroll Wheel** (iPhone › Scroll Wheel). Knob = mouse wheel, OK = double click (TikTok like). Over the cable the USB
+   descriptor gains a HID mouse next to MIDI; over Bluetooth the link's HID service gains a mouse report (report ID 2,
+   buttons/x/y/wheel). iOS needs AssistiveTouch for mice. `cfg.set wheel.via` = `auto|cable|ble`.
+3. **Screen tab** (cable only in the app): `{"t":"scr","id":N}` → `ok {"w":320,"h":170,"b":"<base64>"}`: Bruce's tft
+   draw log (the records the old WebUI navigator used: `AA size fn` + big-endian uint16 args; strings: x y size fg bg
+   text). Logging starts with the first request. Buttons use the existing `sh menunav`.
+4. **Look + lock**: `cfg.set look` = `stock|pixel` (pixel = night colors + Bruce's main menu in the new **List** layout);
+   `cfg.set lock.code` = 4 digits (turns the safe code on); `cfg.set lock.on` false (forgotten code, from the bonded
+   phone); `cfg.set lock.open` true unlocks the lock screen. `cfg.get` adds `look`, `lock.on`, `wheel.via`.
+   Device: Back on the main menu shows the lock screen; with a code it opens like a safe, also at boot.
+5. **Agent progress** (app only): the Agent page shows steps and a percentage while waking up, from the daemon's
+   existing states plus typical times; local notifications when Claude is ready / needs sign-in / failed.

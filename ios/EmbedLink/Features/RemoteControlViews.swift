@@ -115,7 +115,7 @@ struct BeaconSSIDPanel: View {
                 .frame(minHeight: 120)
                 .padding(8)
                 .scrollContentBackground(.hidden)
-                .background(Color.elCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.elCard, in: PixelFrame(step: 3))
             HStack(spacing: 10) {
                 PillButton(title: "Upload to T-Embed", accent: true) { model.uploadBeaconSSIDs() }
                     .disabled(!model.isConnected)

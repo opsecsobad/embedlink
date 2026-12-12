@@ -12,7 +12,8 @@ final class AppServices: NSObject, PlatformServices {
     private let location = LocationService()
     private let calls = CallService()
     private lazy var ble = BLETransport()
-    private lazy var usb = MIDITransport()
+    // Camera-adapter MIDI (v0.10) or the plain cable through usbmux (v0.12), whichever is plugged in.
+    private lazy var usb = FirstReadyTransport([MIDITransport(), MuxTransport()])
     private let haptics = UIImpactFeedbackGenerator(style: .light)
 
     override init() {

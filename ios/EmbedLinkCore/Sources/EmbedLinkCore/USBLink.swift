@@ -72,6 +72,51 @@ public enum SysExCodec {
 // MARK: - DualTransport
 
 /// Which physical link carries the protocol right now.
+/// Several cable transports as one: the first that is ready carries the link (v0.12: camera-adapter MIDI and
+/// the no-adapter usbmux link both count as "USB cable").
+@MainActor
+public final class FirstReadyTransport: LinkTransport {
+    public let parts: [LinkTransport]
+    public var onReceive: ((Data) -> Void)?
+    public var onState: ((TransportState) -> Void)?
+    public private(set) var state: TransportState = .idle
+    private var activeIndex: Int?
+
+    public init(_ parts: [LinkTransport]) {
+        self.parts = parts
+        for (i, p) in parts.enumerated() {
+            p.onReceive = { [weak self] d in if self?.activeIndex == i { self?.onReceive?(d) } }
+            p.onState = { [weak self] _ in self?.reevaluate() }
+        }
+    }
+
+    public var linkRSSI: Int? { nil }
+    public var lastDropReason: String? {
+        if let i = activeIndex { return parts[i].lastDropReason }
+        return parts.lazy.compactMap(\.lastDropReason).first
+    }
+
+    public func start() { parts.forEach { $0.start() }; reevaluate() }
+    public func stop() { parts.forEach { $0.stop() }; reevaluate() }
+    public func write(_ data: Data) { if let i = activeIndex { parts[i].write(data) } }
+
+    private func reevaluate() {
+        if let i = activeIndex, parts[i].state.isReady { return set(.ready) }
+        activeIndex = parts.firstIndex { $0.state.isReady }
+        if activeIndex != nil {
+            if state == .ready { set(.connecting) }  // switched part: the device needs a new hello
+            return set(.ready)
+        }
+        set(parts.contains { $0.state == .connecting } ? .connecting : .idle)
+    }
+
+    private func set(_ s: TransportState) {
+        guard s != state else { return }
+        state = s
+        onState?(s)
+    }
+}
+
 public enum LinkMedium: String, Sendable { case bluetooth = "Bluetooth", usb = "USB cable" }
 
 /// Bluetooth plus the USB cable, presented as one `LinkTransport`. Both run all the time; the cable wins

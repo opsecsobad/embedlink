@@ -77,6 +77,39 @@ final class USBLinkTests: XCTestCase {
         XCTAssertNil(dual.medium)
         XCTAssertEqual(dual.state, .scanning)
     }
+
+    @MainActor
+    func testFirstReadyTransportUsesWhicheverCableIsReady() {
+        let midi = FakeTransport(), mux = FakeTransport()
+        let t = FirstReadyTransport([midi, mux])
+        var got: [Data] = []
+        var states: [TransportState] = []
+        t.onReceive = { got.append($0) }
+        t.onState = { states.append($0) }
+        t.start()
+        XCTAssertTrue(midi.started && mux.started)
+        XCTAssertEqual(t.state, .idle)
+        mux.state = .connecting
+        XCTAssertEqual(t.state, .connecting)
+        mux.state = .ready
+        XCTAssertEqual(t.state, .ready)
+        t.write(Data("a".utf8))
+        XCTAssertEqual(mux.written, [Data("a".utf8)])
+        XCTAssertTrue(midi.written.isEmpty)
+        midi.receive(Data("x".utf8))  // not the active part: ignored
+        mux.receive(Data("y".utf8))
+        XCTAssertEqual(got, [Data("y".utf8)])
+        midi.state = .ready  // the active part stays
+        t.write(Data("b".utf8))
+        XCTAssertEqual(mux.written.count, 2)
+        mux.state = .idle  // unplugged: hands over to MIDI with a re-handshake
+        XCTAssertEqual(t.state, .ready)
+        XCTAssertEqual(Array(states.suffix(2)), [.connecting, .ready])
+        t.write(Data("c".utf8))
+        XCTAssertEqual(midi.written, [Data("c".utf8)])
+        midi.state = .idle
+        XCTAssertEqual(t.state, .idle)
+    }
 }
 
 @MainActor

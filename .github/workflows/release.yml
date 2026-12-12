@@ -1,0 +1,39 @@
+name: Release
+
+# Every push to main whose app version (ios/project.yml MARKETING_VERSION) has no tag yet becomes a
+# pre-release vX.Y.Z with notes from release-notes/vX.Y.Z.md. Releases made with GITHUB_TOKEN don't fire
+# `release: published`, so this then starts the iOS and firmware workflows, which attach the plain
+# EmbedLink.ipa and the firmware bins. Releases always come from main, never from dev.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release if this version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v=$(grep -m1 'MARKETING_VERSION' ios/project.yml | sed -E 's/.*"?([0-9]+\.[0-9]+\.[0-9]+)"?.*/\1/')
+          tag="v$v"
+          echo "app version: $v"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag already released, nothing to do"; exit 0
+          fi
+          notes="release-notes/$tag.md"
+          if [ -f "$notes" ]; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "EmbedLink $tag" --notes-file "$notes" -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "EmbedLink $tag" --generate-notes -R "$GITHUB_REPOSITORY"
+          fi
+          gh workflow run ios.yml --ref main -f tag="$tag" -R "$GITHUB_REPOSITORY"
+          gh workflow run firmware.yml --ref main -f tag="$tag" -R "$GITHUB_REPOSITORY"

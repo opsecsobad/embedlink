@@ -69,10 +69,13 @@ no serial, no BLE tests. Build and test what you can, and mark the rest as "veri
   on push (main, `claude/**`) and on release; artifact `EmbedLink-firmware` (merged bin, SHA256SUMS, manifest, elf).
 - **iOS:** Core tests on Linux with `ios/scripts/test-core-linux.sh` (needs a Swift toolchain or Docker). The app is
   built by GitHub Actions (`.github/workflows/ios.yml`) on push; artifact `EmbedLink-ipa`.
-- **Releases:** the user creates them (cloud sessions get HTTP 403 on the releases API): pre-release `vX.Y.Z` on
-  main, notes from `release-notes/vX.Y.Z.md`. No files needed: both workflows run on `release: published` and
-  attach the `.ipa` and the merged firmware bin themselves. (Actions artifact downloads are blocked by the cloud
-  proxy too.)
+- **Releases (automatic, always from main, never from dev):** `.github/workflows/release.yml` runs on every push
+  to main. If `ios/project.yml` `MARKETING_VERSION` has no `vX.Y.Z` tag yet, it creates the pre-release (notes
+  from `release-notes/vX.Y.Z.md`) and starts the iOS and firmware workflows, which attach the plain
+  `EmbedLink.ipa` and the firmware bins. So to ship: bump `MARKETING_VERSION` (and `EMBEDLINK_VERSION`), write the
+  release notes, promote dev, merge into main, push. Give the user the release link, never a dev artifact (those
+  come zipped). Releases published by hand still work (`release: published`). Cloud sessions can't call the
+  releases API (HTTP 403) but the workflow can.
 - **`dev` branch = staging for firmware experiments.** v0.4.0 promoted the optimized firmware + System Monitor to
   main (2026-12-05); `firmware/test/patches/` is empty again.
   - New experiments: fork branch `embedlink-dev` (on top of `embedlink`), exported to `firmware/test/patches/`

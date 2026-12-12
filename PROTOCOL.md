@@ -353,3 +353,13 @@ shows "update the firmware".
    Device: Back on the main menu shows the lock screen; with a code it opens like a safe, also at boot.
 5. **Agent progress** (app only): the Agent page shows steps and a percentage while waking up, from the daemon's
    existing states plus typical times; local notifications when Claude is ready / needs sign-in / failed.
+
+### 2026-12-13 · both · USB cable without an adapter (v0.12, backward compatible)
+
+- Same JSON Lines stream, new transport. The T-Embed is the USB host (5 V OTG out) and the iPhone the device.
+  The firmware selects the iPhone's USB configuration 3 (usbmux interface FF/FE/02), speaks usbmux v2 like
+  libimobiledevice's usbmuxd, and opens a TCP-like connection to port **62790** on the phone's loopback.
+- The app listens on `127.0.0.1:62790` only (`MuxTransport`) and feeds the bytes to the link as is: no SysEx
+  framing. It counts as `LinkMedium.usb`; the device replies over whichever transport the last `hello` came from,
+  as in v0.10.
+- The firmware first knocks on lockdown (62078) to tell "usbmux works" from "app not listening"; it never pairs.

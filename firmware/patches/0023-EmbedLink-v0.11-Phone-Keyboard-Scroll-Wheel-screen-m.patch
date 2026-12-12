@@ -1,0 +1,1186 @@
+From d3665da904bb96e79dba5cfb9213ab1fd023143a Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sat, 12 Dec 2026 22:20:11 +0100
+Subject: [PATCH 23/23] EmbedLink v0.11: Phone Keyboard, Scroll Wheel, screen
+ mirror, lock screen + safe, pixel look + List main menu
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/config.cpp                  |   3 +-
+ src/core/config.h                    |   2 +-
+ src/core/display.cpp                 |   9 +
+ src/core/main_menu.cpp               |   9 +
+ src/core/menu_items/IPhoneMenu.cpp   |   3 +
+ src/core/settings.cpp                |   5 +
+ src/modules/iphone/el_apps.h         |   4 +
+ src/modules/iphone/el_hid.cpp        | 355 ++++++++++++++++++++++
+ src/modules/iphone/el_internal.h     |  11 +
+ src/modules/iphone/el_link.cpp       |  29 +-
+ src/modules/iphone/el_look.cpp       | 424 +++++++++++++++++++++++++++
+ src/modules/iphone/el_proto.cpp      |  31 +-
+ src/modules/iphone/el_usb.cpp        |   1 +
+ src/modules/iphone/embedlink.h       |  12 +-
+ src/modules/iphone/embedlink_hooks.h |   5 +
+ 15 files changed, 895 insertions(+), 8 deletions(-)
+ create mode 100644 src/modules/iphone/el_hid.cpp
+ create mode 100644 src/modules/iphone/el_look.cpp
+
+diff --git a/src/core/config.cpp b/src/core/config.cpp
+index e7ceca14..9aae58ce 100644
+--- a/src/core/config.cpp
++++ b/src/core/config.cpp
+@@ -800,7 +800,8 @@ void BruceConfig::setMainMenuStyle(int value) {
+ }
+ 
+ void BruceConfig::validateMainMenuStyle() {
+-    if (mainMenuStyle < MAIN_MENU_CAROUSEL || mainMenuStyle > MAIN_MENU_GRID)
++    if (mainMenuStyle < MAIN_MENU_CAROUSEL || mainMenuStyle > MAIN_MENU_LIST) // EmbedLink: + List
++       
+         mainMenuStyle = MAIN_MENU_CAROUSEL;
+ }
+ 
+diff --git a/src/core/config.h b/src/core/config.h
+index 72d69eba..d9eb5ce0 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -19,7 +19,7 @@ enum EvilPortalPasswordMode { FULL_PASSWORD = 0, FIRST_LAST_CHAR = 1, HIDE_PASSW
+ 
+ // How the main menu presents the modules:
+ // CAROUSEL shows one big icon at a time, GRID exposes every module as a selectable cell
+-enum MainMenuStyle { MAIN_MENU_CAROUSEL = 0, MAIN_MENU_GRID = 1 };
++enum MainMenuStyle { MAIN_MENU_CAROUSEL = 0, MAIN_MENU_GRID = 1, MAIN_MENU_LIST = 2 }; // EmbedLink: + List
+ 
+ class BruceConfig : public BruceTheme {
+ public:
+diff --git a/src/core/display.cpp b/src/core/display.cpp
+index 8ec16e92..8fcced8a 100644
+--- a/src/core/display.cpp
++++ b/src/core/display.cpp
+@@ -636,6 +636,10 @@ int loopOptions(
+             }
+             if (millis() - _clock_bat_timer > 30000) {
+                 _clock_bat_timer = millis();
++#ifdef EMBEDLINK
++                if (bruceConfig.mainMenuStyle == MAIN_MENU_LIST) redraw = true; // EmbedLink: the list draws its own header
++                else
++#endif
+                 drawStatusBar(); // update clock and battery status each 30s
+             }
+         }
+@@ -768,6 +772,11 @@ int loopOptions(
+             index = -1;
+             break;
+         }
++        if (menuType == MENU_TYPE_MAIN && EMBEDLINK_MAIN_ESC()) { // EmbedLink: Back on the main menu = lock screen
++            tft.fillScreen(bruceConfig.bgColor);
++            if (!compact) drawMainBorder();
++            redraw = true;
++        }
+         if (menuType == MENU_TYPE_MAIN && mainMenuGridColumns > 1 &&
+             mainMenuGridColumns < static_cast<int>(options.size())) {
+             int rowStep = 0;
+diff --git a/src/core/main_menu.cpp b/src/core/main_menu.cpp
+index c4d90c3c..6322c19a 100644
+--- a/src/core/main_menu.cpp
++++ b/src/core/main_menu.cpp
+@@ -71,6 +71,15 @@ void MainMenu::begin(void) {
+         return true;
+     };
+ 
++#ifdef EMBEDLINK
++    if (bruceConfig.mainMenuStyle == MAIN_MENU_LIST) { // EmbedLink: list main menu
++        renderItem = [](void *menuItem, bool shouldRender) {
++            if (!shouldRender) return false;
++            EMBEDLINK_MAIN_LIST(mainMenu.gridIndexOf(static_cast<MenuItemInterface *>(menuItem)));
++            return true;
++        };
++    }
++#endif
+     if (gridStyle) {
+         renderItem = [](void *menuItem, bool shouldRender) {
+             if (!shouldRender) return false;
+diff --git a/src/core/menu_items/IPhoneMenu.cpp b/src/core/menu_items/IPhoneMenu.cpp
+index a5637430..3d303231 100644
+--- a/src/core/menu_items/IPhoneMenu.cpp
++++ b/src/core/menu_items/IPhoneMenu.cpp
+@@ -22,7 +22,10 @@ void IPhoneMenu::optionsMenu() {
+         ipOption("Camera Shutter", []() { EL::appCameraShutter(); }),
+         ipOption("Visualizer", []() { EL::appVisualizer(); }),
+         ipOption("Fake Call", []() { EL::appFakeCall(); }),
++        ipOption("Phone Keyboard", []() { EL::appPhoneKeyboard(); }),
++        ipOption("Scroll Wheel", []() { EL::appScrollWheel(); }),
+         ipOption("Phone Link", []() { EL::appPhoneLink(); }),
++        ipOption("Lock & Look", []() { EL::appLockLook(); }),
+     };
+     addOptionToMainMenu();
+ 
+diff --git a/src/core/settings.cpp b/src/core/settings.cpp
+index e07cbc41..4c9fd470 100644
+--- a/src/core/settings.cpp
++++ b/src/core/settings.cpp
+@@ -342,6 +342,11 @@ void setMainMenuStyleMenu() {
+         {"Grid",
+          []() { bruceConfig.setMainMenuStyle(MAIN_MENU_GRID); },
+          bruceConfig.mainMenuStyle == MAIN_MENU_GRID    },
++#ifdef EMBEDLINK
++        {"List", // EmbedLink: Flipper-style list (iPhone > Lock & Look > Look: Pixel uses it)
++         []() { bruceConfig.setMainMenuStyle(MAIN_MENU_LIST); },
++         bruceConfig.mainMenuStyle == MAIN_MENU_LIST    },
++#endif
+     };
+     addOptionToMainMenu();
+ 
+diff --git a/src/modules/iphone/el_apps.h b/src/modules/iphone/el_apps.h
+index 40b2a631..5c61881f 100644
+--- a/src/modules/iphone/el_apps.h
++++ b/src/modules/iphone/el_apps.h
+@@ -9,5 +9,9 @@ void appCameraShutter();
+ void appVisualizer();
+ void appFakeCall();
+ void appPhoneLink();
++void appPhoneKeyboard(); // v0.11
++void appScrollWheel();
++void appLockLook();
++void lockNow();
+ } // namespace EL
+ #endif
+diff --git a/src/modules/iphone/el_hid.cpp b/src/modules/iphone/el_hid.cpp
+new file mode 100644
+index 00000000..bf75ff2f
+--- /dev/null
++++ b/src/modules/iphone/el_hid.cpp
+@@ -0,0 +1,355 @@
++// EmbedLink v0.11: the phone as a keyboard + mouse for a computer (USB HID), payloads, and the Scroll Wheel
++// (knob -> mouse wheel on the iPhone, over the cable's USB mouse or the link's Bluetooth HID mouse).
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os")
++#include "el_apps.h"
++#include "el_internal.h"
++#include "core/display.h"
++#include "core/mykeyboard.h"
++#include <globals.h>
++#if defined(USB_as_HID)
++#include "modules/badusb_ble/ducky_typer.h"
++#include <USB.h>
++#include "esp32-hal-tinyusb.h"
++#include <USBHIDKeyboard.h>
++#include <USBHIDMouse.h>
++#endif
++
++namespace EL {
++
++// ------------------------------------------------------------------ state
++static volatile bool s_kbdOpen = false; // Phone Keyboard screen is on (hid messages accepted)
++static String s_os = "win";             // win | mac | linux (label only: all three type English (US))
++static String s_typed;                  // tail of what was typed, for the screen
++static volatile bool s_dirty = true;
++static volatile uint32_t s_moves = 0, s_clicks = 0;
++static String s_runPath;                // payload waiting for the UI thread
++static volatile uint32_t s_runId = 0;
++static volatile bool s_runReq = false, s_running = false;
++
++#if defined(USB_as_HID)
++static USBHIDKeyboard *s_kb = nullptr;
++static USBHIDMouse *s_ms = nullptr;     // Phone Keyboard mouse (computer)
++static USBHIDMouse *s_cableMouse = nullptr; // Scroll Wheel over the iPhone cable (composite with MIDI)
++static bool s_hidUsb = false;
++#endif
++
++static const char *osName(const String &o) { return o == "mac" ? "macOS" : o == "linux" ? "Linux" : "Windows"; }
++
++// ------------------------------------------------------------------ key names (phone -> HID codes)
++static uint8_t keyCode(String k) {
++    k.toLowerCase();
++    struct K { const char *n; uint8_t c; };
++    static const K map[] = {
++        {"ctrl", 0x80},   {"control", 0x80}, {"shift", 0x81},  {"alt", 0x82},      {"option", 0x82},
++        {"win", 0x83},    {"cmd", 0x83},     {"super", 0x83},  {"gui", 0x83},      {"meta", 0x83},
++        {"up", 0xDA},     {"down", 0xD9},    {"left", 0xD8},   {"right", 0xD7},    {"enter", 0xB0},
++        {"return", 0xB0}, {"esc", 0xB1},     {"tab", 0xB3},    {"bksp", 0xB2},     {"backspace", 0xB2},
++        {"del", 0xD4},    {"delete", 0xD4},  {"ins", 0xD1},    {"home", 0xD2},     {"end", 0xD5},
++        {"pgup", 0xD3},   {"pgdn", 0xD6},    {"caps", 0xC1},   {"prtsc", 0xCE},    {"space", ' '},
++        {"menu", 0xED},
++    };
++    for (auto &e : map)
++        if (k == e.n) return e.c;
++    if (k.length() >= 2 && k[0] == 'f') {
++        int n = k.substring(1).toInt();
++        if (n >= 1 && n <= 12) return 0xC2 + n - 1;
++    }
++    if (k.length() == 1) return (uint8_t)k[0];
++    return 0;
++}
++
++static void addTyped(const String &s) {
++    s_typed += s;
++    if (s_typed.length() > 60) s_typed = s_typed.substring(s_typed.length() - 60);
++    s_dirty = true;
++}
++
++// ------------------------------------------------------------------ USB HID (computer)
++#if defined(USB_as_HID)
++static bool hidUsbStart() {
++    if (s_hidUsb) return true;
++    if (usbStarted()) return false; // the port is the iPhone cable link until a reboot
++    s_kb = new USBHIDKeyboard();
++    s_ms = new USBHIDMouse();
++    s_ms->begin();
++    USB.productName("EmbedLink Keyboard");
++    if (!USB.begin()) return false;
++    s_kb->begin(KeyboardLayout_en_US);
++    s_kb->setDelay(4);
++    s_hidUsb = true;
++    return true;
++}
++static bool hostReady() { return s_hidUsb && tud_mounted(); }
++
++// Cable link: a mouse next to MIDI so the Scroll Wheel works over the cable (called by usbStart before USB.begin).
++void usbAddMouse() {
++    if (s_cableMouse) return;
++    s_cableMouse = new USBHIDMouse();
++    s_cableMouse->begin();
++}
++#else
++void usbAddMouse() {}
++#endif
++
++// ------------------------------------------------------------------ phone messages (link worker)
++// {"t":"hid","s":"text"} types text; {"k":["ctrl","alt","del"]} presses a combo; {"m":[dx,dy],"w":n,"c":"l|r|m|ll"}
++// moves/scrolls/clicks the mouse; {"os":"mac"} only changes the label on the screen.
++void hidMessage(JsonDocument &d) {
++    uint32_t id = d["id"] | 0u;
++    if (d["os"].is<const char *>()) {
++        s_os = d["os"].as<String>();
++        s_dirty = true;
++    }
++#if defined(USB_as_HID)
++    if (!s_kbdOpen || !s_hidUsb) {
++        if (id) replyErr(id, "hid_off", "open Phone Keyboard on the T-Embed");
++        return;
++    }
++    if (s_running) {
++        if (id) replyErr(id, "busy", "a payload is running");
++        return;
++    }
++    if (d["s"].is<const char *>()) {
++        String s = d["s"].as<String>();
++        s_kb->print(s);
++        addTyped(s);
++    }
++    if (d["k"].is<JsonArray>()) {
++        String label;
++        for (JsonVariant k : d["k"].as<JsonArray>()) {
++            uint8_t c = keyCode(k.as<String>());
++            if (c) s_kb->press(c);
++            label += (label.length() ? "+" : "") + k.as<String>();
++        }
++        delay(25);
++        s_kb->releaseAll();
++        if (label == "bksp" || label == "backspace") {
++            if (s_typed.length()) s_typed.remove(s_typed.length() - 1);
++            s_dirty = true;
++        } else if (label == "enter" || label == "return") addTyped(" ");
++        else addTyped("[" + label + "]");
++    }
++    if (d["m"].is<JsonArray>() || d["w"].is<int>()) {
++        int dx = d["m"][0] | 0, dy = d["m"][1] | 0, w = d["w"] | 0;
++        while (dx || dy || w) {
++            int sx = constrain(dx, -127, 127), sy = constrain(dy, -127, 127), sw = constrain(w, -127, 127);
++            s_ms->move(sx, sy, sw);
++            dx -= sx;
++            dy -= sy;
++            w -= sw;
++        }
++        s_moves++;
++    }
++    if (d["c"].is<const char *>()) {
++        String c = d["c"].as<String>();
++        uint8_t b = c[0] == 'r' ? MOUSE_RIGHT : c[0] == 'm' ? MOUSE_MIDDLE : MOUSE_LEFT;
++        s_ms->click(b);
++        if (c == "ll") {
++            delay(60);
++            s_ms->click(b);
++        }
++        s_clicks++;
++        s_dirty = true;
++    }
++    if (id) replyOk(id);
++#else
++    if (id) replyErr(id, "unsupported");
++#endif
++}
++
++// {"t":"hid.run","id":N,"path":"/payloads/x.txt"} runs a Ducky script from LittleFS through Bruce's own runner.
++void hidRun(JsonDocument &d) {
++    uint32_t id = d["id"] | 0u;
++    String p = d["path"] | "";
++    if (!s_kbdOpen) return (void)replyErr(id, "hid_off", "open Phone Keyboard on the T-Embed");
++    if (s_running || s_runReq) return (void)replyErr(id, "busy", "a payload is running");
++    if (!p.length() || !LittleFS.exists(p)) return (void)replyErr(id, "not_found", p);
++    s_runPath = p;
++    s_runId = id;
++    s_runReq = true;
++}
++
++// {"t":"hid.stop"}: pause Bruce's runner (OK) and cancel it (Back), like the buttons on the device.
++void hidStop(JsonDocument &d) {
++    uint32_t id = d["id"] | 0u;
++    if (s_running) {
++        AnyKeyPress = true;
++        SelPress = true;
++        vTaskDelay(pdMS_TO_TICKS(250));
++        AnyKeyPress = true;
++        EscPress = true;
++    }
++    if (id) replyOk(id);
++}
++
++bool hidKbdOpen() { return s_kbdOpen; }
++
++// ------------------------------------------------------------------ Phone Keyboard screen (UI thread)
++static void kbdDraw(bool full) {
++    if (full) {
++        drawMainBorderWithTitle("Phone Keyboard");
++        setScreenName("Phone Keyboard");
++    }
++    tft.fillRect(8, 30, tftWidth - 16, tftHeight - 38, bruceConfig.bgColor);
++    tft.setTextSize(1);
++#if defined(USB_as_HID)
++    bool host = hostReady();
++#else
++    bool host = false;
++#endif
++    bool phone = linkReady();
++    tft.setTextColor(EL_COLOR, bruceConfig.bgColor);
++    tft.drawString(String(osName(s_os)) + " keyboard, English (US)", 14, 34, 1);
++    tft.setTextColor(host ? TFT_GREEN : TFT_YELLOW, bruceConfig.bgColor);
++    tft.drawString(host ? "Computer: connected" : "Plug me into a computer", 14, 48, 1);
++    tft.setTextColor(phone ? TFT_GREEN : TFT_YELLOW, bruceConfig.bgColor);
++    tft.drawString(phone ? "iPhone: typing" : "iPhone: not connected", 14, 60, 1);
++    // what was typed, in a box
++    tft.drawRect(12, 76, tftWidth - 24, 34, bruceConfig.priColor);
++    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
++    String t = s_typed.length() > 48 ? s_typed.substring(s_typed.length() - 48) : s_typed;
++    tft.drawString(t.substring(0, min((int)t.length(), 24)), 18, 82, 1);
++    if (t.length() > 24) tft.drawString(t.substring(24), 18, 96, 1);
++    tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
++    tft.drawString("mouse " + String(s_moves) + "  clicks " + String(s_clicks), 14, 116, 1);
++    tft.drawString("Type and move on the phone. Back = exit", 14, tftHeight - 22, 1);
++}
++
++void appPhoneKeyboard() {
++#if defined(USB_as_HID)
++    if (!hidUsbStart()) {
++        displayError("USB is the iPhone cable now: reboot first", true);
++        return;
++    }
++    s_kbdOpen = true;
++    s_dirty = true;
++    kbdDraw(true);
++    bool lastHost = !hostReady();
++    uint32_t last = 0;
++    delay(150);
++    check(SelPress);
++    check(EscPress);
++    while (true) {
++        if (s_runReq) {
++            s_runReq = false;
++            s_running = true;
++            key_input(LittleFS, s_runPath, s_kb); // Bruce's Ducky runner draws its own screen; OK pauses, Back cancels
++            s_running = false;
++            Doc r;
++            r["t"] = "hid.done";
++            r["path"] = s_runPath;
++            send(r);
++            if (s_runId) replyOk(s_runId);
++            s_runId = 0;
++            kbdDraw(true);
++        }
++        if (check(EscPress) || returnToMenu) break;
++        bool host = hostReady();
++        if (s_dirty || host != lastHost || millis() - last > 1500) {
++            s_dirty = false;
++            lastHost = host;
++            last = millis();
++            kbdDraw(false);
++        }
++        delay(20);
++    }
++    s_kbdOpen = false;
++#else
++    displayError("No USB HID on this board", true);
++#endif
++}
++
++// ------------------------------------------------------------------ Scroll Wheel (UI thread)
++// Next video = scroll down. One knob step sends a few wheel reports so TikTok pages to the next video.
++static int s_wheelSteps = 4;
++static String s_wheelVia = "auto"; // auto | cable | ble
++
++void setWheelVia(const String &v) { s_wheelVia = v; }
++String wheelVia() { return s_wheelVia; }
++
++static bool cableMouse() {
++#if defined(USB_as_HID)
++    return s_cableMouse && usbStarted() && tud_mounted();
++#else
++    return false;
++#endif
++}
++
++static bool wheelSend(int8_t wheel, uint8_t buttons, bool viaCable) {
++#if defined(USB_as_HID)
++    if (viaCable) {
++        if (!cableMouse()) return false;
++        if (buttons) s_cableMouse->click(buttons);
++        else s_cableMouse->move(0, 0, wheel);
++        return true;
++    }
++#endif
++    if (buttons) {
++        bool ok = bleMouse(buttons, 0, 0, 0);
++        delay(25);
++        bleMouse(0, 0, 0, 0);
++        return ok;
++    }
++    return bleMouse(0, 0, 0, wheel);
++}
++
++void appScrollWheel() {
++    bool viaCable = s_wheelVia == "cable" || (s_wheelVia == "auto" && cableMouse());
++    if (!viaCable && !linkReady()) {
++        displayError(usbStarted() ? "Cable not plugged into the iPhone" : "iPhone not connected", true);
++        return;
++    }
++    drawMainBorderWithTitle("Scroll Wheel");
++    setScreenName("Scroll Wheel");
++    int videos = 0;
++    uint32_t likedAt = 0;
++    bool dirty = true;
++    delay(150);
++    check(SelPress);
++    check(EscPress);
++    while (true) {
++        if (check(EscPress) || returnToMenu) break;
++        int dir = 0;
++        if (check(NextPress)) dir = -1;
++        if (check(PrevPress)) dir = 1;
++        if (dir) {
++            for (int i = 0; i < s_wheelSteps; i++) {
++                wheelSend(dir, 0, viaCable);
++                delay(12);
++            }
++            videos += dir < 0 ? 1 : -1;
++            dirty = true;
++        }
++        if (check(SelPress)) { // like = double tap
++            wheelSend(0, 1, viaCable);
++            delay(70);
++            wheelSend(0, 1, viaCable);
++            likedAt = millis();
++            dirty = true;
++        }
++        if (likedAt && millis() - likedAt > 900) {
++            likedAt = 0;
++            dirty = true;
++        }
++        if (dirty) {
++            dirty = false;
++            tft.fillRect(8, 30, tftWidth - 16, tftHeight - 38, bruceConfig.bgColor);
++            tft.setTextSize(1);
++            tft.setTextColor(EL_COLOR, bruceConfig.bgColor);
++            tft.drawCentreString(viaCable ? "over the cable" : "over Bluetooth", tftWidth / 2, 34, 1);
++            tft.setTextSize(3);
++            tft.setTextColor(likedAt ? TFT_RED : bruceConfig.priColor, bruceConfig.bgColor);
++            tft.drawCentreString(likedAt ? "LIKED" : String("Video ") + String(max(videos, 0) + 1), tftWidth / 2, 62, 1);
++            tft.setTextSize(1);
++            tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
++            tft.drawCentreString("turn = next / previous   OK = like", tftWidth / 2, 104, 1);
++            tft.drawCentreString("iPhone: AssistiveTouch on (Settings >", tftWidth / 2, 120, 1);
++            tft.drawCentreString("Accessibility > Touch)", tftWidth / 2, 132, 1);
++        }
++        delay(10);
++    }
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index 0c34665d..75cdc68d 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -119,6 +119,17 @@ void phoneFsInvalidate();
+ 
+ // helpers
+ String b64encode(const uint8_t *data, size_t len);
++// v0.11 (el_hid.cpp / el_look.cpp)
++void hidMessage(JsonDocument &d);
++void hidRun(JsonDocument &d);
++void hidStop(JsonDocument &d);
++bool hidKbdOpen();
++bool bleMouse(uint8_t buttons, int8_t x, int8_t y, int8_t wheel);
++void usbAddMouse();
++void setWheelVia(const String &v);
++String wheelVia();
++void remoteUnlock();
++void screenMirror(uint32_t id);
+ size_t b64decode(const char *in, uint8_t *out, size_t outCap);
+ uint32_t crc32Update(uint32_t crc, const uint8_t *data, size_t len);
+ String crcHex(uint32_t crc);
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index b3f67152..3e906404 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -57,6 +57,7 @@ static NimBLECharacteristic *s_rx = nullptr;
+ static NimBLECharacteristic *s_tx = nullptr;
+ static NimBLEHIDDevice *s_hid = nullptr;
+ static NimBLECharacteristic *s_hidIn = nullptr;
++static NimBLECharacteristic *s_hidMouse = nullptr; // v0.11 Scroll Wheel
+ 
+ static SemaphoreHandle_t s_rxMtx = nullptr;
+ static SemaphoreHandle_t s_txMtx = nullptr;
+@@ -268,6 +269,10 @@ void loadCfg() {
+         s_cfg.callName = d["callName"] | s_cfg.callName.c_str();
+         s_cfg.portalTemplate = d["portal"] | s_cfg.portalTemplate.c_str();
+         s_cfg.usbBoot = d["usbBoot"] | s_cfg.usbBoot;
++        s_cfg.look = d["look"] | s_cfg.look.c_str();
++        s_cfg.lockOn = d["lockOn"] | s_cfg.lockOn;
++        s_cfg.lockCode = d["lockCode"] | s_cfg.lockCode.c_str();
++        if (s_cfg.lockCode.length() != 4) s_cfg.lockOn = false;
+     }
+     f.close();
+ }
+@@ -283,6 +288,9 @@ void saveCfg() {
+     d["callName"] = s_cfg.callName;
+     d["portal"] = s_cfg.portalTemplate;
+     d["usbBoot"] = s_cfg.usbBoot;
++    d["look"] = s_cfg.look;
++    d["lockOn"] = s_cfg.lockOn;
++    d["lockCode"] = s_cfg.lockCode;
+     File f = LittleFS.open(EL_CFG_PATH, FILE_WRITE);
+     if (!f) return;
+     serializeJson(d, f);
+@@ -582,7 +590,7 @@ static void workerTask(void *) {
+             s_running = false;
+             s_connected = s_subscribed = s_hello = s_encrypted = false;
+             s_server = nullptr;
+-            s_rx = s_tx = s_hidIn = nullptr;
++            s_rx = s_tx = s_hidIn = s_hidMouse = nullptr;
+             s_hid = nullptr; // owned objects were freed by deinit(true)
+             if (!usbRouted()) onLinkDown(); // v0.10: the cable link carries on without Bluetooth
+         }
+@@ -761,7 +769,13 @@ static const uint8_t HID_MAP[] = {
+     0x75, 0x10,       //   Report Size (16)
+     0x95, 0x01,       //   Report Count (1)
+     0x81, 0x00,       //   Input (Data, Array, Absolute)
+-    0xC0              // End Collection
++    0xC0,             // End Collection
++    // EmbedLink v0.11: mouse (report 2) for the Scroll Wheel: buttons, x, y, wheel (iPhone: AssistiveTouch)
++    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x02, 0x09, 0x01, 0xA1, 0x00, //
++    0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02, //
++    0x95, 0x01, 0x75, 0x05, 0x81, 0x03,                                     // padding
++    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03,
++    0x81, 0x06, 0xC0, 0xC0,
+ };
+ 
+ // ------------------------------------------------------------------ lifecycle
+@@ -819,6 +833,7 @@ bool start() {
+     s_hid->setHidInfo(0x00, 0x01);
+     s_hid->setReportMap((uint8_t *)HID_MAP, sizeof(HID_MAP));
+     s_hidIn = s_hid->getInputReport(1);
++    s_hidMouse = s_hid->getInputReport(2);
+     int b = getBattery();
+     s_hid->setBatteryLevel(b > 0 && b <= 100 ? b : 100);
+ 
+@@ -874,7 +889,7 @@ void stop() {
+     xSemaphoreTake(s_txMtx, portMAX_DELAY);
+     if (s_rx) s_rx->setCallbacks(nullptr);
+     if (s_tx) s_tx->setCallbacks(nullptr);
+-    s_rx = s_tx = s_hidIn = nullptr;
++    s_rx = s_tx = s_hidIn = s_hidMouse = nullptr;
+     g_elOwnStackCall = true;
+     if (NimBLEDevice::isInitialized()) NimBLEDevice::deinit(true);
+     g_elOwnStackCall = false;
+@@ -1096,6 +1111,14 @@ bool hidConsumer(uint16_t usage, uint16_t holdMs) {
+     return ok;
+ }
+ 
++bool bleMouse(uint8_t buttons, int8_t x, int8_t y, int8_t wheel) {
++    if (!linkReady() || !s_hidMouse) return false;
++    s_lastActive = millis();
++    uint8_t v[4] = {buttons, (uint8_t)x, (uint8_t)y, (uint8_t)wheel};
++    s_hidMouse->setValue(v, 4);
++    return s_hidMouse->notify();
++}
++
+ String screenName() { return s_screen; }
+ void setScreenName(const String &n) { s_screen = n; }
+ 
+diff --git a/src/modules/iphone/el_look.cpp b/src/modules/iphone/el_look.cpp
+new file mode 100644
+index 00000000..401c06c8
+--- /dev/null
++++ b/src/modules/iphone/el_look.cpp
+@@ -0,0 +1,424 @@
++// EmbedLink v0.11: pixel look, Flipper-style list main menu, lock screen + 4-digit safe, screen mirror (`scr`).
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os")
++#include "el_apps.h"
++#include "el_internal.h"
++#include "core/display.h"
++#include "core/led_control.h"
++#include "core/mykeyboard.h"
++#include "modules/others/audio.h"
++#include <MenuItemInterface.h>
++#include <globals.h>
++
++#ifdef HAS_RGB_LED
++extern CRGB leds[LED_COUNT];
++#endif
++
++namespace EL {
++
++// Claude-page palette in RGB565
++static const uint16_t P_NIGHT = 0x18A6; // #1a1433
++static const uint16_t P_DUSK = 0x292B;  // #2d2459
++static const uint16_t P_EMBER = 0xFBC3; // #ff7a1a
++static const uint16_t P_CREAM = 0xFF59; // #ffe9c9
++static const uint16_t P_MINT = 0x7797;  // #74f0b8
++static const uint16_t P_ROSE = 0xFC55;  // #ff8aa8
++static const uint16_t P_HAZE = 0x9C99;  // #9a90c9
++static const uint16_t P_INK = 0x1064;   // #120d24
++static const uint16_t P_SHELL = 0x398A; // #3a3355
++static const uint16_t P_EDGE = 0x4A0E;  // #4b4370
++
++static bool pixel() { return cfg().look == "pixel"; }
++static uint16_t cBg() { return pixel() ? P_NIGHT : bruceConfig.bgColor; }
++static uint16_t cFg() { return pixel() ? P_CREAM : bruceConfig.secColor; }
++static uint16_t cAcc() { return pixel() ? P_EMBER : bruceConfig.priColor; }
++
++// Stepped ("pixel") corners: a rectangle with the corner pixels cut, s = step size.
++static void pfill(int x, int y, int w, int h, uint16_t c, int s = 2) {
++    tft.fillRect(x + s, y, w - 2 * s, h, c);
++    tft.fillRect(x, y + s, s, h - 2 * s, c);
++    tft.fillRect(x + w - s, y + s, s, h - 2 * s, c);
++}
++
++// ------------------------------------------------------------------ look
++void applyLook(const String &look) {
++    cfg().look = look == "pixel" ? "pixel" : "stock";
++    saveCfg();
++    if (pixel()) {
++        uint16_t sec = P_CREAM, bg = P_NIGHT;
++        bruceConfig.setUiColor(P_EMBER, &sec, &bg);
++        bruceConfig.setMainMenuStyle(MAIN_MENU_LIST);
++    } else {
++        uint16_t sec = DEFAULT_SECCOLOR, bg = 0x0000;
++        bruceConfig.setUiColor(DEFAULT_PRICOLOR, &sec, &bg);
++        bruceConfig.setMainMenuStyle(MAIN_MENU_CAROUSEL);
++    }
++}
++
++// ------------------------------------------------------------------ list main menu (UI thread)
++// Flipper-like: small icon + name per row, the selected row filled, a scrollbar on the right.
++static const int L_TOP = 22, L_ROW = 24;
++static int s_listFirst = 0;
++
++static void listHeader() {
++    tft.fillRect(0, 0, tftWidth, L_TOP - 2, cBg());
++    tft.setTextSize(1);
++    tft.setTextColor(cFg(), cBg());
++    if (clock_set) {
++        struct tm t = rtc.getTimeStruct();
++        char b[8];
++        snprintf(b, sizeof b, "%02d:%02d", t.tm_hour, t.tm_min);
++        tft.drawString(b, 8, 6, 1);
++    }
++    tft.setTextColor(cAcc(), cBg());
++    tft.drawCentreString("Bruce", tftWidth / 2, 6, 1);
++    tft.setTextColor(linkReady() ? EL_COLOR : P_HAZE, cBg());
++    int bat = getBattery();
++    String r = String(linkReady() ? "iPhone  " : "") + (bat > 0 ? String(bat) + "%" : "");
++    tft.drawRightString(r, tftWidth - 8, 6, 1);
++    for (int x = 4; x < tftWidth - 4; x += 4) tft.drawPixel(x, L_TOP - 3, P_EDGE);
++}
++
++void drawMainList(int index) {
++    int n = options.size();
++    int rows = (tftHeight - L_TOP) / L_ROW;
++    if (index < s_listFirst) s_listFirst = index;
++    if (index >= s_listFirst + rows) s_listFirst = index - rows + 1;
++    if (s_listFirst > n - rows) s_listFirst = max(0, n - rows);
++    listHeader();
++    for (int r = 0; r < rows; r++) {
++        int i = s_listFirst + r, y = L_TOP + r * L_ROW;
++        tft.fillRect(0, y, tftWidth - 10, L_ROW, cBg());
++        if (i >= n) continue;
++        bool sel = i == index;
++        uint16_t bg = sel ? cAcc() : cBg(), fg = sel ? (pixel() ? P_INK : bruceConfig.bgColor) : cFg();
++        if (sel) pfill(4, y + 1, tftWidth - 16, L_ROW - 2, bg, 3);
++        MenuItemInterface *it = static_cast<MenuItemInterface *>(options[i].hoverPointer);
++        if (it) it->drawIconInBox(20, y + L_ROW / 2, 18, sel ? fg : (options[i].hasColor ? options[i].color : cAcc()), bg);
++        tft.setTextSize(2);
++        tft.setTextColor(options[i].hasColor && !sel ? options[i].color : fg, bg);
++        tft.drawString(options[i].label, 38, y + 5, 1);
++        if (sel) {
++            tft.setTextColor(fg, bg);
++            tft.drawString(">", tftWidth - 32, y + 5, 1);
++        }
++    }
++    tft.fillRect(0, L_TOP + rows * L_ROW, tftWidth, tftHeight, cBg());
++    // scrollbar
++    int th = tftHeight - L_TOP - 4;
++    tft.fillRect(tftWidth - 8, L_TOP, 6, th + 2, cBg());
++    for (int y = L_TOP; y < L_TOP + th; y += 3) tft.drawPixel(tftWidth - 5, y, P_EDGE);
++    int kh = max(10, th * rows / max(n, 1));
++    int ky = L_TOP + (n > 1 ? (th - kh) * index / (n - 1) : 0);
++    tft.fillRect(tftWidth - 7, ky, 4, kh, cAcc());
++}
++
++// ------------------------------------------------------------------ safe (4-digit code)
++static volatile bool s_remoteOpen = false;
++void remoteUnlock() { s_remoteOpen = true; }
++static bool s_unlocked = false; // a correct code was entered since boot
++
++static void ledFill(uint8_t r, uint8_t g, uint8_t b) {
++#ifdef HAS_RGB_LED
++    for (int i = 0; i < LED_COUNT; i++) leds[i] = CRGB(r, g, b);
++    FastLED.show();
++#endif
++}
++static void ledOff() {
++#ifdef HAS_RGB_LED
++    ledFill(0, 0, 0);
++    if (bruceConfig.ledColor) setLedColor(bruceConfig.ledColor); // put Bruce's own ring colour back
++#endif
++}
++static void tick(int f, int ms) {
++#if defined(HAS_SPEAKER)
++    if (bruceConfig.soundEnabled) _tone(f, ms);
++#endif
++}
++
++// Door: x 14..306, y 14..160. Left: 4 code slots. Right: the dial with the digit being picked.
++static const int DX = 14, DY = 12, DW = 292, DH = 150;
++static const int DIAL_X = 238, DIAL_Y = 92, DIAL_R = 40;
++
++static void drawSlots(const int *digits, int count, int shake, bool reveal) {
++    tft.fillRect(DX + 12, 64, 150, 48, P_SHELL);
++    for (int i = 0; i < 4; i++) {
++        int x = DX + 18 + i * 36 + shake, y = 68;
++        pfill(x, y, 30, 40, i < count ? P_INK : P_NIGHT, 2);
++        if (i == count) tft.drawRect(x + 2, y + 36, 26, 2, P_EMBER);
++        if (i < count) {
++            tft.setTextSize(3);
++            tft.setTextColor(P_EMBER, P_INK);
++            tft.drawCentreString(reveal ? String(digits[i]) : String("*"), x + 15, y + 9, 1);
++        }
++    }
++}
++
++static void drawDial(int digit, int spin) {
++    tft.fillCircle(DIAL_X, DIAL_Y, DIAL_R + 4, P_SHELL);
++    tft.fillCircle(DIAL_X, DIAL_Y, DIAL_R, P_EDGE);
++    tft.fillCircle(DIAL_X, DIAL_Y, DIAL_R - 12, P_INK);
++    for (int i = 0; i < 10; i++) { // ten ticks, the picked one in ember
++        float a = (i - digit) * 0.6283f - 1.5708f + spin * 0.21f;
++        int x = DIAL_X + cosf(a) * (DIAL_R - 6), y = DIAL_Y + sinf(a) * (DIAL_R - 6);
++        tft.fillRect(x - 2, y - 2, 4, 4, i == digit ? P_EMBER : P_HAZE);
++    }
++    tft.fillRect(DIAL_X - 2, DIAL_Y - DIAL_R - 8, 4, 6, P_EMBER); // pointer
++    tft.setTextSize(3);
++    tft.setTextColor(P_CREAM, P_INK);
++    tft.drawCentreString(String(digit), DIAL_X, DIAL_Y - 10, 1);
++}
++
++static void drawBolts(int out) { // out 0..10: how far the bolts stick out of the door
++    for (int i = 0; i < 3; i++) {
++        int y = DY + 26 + i * 44;
++        tft.fillRect(DX - 12, y, 12 + 2, 10, P_NIGHT);
++        tft.fillRect(DX + DW - 2, y, 14, 10, P_NIGHT);
++        tft.fillRect(DX - out, y, out + 2, 10, P_HAZE);
++        tft.fillRect(DX + DW - 2, y, out + 2, 10, P_HAZE);
++    }
++}
++
++static void drawDoor(const char *hint) {
++    tft.fillScreen(P_NIGHT);
++    pfill(DX, DY, DW, DH, P_SHELL, 4);
++    tft.drawRect(DX + 6, DY + 6, DW - 12, DH - 12, P_EDGE);
++    drawBolts(10);
++    tft.setTextSize(1);
++    tft.setTextColor(P_CREAM, P_SHELL);
++    tft.drawString("Enter the code", DX + 18, DY + 20, 1);
++    tft.setTextColor(P_HAZE, P_SHELL);
++    tft.drawString(hint, DX + 18, DY + 120, 1);
++}
++
++// The door splits open: bolts retract, the dial spins, both halves slide out.
++static void openAnimation(const int *digits) {
++    tick(1800, 30);
++    for (int b = 10; b >= 0; b -= 2) {
++        drawBolts(b);
++        tick(900 + b * 40, 15);
++        delay(30);
++    }
++    for (int s = 0; s < 8; s++) {
++        drawDial(digits[3], s * 3);
++        delay(25);
++    }
++    ledFill(0, 60, 30);
++    tick(2400, 60);
++    int half = DW / 2;
++    for (int off = 0; off <= 170; off += 17) { // halves slide to the sides, the night shows through the middle
++        tft.fillRect(0, DY - 2, tftWidth, DH + 4, P_NIGHT);
++        pfill(DX - off, DY, half, DH, P_SHELL, 4);
++        pfill(DX + half + off, DY, DW - half, DH, P_SHELL, 4);
++        tft.fillRect(DX + half - off - 3, DY + 10, 3, DH - 20, P_EDGE);
++        tft.fillRect(DX + half + off, DY + 10, 3, DH - 20, P_EDGE);
++        if (off > 60) {
++            tft.setTextSize(2);
++            tft.setTextColor(P_MINT, P_NIGHT);
++            tft.drawCentreString("Unlocked", tftWidth / 2, tftHeight / 2 - 8, 1);
++        }
++        delay(18);
++    }
++    delay(250);
++    ledOff();
++}
++
++// Returns true once the right code is in (or the phone unlocked it). Back with no digits returns false.
++static bool safe(bool setting, String *outCode = nullptr) {
++    int digits[4] = {0, 0, 0, 0}, count = 0, digit = 0;
++    drawDoor(setting ? "Pick a new code. Turn, press." : "Turn to pick, press to set");
++    drawSlots(digits, 0, 0, setting);
++    drawDial(0, 0);
++    delay(150);
++    check(SelPress);
++    check(EscPress);
++    while (true) {
++        if (s_remoteOpen && !setting) {
++            s_remoteOpen = false;
++            openAnimation(digits);
++            return true;
++        }
++        if (returnToMenu) return false;
++        if (check(NextPress)) {
++            digit = (digit + 1) % 10;
++            drawDial(digit, 0);
++            tick(1200, 4);
++        }
++        if (check(PrevPress)) {
++            digit = (digit + 9) % 10;
++            drawDial(digit, 0);
++            tick(1200, 4);
++        }
++        if (check(EscPress)) {
++            if (!count) return false;
++            count--;
++            drawSlots(digits, count, 0, setting);
++        }
++        if (check(SelPress)) {
++            digits[count++] = digit;
++            tick(1600, 12);
++            drawSlots(digits, count, 0, setting);
++            if (count == 4) {
++                String code;
++                for (int i = 0; i < 4; i++) code += char('0' + digits[i]);
++                if (setting) {
++                    if (outCode) *outCode = code;
++                    return true;
++                }
++                if (code == cfg().lockCode) {
++                    openAnimation(digits);
++                    return true;
++                }
++                // wrong: the slots shake, the ring flashes rose
++                ledFill(80, 10, 20);
++                tick(220, 220);
++                for (int s = 0; s < 8; s++) {
++                    drawSlots(digits, 4, (s % 2 ? -5 : 5), false);
++                    delay(35);
++                }
++                ledOff();
++                count = 0;
++                drawSlots(digits, 0, 0, false);
++            }
++        }
++        delay(5);
++    }
++}
++
++// ------------------------------------------------------------------ lock screen
++static void drawLock() {
++    tft.fillScreen(P_NIGHT);
++    uint32_t seed = 7;
++    for (int i = 0; i < 26; i++) { // fixed stars
++        seed = seed * 1103515245u + 12345u;
++        int x = (seed >> 8) % tftWidth, y = (seed >> 18) % (tftHeight - 50);
++        tft.fillRect(x, y, (i % 5 == 0) ? 2 : 1, (i % 5 == 0) ? 2 : 1, i % 3 ? P_HAZE : P_CREAM);
++    }
++    for (int x = 0; x < tftWidth; x += 6) tft.fillRect(x, tftHeight - 18, 3, 3, P_DUSK);
++}
++
++static void drawLockInfo() {
++    tft.fillRect(40, 28, tftWidth - 80, 92, P_NIGHT);
++    tft.setTextColor(P_CREAM, P_NIGHT);
++    tft.setTextSize(5);
++    char b[16] = "--:--";
++    char date[24] = "";
++    if (clock_set) {
++        struct tm t = rtc.getTimeStruct();
++        snprintf(b, sizeof b, "%02d:%02d", t.tm_hour, t.tm_min);
++        static const char *days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
++        static const char *mons[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
++        snprintf(date, sizeof date, "%s %d %s", days[t.tm_wday % 7], t.tm_mday, mons[t.tm_mon % 12]);
++    }
++    tft.drawCentreString(b, tftWidth / 2, 34, 1);
++    tft.setTextSize(1);
++    tft.setTextColor(P_HAZE, P_NIGHT);
++    tft.drawCentreString(date, tftWidth / 2, 80, 1);
++    int bat = getBattery();
++    String st = (bat > 0 ? String(bat) + "%   " : String("")) + (linkReady() ? "iPhone linked" : "no iPhone");
++    tft.setTextColor(linkReady() ? EL_COLOR : P_HAZE, P_NIGHT);
++    tft.drawCentreString(st, tftWidth / 2, 96, 1);
++    pfill(tftWidth / 2 - 70, 124, 140, 22, P_EMBER, 3);
++    tft.setTextColor(P_INK, P_EMBER);
++    tft.drawCentreString(cfg().lockOn ? "Press to unlock" : "Press to open", tftWidth / 2, 131, 1);
++}
++
++// Blocks until unlocked. With the code lock off it is just a lock screen: any press returns.
++static void lockScreen() {
++    setScreenName("Lock screen");
++    drawLock();
++    drawLockInfo();
++    uint32_t last = millis();
++    delay(150);
++    check(SelPress);
++    check(EscPress);
++    while (true) {
++        if (s_remoteOpen) {
++            s_remoteOpen = false;
++            break;
++        }
++        bool sel = check(SelPress), esc = check(EscPress);
++        check(NextPress);
++        check(PrevPress);
++        if (sel || (esc && !cfg().lockOn)) {
++            if (!cfg().lockOn) break;
++            if (safe(false)) break;
++            drawLock();
++            drawLockInfo();
++        }
++        if (millis() - last > 5000) {
++            last = millis();
++            drawLockInfo();
++        }
++        delay(20);
++    }
++    s_unlocked = true;
++}
++
++void lockNow() { lockScreen(); }
++
++// Main menu hook: the first tick after boot locks a code-protected device; Back on the main menu
++// shows the lock screen. Returns true when the screen was used (the menu redraws).
++bool mainMenuEsc() {
++    static bool first = true;
++    if (first) {
++        first = false;
++        if (cfg().lockOn && !s_unlocked) {
++            lockScreen();
++            return true;
++        }
++    }
++    if (!check(EscPress)) return false;
++    lockScreen();
++    return true;
++}
++
++// Device: iPhone > Lock & Look
++void appLockLook() {
++    while (true) {
++        std::vector<Option> o;
++        o.push_back(Option("Lock now", []() { lockScreen(); }));
++        o.push_back(Option(String("Code lock: ") + (cfg().lockOn ? "ON" : "OFF"), []() {
++            if (cfg().lockOn) {
++                if (!safe(false)) return; // turning it off needs the code
++                cfg().lockOn = false;
++            } else {
++                String a, b;
++                if (!safe(true, &a)) return;
++                displayInfo("Again to confirm", true);
++                if (!safe(true, &b)) return;
++                if (a != b) return (void)displayError("Codes differ", true);
++                cfg().lockCode = a;
++                cfg().lockOn = true;
++            }
++            saveCfg();
++        }));
++        o.push_back(Option(String("Look: ") + (pixel() ? "Pixel" : "Stock Bruce"),
++                           []() { applyLook(pixel() ? "stock" : "pixel"); }));
++        o.push_back(Option("Back", []() {}));
++        options = o;
++        int r = loopOptions(options, MENU_TYPE_SUBMENU, "Lock & Look");
++        if (r < 0 || r == (int)o.size() - 1) return;
++    }
++}
++
++// ------------------------------------------------------------------ screen mirror (link worker)
++// {"t":"scr","id":N} -> ok {"w":320,"h":170,"b":"<base64 of Bruce's tft draw log>"} (same records the old WebUI
++// navigator used). Logging starts on the first request; the phone sees the screen from its next redraw.
++void screenMirror(uint32_t id) {
++    if (!tft.getLogging()) tft.setLogging(true);
++    static uint8_t *buf = nullptr;
++    const size_t cap = MAX_LOG_SIZE * MAX_LOG_ENTRIES + 64;
++    if (!buf) buf = (uint8_t *)ps_malloc(cap);
++    if (!buf) return (void)replyErr(id, "no_mem");
++    size_t n = 0;
++    tft.getBinLog(buf, n);
++    Doc r;
++    r["w"] = tftWidth;
++    r["h"] = tftHeight;
++    r["b"] = b64encode(buf, n);
++    replyOk(id, r);
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index 25200dbc..304ecce7 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -151,6 +151,9 @@ static void cfgToJson(JsonObject o) {
+     o["ble.name"] = bruceConfigPins.bleName;
+     o["portal.template"] = c.portalTemplate; // v0.6
+     o["beacon.listPresent"] = LittleFS.exists("/embedlink_ssids.txt"); // v0.6
++    o["look"] = c.look; // v0.11
++    o["lock.on"] = c.lockOn;
++    o["wheel.via"] = wheelVia();
+ }
+ 
+ // v0.6: Evil Portal reads this to auto-load the phone's chosen template without the on-screen picker.
+@@ -233,6 +236,28 @@ static void cfgSet(JsonDocument &d) {
+         setScreenOff(v | false); // not persisted: a reboot always brings the screen back
+         if (id) replyOk(id);
+         return;
++    } else if (k == "look") { // v0.11: stock | pixel (colours + list menu)
++        applyLook(v | "stock");
++        if (id) replyOk(id);
++        return;
++    } else if (k == "lock.code") { // v0.11: 4 digits, turns the code lock on
++        String s = v | "";
++        if (s.length() != 4 || s.toInt() < 0 || !isDigit(s[0]) || !isDigit(s[1]) || !isDigit(s[2]) || !isDigit(s[3]))
++            return (void)replyErr(id, "bad_args", "4 digits");
++        c.lockCode = s;
++        c.lockOn = true;
++    } else if (k == "lock.on") { // v0.11: the bonded phone may turn the code lock off (forgotten code)
++        bool on = v | false;
++        if (on && c.lockCode.length() != 4) return (void)replyErr(id, "bad_args", "set lock.code first");
++        c.lockOn = on;
++    } else if (k == "lock.open") { // v0.11: unlock the safe / lock screen from the phone
++        remoteUnlock();
++        if (id) replyOk(id);
++        return;
++    } else if (k == "wheel.via") { // v0.11: auto | cable | ble
++        setWheelVia(v | "auto");
++        if (id) replyOk(id);
++        return;
+     } else if (k == "knob.mode") {
+         if (id) replyOk(id); // accepted (iOS proposal 3); the device opens the mode from its own menu
+         return;
+@@ -255,7 +280,7 @@ static void hello(JsonDocument &d) {
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+     for (const char *c :
+-         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb"})
++         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb", "kbd", "scr", "lock", "look"})
+         caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+@@ -307,6 +332,10 @@ void dispatch(JsonDocument &d, const String &line) {
+         return;
+     }
+     if (t == "gps") return gpsFeed(d);
++    if (t == "hid") return hidMessage(d);       // v0.11 Phone Keyboard
++    if (t == "hid.run") return hidRun(d);
++    if (t == "hid.stop") return hidStop(d);
++    if (t == "scr") return screenMirror(id);    // v0.11 Screen tab
+     if (t == "sys") { // EmbedLink dev: system monitor snapshot (PROTOCOL proposals, "sys")
+         Doc r;
+         sysReport(r.to<JsonObject>(), d["tasks"] | true);
+diff --git a/src/modules/iphone/el_usb.cpp b/src/modules/iphone/el_usb.cpp
+index 5f845a7f..76899a7a 100644
+--- a/src/modules/iphone/el_usb.cpp
++++ b/src/modules/iphone/el_usb.cpp
+@@ -163,6 +163,7 @@ bool usbStart() {
+     if (!s_usbMtx) s_usbMtx = xSemaphoreCreateMutex();
+     USB.productName("EmbedLink");
+     USB.manufacturerName("EmbedLink");
++    usbAddMouse(); // v0.11: Scroll Wheel mouse next to MIDI
+     USB.usbPower(100); // iPhones refuse accessories that ask for more without a powered adapter
+     if (!USB.begin()) {
+         s_failed = true;
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 9e6b39c6..028d5636 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -10,7 +10,7 @@
+ #include <functional>
+ #include <vector>
+ 
+-#define EMBEDLINK_VERSION "0.7.1"
++#define EMBEDLINK_VERSION "0.11.0"
+ #define EMBEDLINK_PROTO 1
+ 
+ // iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
+@@ -31,7 +31,10 @@ struct Config {
+     String alarmSound = "siren";     // siren | voice | horn
+     String callName = "Mom";
+     String portalTemplate = "";
+-    bool usbBoot = false;            // v0.10: switch USB to the iPhone cable link at boot      // v0.6: active Evil Portal template file under /portals ("" = Bruce default)
++    bool usbBoot = false;            // v0.10: switch USB to the iPhone cable link at boot
++    String look = "stock";          // v0.11: stock | pixel
++    bool lockOn = false;             // v0.11: 4-digit safe code at boot / on the lock screen
++    String lockCode = "";
+ };
+ Config &cfg();
+ void saveCfg();
+@@ -191,6 +194,11 @@ int shellRun(const String &line, std::function<void(const String &)> out);
+ 
+ // ---------------------------------------------------------------- status
+ String screenName();
++// v0.11 look + lock (el_look.cpp)
++void drawMainList(int index); // list main menu renderer (UI thread)
++bool mainMenuEsc();           // main-menu hook: boot lock + Back = lock screen
++void applyLook(const String &look);
++
+ void setScreenName(const String &name);
+ 
+ } // namespace EL
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index f56294bf..2f52a853 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -32,6 +32,9 @@
+ #define EMBEDLINK_SCREEN_LOCKED() (EL::screenLocked())
+ // loopOptions() polling heartbeat (phone remote menus)
+ #define EMBEDLINK_MENU_TICK(opts, type, title, idx) EL::menuTick(opts, type, title, idx)
++// v0.11: main menu Back = lock screen (and the boot lock); list main-menu renderer
++#define EMBEDLINK_MAIN_ESC() (EL::mainMenuEsc())
++#define EMBEDLINK_MAIN_LIST(idx) EL::drawMainList(idx)
+ // A file picked on the iPhone is copied to LittleFS (fs/path are updated) and a
+ // temporarily resumed link is released, for features that open it later
+ // (Bad BLE / BadUSB open the payload after the HID stack is up).
+@@ -60,6 +63,8 @@
+ #define EMBEDLINK_WD_STATE(on, mode, count)
+ #define EMBEDLINK_SCREEN_LOCKED() false
+ #define EMBEDLINK_MENU_TICK(opts, type, title, idx)
++#define EMBEDLINK_MAIN_ESC() false
++#define EMBEDLINK_MAIN_LIST(idx)
+ #define EMBEDLINK_MATERIALIZE(fs, path)
+ #define EMBEDLINK_PORTAL_TEMPLATE() String("")
+ #define EMBEDLINK_PORTAL_SSID() String("")
+-- 
+2.56.1
+

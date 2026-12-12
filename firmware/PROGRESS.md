@@ -368,3 +368,18 @@ confirmed with the phone.
 - **Verify on hardware:** iPhone shows no "accessory uses too much power" (else try the USB 3 camera adapter
   with a charger in its Lightning port); app Home says "Connected · USB cable"; file transfer speed vs BLE;
   unplug → back to Bluetooth; USB cable at boot; BadUSB after cable link says reboot; screen-lock behaviour.
+
+## Session 13 (2026-12-12): v0.11 pixel release
+
+Done (on `embedlink-dev`, then promoted to `embedlink` for the v0.11.0 release):
+- `el_hid.cpp`: Phone Keyboard (USB HID keyboard + mouse for a computer, `hid` / `hid.run` / `hid.stop`, payloads via
+  Bruce's `key_input`), Scroll Wheel (knob → wheel, OK → double click) over the cable's USB mouse (added next to MIDI in
+  `usbStart`) or the link's BLE HID mouse (report ID 2 added to `HID_MAP`).
+- `el_look.cpp`: pixel look (`applyLook`), List main menu renderer, lock screen + 4-digit safe with open/shake
+  animations, boot lock, `scr` screen mirror (tft draw log, base64). iPhone menu: Phone Keyboard, Scroll Wheel,
+  Lock & Look. Config: `look`, `lockOn`, `lockCode`.
+- Touched upstream files (all `// EmbedLink:` hooks): `core/config.h` (MAIN_MENU_LIST), `core/config.cpp` (clamp),
+  `core/settings.cpp` (Menu Layout › List), `core/main_menu.cpp` (list renderer), `core/display.cpp` (main-menu Back
+  hook, no status bar over the list).
+- Verify on hardware: lock/safe flow and animation timing, list menu icons at 18 px, Phone Keyboard on a PC/Mac,
+  payload run + stop, Scroll Wheel over BLE (AssistiveTouch) and over the cable, Screen tab frame rate.

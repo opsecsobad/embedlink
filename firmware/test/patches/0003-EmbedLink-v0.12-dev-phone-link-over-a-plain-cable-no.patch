@@ -1,0 +1,675 @@
+From b5e54e300542cd9b71be9de51cbef9a0e4f4c4cf Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sun, 13 Dec 2026 00:02:14 +0100
+Subject: [PATCH 3/3] EmbedLink v0.12 (dev): phone link over a plain cable, no
+ adapter (T-Embed as USB host, Apple usbmux, config 3 via linker wrap)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../lilygo-t-embed-cc1101.ini                 |   2 +
+ src/modules/iphone/el_apps.cpp                |   2 +-
+ src/modules/iphone/el_internal.h              |   8 +-
+ src/modules/iphone/el_usb.cpp                 |   8 +-
+ src/modules/iphone/el_usbhost.cpp             | 534 +++++++++++++++---
+ 5 files changed, 464 insertions(+), 90 deletions(-)
+
+diff --git a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+index 6643a219..247ebd2b 100644
+--- a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
++++ b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+@@ -35,6 +35,8 @@ build_flags =
+ 	-Wl,--wrap=nimble_platform_mem_calloc
+ 	-Wl,--wrap=ble_buf_alloc
+ 	-Wl,--wrap=os_msys_init
++	; EmbedLink v0.12: pick the iPhone's usbmux configuration during USB host enumeration (el_usbhost.cpp)
++	-Wl,--wrap=usbh_dev_submit_ctrl_urb
+ 	; EmbedLink: stock BLE features share the phone link's stack (src/modules/iphone/el_share.cpp)
+ 	-Wl,--wrap=_ZN12NimBLEDevice4initERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE
+ 	-Wl,--wrap=_ZN12NimBLEDevice6deinitEb
+diff --git a/src/modules/iphone/el_apps.cpp b/src/modules/iphone/el_apps.cpp
+index 23974454..3c687351 100644
+--- a/src/modules/iphone/el_apps.cpp
++++ b/src/modules/iphone/el_apps.cpp
+@@ -536,7 +536,7 @@ void appPhoneLink() {
+             if (usbStart()) displaySuccess("Plug into the iPhone", true);
+             else displayError("USB busy: reboot first", true);
+         }));
+-        if (!usbStarted()) o.push_back(Option("iPhone cable test (no adapter)", []() { appUsbHostProbe(); }));
++        if (!usbStarted() || hostOn()) o.push_back(Option("iPhone cable (no adapter)", []() { appUsbHostProbe(); }));
+         o.push_back(Option(String("USB cable at boot: ") + (cfg().usbBoot ? "ON" : "OFF"), []() {
+             cfg().usbBoot = !cfg().usbBoot;
+             saveCfg();
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index f1ad9341..f0a62136 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -76,7 +76,13 @@ void helloFrom(uint8_t src);                   // hello handler: replies follow
+ void usbLinkLost();                            // el_usb.cpp: cable unplugged
+ bool usbMounted();                             // el_usb.cpp: enumerated by a USB host (iPhone)
+ bool usbWrite(const uint8_t *data, size_t len); // el_usb.cpp: as SysEx frames, blocks until queued
+-void usbTick();                                // el_usb.cpp: link worker, ~20 Hz
++void usbTick();
++// v0.12: same link over a plain cable, T-Embed as USB host + Apple usbmux (el_usbhost.cpp)
++bool hostOn();
++bool hostLinked();
++bool hostWrite(const uint8_t *data, size_t len);
++String hostState();
++bool hostStart();                                // el_usb.cpp: link worker, ~20 Hz
+ 
+ // el_proto.cpp
+ void dispatch(JsonDocument &doc, const String &line); // quick, called from the link worker
+diff --git a/src/modules/iphone/el_usb.cpp b/src/modules/iphone/el_usb.cpp
+index 76899a7a..602be86d 100644
+--- a/src/modules/iphone/el_usb.cpp
++++ b/src/modules/iphone/el_usb.cpp
+@@ -128,6 +128,7 @@ static bool writeAll(const uint8_t *p, size_t n) {
+ }
+ 
+ bool usbWrite(const uint8_t *data, size_t len) {
++    if (hostOn()) return hostWrite(data, len); // v0.12: no-adapter cable
+     if (!s_started) return false;
+     uint8_t f[sizeof(HDR) + EL_USB_FRAME + EL_USB_FRAME / 7 + 2];
+     while (len) {
+@@ -150,8 +151,8 @@ bool usbWrite(const uint8_t *data, size_t len) {
+ }
+ 
+ // ------------------------------------------------------------------ lifecycle
+-bool usbMounted() { return s_started && tud_mounted(); }
+-bool usbStarted() { return s_started; }
++bool usbMounted() { return hostOn() ? hostLinked() : s_started && tud_mounted(); }
++bool usbStarted() { return s_started || hostOn(); }
+ 
+ bool usbStart() {
+     if (s_started) return true;
+@@ -177,7 +178,7 @@ bool usbStart() {
+ 
+ // Link worker, every pass (~20 Hz): unplug detection and the charger input limit.
+ void usbTick() {
+-    if (!s_started) return;
++    if (!s_started) return; // host mode (v0.12) reports a lost link itself
+     bool m = tud_mounted();
+     if (m && !s_wasMounted) {
+         s_mountedAt = millis();
+@@ -198,6 +199,7 @@ void usbTick() {
+ }
+ 
+ String usbState() {
++    if (hostOn()) return hostState();
+     if (s_failed) return "USB busy: reboot first";
+     if (!s_started) return "off";
+     if (usbLinked()) return "iPhone linked";
+diff --git a/src/modules/iphone/el_usbhost.cpp b/src/modules/iphone/el_usbhost.cpp
+index 744ae8e7..6ae19c80 100644
+--- a/src/modules/iphone/el_usbhost.cpp
++++ b/src/modules/iphone/el_usbhost.cpp
+@@ -1,7 +1,14 @@
+-// EmbedLink experiment: the T-Embed as USB *host* for an iPhone on a plain Lightning <-> USB-C cable (no camera
+-// adapter). Step 1 only probes: 5 V out through the charger's OTG boost, USB host stack up, and what the iPhone
+-// reports (configurations, interfaces; Apple's usbmux interface is class 0xFF/0xFE/0x02). Ends with a reboot,
+-// because the USB port can't go back to serial without one.
++// EmbedLink v0.12 (dev): the phone link over a plain Lightning/USB-C <-> USB-C cable, no camera adapter.
++//
++// The T-Embed becomes the USB *host* (5 V out through the BQ25896 OTG boost) and the iPhone the device, exactly
++// like an iPhone plugged into a Mac. Apple's usbmux interface (class FF/FE/02, configuration 3) carries TCP-like
++// connections to ports on the phone's loopback: the EmbedLink app listens on 127.0.0.1:EL_MUX_PORT and the
++// JSON Lines stream travels as is (PROTOCOL.md "USB cable without an adapter").
++//
++// ESP-IDF's USB host library always picks configuration 1 (the enumeration filter is compiled out of the
++// precompiled libs), so __wrap_usbh_dev_submit_ctrl_urb rewrites the two enumeration requests that choose it
++// (GET_DESCRIPTOR config index 0 and SET_CONFIGURATION 1) for Apple devices. Linker flag in the board .ini.
++// The usbmux framing follows libimobiledevice's usbmuxd (device.c), which is the reference implementation.
+ #ifdef EMBEDLINK
+ #pragma GCC optimize("Os")
+ #include "el_apps.h"
+@@ -15,110 +22,467 @@
+ #define EL_HAS_HOST 1
+ #endif
+ 
++#ifdef EL_HAS_HOST
++// ---- private IDF types/functions (components/usb/private_include, IDF v5.5)
++struct el_urb_t {
++    void *tqe_next, **tqe_prev; // TAILQ_ENTRY
++    void *hcd_ptr;
++    uint32_t hcd_var;
++    void *usb_host_client;
++    bool usb_host_inflight;
++    usb_transfer_t transfer;
++};
++static volatile uint8_t s_wantCfg = 0; // non-zero while we wait for an iPhone to enumerate
++extern "C" esp_err_t usbh_dev_get_desc(usb_device_handle_t dev_hdl, const usb_device_desc_t **dev_desc_ret);
++extern "C" esp_err_t __real_usbh_dev_submit_ctrl_urb(usb_device_handle_t dev_hdl, el_urb_t *urb);
++extern "C" esp_err_t __wrap_usbh_dev_submit_ctrl_urb(usb_device_handle_t dev_hdl, el_urb_t *urb) {
++    uint8_t want = s_wantCfg;
++    if (want && urb) {
++        usb_setup_packet_t *s = (usb_setup_packet_t *)urb->transfer.data_buffer;
++        const usb_device_desc_t *dd = nullptr;
++        if (usbh_dev_get_desc(dev_hdl, &dd) == ESP_OK && dd && dd->bLength && dd->idVendor == 0x05AC &&
++            dd->bNumConfigurations >= want) {
++            if (s->bmRequestType == 0x80 && s->bRequest == 0x06 && s->wValue == 0x0200)
++                s->wValue = 0x0200 | (want - 1); // config descriptor by index
++            else if (s->bmRequestType == 0x00 && s->bRequest == 0x09 && s->wValue == 1) s->wValue = want;
++        }
++    }
++    return __real_usbh_dev_submit_ctrl_urb(dev_hdl, urb);
++}
++#endif
++
+ namespace EL {
+ #ifdef EL_HAS_HOST
++static const uint16_t EL_MUX_PORT = 62790;   // the app's listener on the iPhone's 127.0.0.1
++static const uint16_t LOCKDOWN_PORT = 62078; // always open on iPhones: tells "usbmux works" from "app missing"
++static const size_t XFER = 2048;             // per bulk transfer (internal DMA RAM, multiple of 64)
++static const size_t MUXHDR = 16, TCPHDR = 20;
++
++enum : uint8_t { TH_FIN = 1, TH_SYN = 2, TH_RST = 4, TH_PSH = 8, TH_ACK = 0x10 };
++enum MuxState : uint8_t { M_OFF, M_WAIT, M_FOUND, M_VERSION, M_READY, M_CONNECTING, M_CONNECTED, M_FAIL };
++
++static volatile bool s_on = false;
++static volatile MuxState s_state = M_OFF;
++static String s_info = "", s_err = "", s_devMsg = "";
++static volatile int8_t s_lockdown = -1; // -1 unknown, 0 refused, 1 open
++static usb_host_client_handle_t s_client = nullptr;
+ static volatile uint8_t s_newAddr = 0;
+ static volatile bool s_gone = false;
+-static usb_host_client_handle_t s_client = nullptr;
+-static volatile bool s_run = false;
++static usb_device_handle_t s_dev = nullptr;
++static uint8_t s_ifc = 0, s_epIn = 0, s_epOut = 0;
++static usb_transfer_t *s_in = nullptr, *s_out = nullptr;
++static SemaphoreHandle_t s_outDone = nullptr, s_txMtx = nullptr;
++static TaskHandle_t s_muxTask = nullptr;
++static uint8_t *s_rx = nullptr; // reassembly (PSRAM)
++static volatile size_t s_rxLen = 0;
++static const size_t RXCAP = 72 * 1024;
++static volatile bool s_rxPending = false;
+ 
+-static void libTask(void *) {
+-    while (s_run) {
+-        uint32_t f = 0;
+-        usb_host_lib_handle_events(pdMS_TO_TICKS(100), &f);
++// mux + "TCP" state (one connection at a time)
++static uint8_t s_ver = 0;
++static uint16_t s_mtx = 0, s_mrx = 0xFFFF;
++static uint16_t s_sport = 0, s_dport = 0;
++static volatile uint32_t s_seq = 0, s_peerAck = 0, s_peerWin = 0;
++static uint32_t s_ack = 0;
++static uint32_t s_lastTry = 0;
++static uint16_t s_nextSport = 1;
++static uint32_t s_rxTotal = 0, s_txTotal = 0;
++
++static void put16(uint8_t *p, uint16_t v) { p[0] = v >> 8, p[1] = v; }
++static void put32(uint8_t *p, uint32_t v) { p[0] = v >> 24, p[1] = v >> 16, p[2] = v >> 8, p[3] = v; }
++static uint16_t get16(const uint8_t *p) { return (p[0] << 8) | p[1]; }
++static uint32_t get32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
++
++static void outCb(usb_transfer_t *) { xSemaphoreGive(s_outDone); }
++static void inCb(usb_transfer_t *t) {
++    if (t->status == USB_TRANSFER_STATUS_COMPLETED && t->actual_num_bytes && s_rx) {
++        size_t n = t->actual_num_bytes;
++        if (s_rxLen + n > RXCAP) s_rxLen = 0; // garbage: resync
++        memcpy(s_rx + s_rxLen, t->data_buffer, n);
++        s_rxLen += n;
+     }
+-    vTaskDelete(nullptr);
++    s_rxPending = false;
++    if (s_muxTask) xTaskNotifyGive(s_muxTask);
+ }
++static void submitIn() {
++    if (!s_in || s_rxPending || s_gone || !s_dev) return;
++    s_in->num_bytes = XFER;
++    s_rxPending = true;
++    if (usb_host_transfer_submit(s_in) != ESP_OK) s_rxPending = false;
++}
++
++// One mux packet: header (8 bytes before the version exchange, 16 after) + optional TCP header + payload.
++static bool sendPacket(uint32_t proto, const uint8_t *th, const uint8_t *data, size_t len) {
++    if (!s_out || !s_dev || s_gone) return false;
++    xSemaphoreTake(s_txMtx, portMAX_DELAY);
++    size_t hl = s_ver >= 2 ? MUXHDR : 8, tl = th ? TCPHDR : 0, total = hl + tl + len;
++    if (total > XFER) {
++        xSemaphoreGive(s_txMtx);
++        return false;
++    }
++    uint8_t *b = s_out->data_buffer;
++    put32(b, proto);
++    put32(b + 4, total);
++    if (s_ver >= 2) {
++        put32(b + 8, 0xFEEDFACE);
++        if (proto == 2) s_mtx = 0, s_mrx = 0xFFFF;
++        put16(b + 12, s_mtx++);
++        put16(b + 14, s_mrx);
++    }
++    if (th) memcpy(b + hl, th, tl);
++    if (len) memcpy(b + hl + tl, data, len);
++    s_out->num_bytes = total;
++    s_out->flags = USB_TRANSFER_FLAG_ZERO_PACK;
++    xSemaphoreTake(s_outDone, 0);
++    bool ok = usb_host_transfer_submit(s_out) == ESP_OK && xSemaphoreTake(s_outDone, pdMS_TO_TICKS(1500)) == pdTRUE &&
++              s_out->status == USB_TRANSFER_STATUS_COMPLETED;
++    xSemaphoreGive(s_txMtx);
++    return ok;
++}
++static bool sendTcp(uint8_t flags, const uint8_t *data, size_t len, uint32_t seq) {
++    uint8_t th[TCPHDR] = {};
++    put16(th, s_sport);
++    put16(th + 2, s_dport);
++    put32(th + 4, seq);
++    put32(th + 8, s_ack);
++    th[12] = (TCPHDR / 4) << 4;
++    th[13] = flags;
++    put16(th + 14, (128 * 1024) >> 8); // our window, in units of 256 like usbmuxd
++    return sendPacket(6, th, data, len);
++}
++static bool sendCtl(uint8_t flags) { return sendTcp(flags, nullptr, 0, s_seq); }
++static void connectTo(uint16_t port) {
++    s_sport = s_nextSport++;
++    if (!s_nextSport) s_nextSport = 1;
++    s_dport = port;
++    s_seq = s_ack = s_peerAck = 0;
++    s_peerWin = 0;
++    s_state = M_CONNECTING;
++    s_lastTry = millis();
++    sendCtl(TH_SYN);
++}
++static void dropConn(bool tell) {
++    bool was = s_state == M_CONNECTED;
++    if (s_state == M_CONNECTING || s_state == M_CONNECTED) s_state = M_READY;
++    s_lastTry = millis();
++    if (was && tell) usbLinkLost();
++}
++
++static void onTcp(const uint8_t *th, const uint8_t *pl, size_t n) {
++    uint16_t from = get16(th), to = get16(th + 2);
++    uint8_t flags = th[13];
++    if (from != s_dport || to != s_sport || (s_state != M_CONNECTING && s_state != M_CONNECTED)) return;
++    uint32_t seq = get32(th + 4);
++    s_peerAck = get32(th + 8);
++    s_peerWin = (uint32_t)get16(th + 14) << 8;
++    if (s_state == M_CONNECTING) {
++        if (flags == (TH_SYN | TH_ACK)) {
++            s_seq = s_seq + 1;
++            s_ack = seq + 1;
++            sendCtl(TH_ACK);
++            if (s_dport == LOCKDOWN_PORT) { // probe only: usbmux works on this phone
++                s_lockdown = 1;
++                sendCtl(TH_RST);
++                dropConn(false);
++                s_lastTry = 0;
++                return;
++            }
++            s_state = M_CONNECTED;
++            Serial.println("[EmbedLink] iPhone app connected over the cable (usbmux)");
++        } else {
++            if (s_dport == LOCKDOWN_PORT) s_lockdown = 0;
++            dropConn(false);
++        }
++        return;
++    }
++    if (flags & (TH_RST | TH_FIN)) {
++        if (flags & TH_FIN) {
++            s_ack = seq + n + 1;
++            sendCtl(TH_RST);
++        }
++        dropConn(true);
++        return;
++    }
++    if (n) {
++        if (seq == s_ack) {
++            s_ack += n;
++            s_rxTotal += n;
++            usbFeed(pl, n);
++        }
++        sendCtl(TH_ACK); // the phone likes prompt ACKs (usbmuxd)
++    }
++}
++
++static void onPacket(const uint8_t *p, size_t n) {
++    uint32_t proto = get32(p);
++    size_t hl = s_ver >= 2 ? MUXHDR : 8;
++    if (n < hl) return;
++    if (s_ver >= 2) s_mrx = get16(p + 14);
++    if (proto == 0 && s_state == M_VERSION && n >= hl + 12) {
++        uint32_t major = get32(p + hl);
++        if (major != 1 && major != 2) {
++            s_err = "unknown usbmux version " + String(major);
++            s_state = M_FAIL;
++            return;
++        }
++        s_ver = major;
++        if (s_ver >= 2) sendPacket(2, nullptr, (const uint8_t *)"\x07", 1);
++        s_state = M_READY;
++        s_lastTry = 0;
++        s_info += ", usbmux v" + String(major);
++    } else if (proto == 1 && n > hl + 1) { // device log/error text
++        String m;
++        for (size_t i = hl + 1; i < n && m.length() < 60; i++) m += (char)p[i];
++        s_devMsg = m;
++        Serial.println("[EmbedLink] iPhone says: " + m);
++    } else if (proto == 6 && n >= hl + TCPHDR) {
++        onTcp(p + hl, p + hl + TCPHDR, n - hl - TCPHDR);
++    }
++}
++
++static void parseRx() {
++    if (s_rxPending == false) { // the IN callback doesn't touch the buffer until the next submit
++        size_t off = 0, have = s_rxLen;
++        while (have - off >= 8) {
++            uint32_t len = get32(s_rx + off + 4);
++            if (len < 8 || len > RXCAP) { // lost sync
++                off = have;
++                break;
++            }
++            if (have - off < len) break;
++            onPacket(s_rx + off, len);
++            off += len;
++        }
++        if (off) {
++            memmove(s_rx, s_rx + off, have - off);
++            s_rxLen = have - off;
++        }
++    }
++}
++
+ static void clientCb(const usb_host_client_event_msg_t *m, void *) {
+     if (m->event == USB_HOST_CLIENT_EVENT_NEW_DEV) s_newAddr = m->new_dev.address;
+     else if (m->event == USB_HOST_CLIENT_EVENT_DEV_GONE) s_gone = true;
++    if (s_muxTask) xTaskNotifyGive(s_muxTask);
+ }
++
++static void closeDev() {
++    bool was = s_state == M_CONNECTED;
++    if (s_dev) {
++        if (s_rxPending) {
++            usb_host_endpoint_halt(s_dev, s_epIn);
++            usb_host_endpoint_flush(s_dev, s_epIn);
++            uint32_t t0 = millis();
++            while (s_rxPending && millis() - t0 < 300) delay(5);
++        }
++        usb_host_interface_release(s_client, s_dev, s_ifc);
++        usb_host_device_close(s_client, s_dev);
++    }
++    s_dev = nullptr;
++    s_rxPending = false;
++    s_rxLen = 0;
++    s_ver = 0;
++    s_lockdown = -1;
++    s_state = s_on ? M_WAIT : M_OFF;
++    s_wantCfg = 3;
++    if (was) usbLinkLost();
++}
++
++static bool openDev(uint8_t addr) {
++    s_wantCfg = 0;
++    if (usb_host_device_open(s_client, addr, &s_dev) != ESP_OK) {
++        s_dev = nullptr;
++        s_err = "couldn't open the iPhone";
++        return false;
++    }
++    const usb_device_desc_t *dd;
++    usb_host_get_device_descriptor(s_dev, &dd);
++    const usb_config_desc_t *cd = nullptr;
++    usb_host_get_active_config_descriptor(s_dev, &cd);
++    char b[48];
++    snprintf(b, sizeof b, "%04X:%04X cfg %d", dd->idVendor, dd->idProduct, cd ? cd->bConfigurationValue : 0);
++    s_info = b;
++    if (!cd) return s_err = "no configuration", false;
++    const uint8_t *p = (const uint8_t *)cd;
++    int n = cd->wTotalLength, i = 0;
++    bool inMux = false;
++    s_epIn = s_epOut = 0;
++    while (i + 1 < n && p[i] >= 2) {
++        if (p[i + 1] == 4 && i + 8 < n) {
++            inMux = p[i + 5] == 0xFF && p[i + 6] == 0xFE && p[i + 7] == 0x02;
++            if (inMux) s_ifc = p[i + 2];
++        } else if (p[i + 1] == 5 && inMux && i + 6 < n && (p[i + 3] & 3) == 2) {
++            if (p[i + 2] & 0x80) s_epIn = p[i + 2];
++            else s_epOut = p[i + 2];
++        }
++        i += p[i];
++    }
++    if (!s_epIn || !s_epOut) return s_err = "no usbmux in " + s_info, false;
++    if (usb_host_interface_claim(s_client, s_dev, s_ifc, 0) != ESP_OK) return s_err = "couldn't claim usbmux", false;
++    s_in->device_handle = s_out->device_handle = s_dev;
++    s_in->bEndpointAddress = s_epIn;
++    s_out->bEndpointAddress = s_epOut;
++    s_in->timeout_ms = s_out->timeout_ms = 0;
++    s_state = M_VERSION;
++    s_ver = 0;
++    submitIn();
++    uint8_t vh[12] = {};
++    put32(vh, 2);
++    sendPacket(0, nullptr, vh, sizeof vh); // usbmuxd: version 2.0 request, 8-byte header
++    return true;
++}
++
++static void muxTask(void *) {
++    uint32_t versionAt = 0;
++    for (;;) {
++        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
++        if (s_gone) {
++            s_gone = false;
++            closeDev();
++            s_info = "iPhone unplugged";
++        }
++        if (s_newAddr && !s_dev) {
++            uint8_t a = s_newAddr;
++            s_newAddr = 0;
++            s_err = "";
++            s_devMsg = "";
++            s_state = M_FOUND;
++            if (!openDev(a)) {
++                Serial.println("[EmbedLink] usbmux: " + s_err);
++                s_state = M_FAIL;
++            } else versionAt = millis();
++        }
++        if (s_dev && s_state != M_FAIL) {
++            parseRx();
++            submitIn();
++            if (s_state == M_VERSION && millis() - versionAt > 3000) {
++                s_err = "the iPhone didn't answer usbmux";
++                s_state = M_FAIL;
++            }
++            // Probe lockdown once, then keep knocking on the app's port every 2 s until it listens.
++            if (s_state == M_READY && millis() - s_lastTry > (s_lockdown < 0 ? 200u : 2000u))
++                connectTo(s_lockdown < 0 ? LOCKDOWN_PORT : EL_MUX_PORT);
++            if (s_state == M_CONNECTING && millis() - s_lastTry > 3000) {
++                if (s_dport == LOCKDOWN_PORT) s_lockdown = 0;
++                dropConn(false);
++            }
++        }
++    }
++}
++
++// Transfer callbacks run inside usb_host_client_handle_events: keep it in its own task, so muxTask can block on
++// an OUT transfer.
+ static void clientTask(void *) {
+-    while (s_run) usb_host_client_handle_events(s_client, pdMS_TO_TICKS(100));
+-    vTaskDelete(nullptr);
++    for (;;) usb_host_client_handle_events(s_client, portMAX_DELAY);
+ }
+ 
+-static int s_line = 0;
+-static void out(const String &s, uint16_t c = TFT_WHITE) {
+-    tft.setTextSize(1);
+-    tft.setTextColor(c, bruceConfig.bgColor);
+-    tft.drawString(s.substring(0, 52), 6, 28 + s_line * 10, 1);
+-    Serial.println(s);
+-    s_line++;
++static void libTask(void *) {
++    for (;;) {
++        uint32_t f = 0;
++        usb_host_lib_handle_events(portMAX_DELAY, &f);
++    }
+ }
+ 
+-void appUsbHostProbe() {
+-    if (usbStarted()) return (void)displayError("USB cable link is on: reboot first", true);
+-    drawMainBorderWithTitle("iPhone cable test");
+-    out("1. Turning on 5V out on USB-C...", EL_COLOR);
+-    hal_pmic_enable_otg();
+-    delay(300);
++bool hostOn() { return s_on; }
++bool hostLinked() { return s_state == M_CONNECTED; }
++bool hostWrite(const uint8_t *data, size_t len) {
++    if (s_state != M_CONNECTED) return false;
++    const size_t max = XFER - MUXHDR - TCPHDR;
++    while (len) {
++        size_t k = len < max ? len : max;
++        uint32_t t0 = millis(); // respect the phone's receive window
++        while (s_peerWin && s_seq - s_peerAck + k > s_peerWin && s_state == M_CONNECTED && millis() - t0 < 2000) delay(2);
++        if (s_state != M_CONNECTED || !sendTcp(TH_ACK | TH_PSH, data, k, s_seq)) return false;
++        s_seq = s_seq + k;
++        s_txTotal += k;
++        data += k, len -= k;
++    }
++    return true;
++}
++String hostState() {
++    switch (s_state) {
++        case M_WAIT: return "plug in the iPhone";
++        case M_FOUND:
++        case M_VERSION: return "iPhone found, starting usbmux";
++        case M_READY:
++        case M_CONNECTING: return s_lockdown == 0 ? "iPhone refuses usbmux" : "open the EmbedLink app";
++        case M_CONNECTED: return "iPhone linked (no adapter)";
++        case M_FAIL: return "error: " + s_err;
++        default: return "off";
++    }
++}
++
++bool hostStart() {
++    if (s_on) return true;
++    if (usbStarted()) return false; // the port is already a USB device until a reboot
++    s_rx = (uint8_t *)ps_malloc(RXCAP);
++    if (!s_rx) return s_err = "no PSRAM", false;
++    hal_pmic_enable_otg(); // 5 V out on USB-C: the iPhone needs bus power to talk
++    delay(200);
+     usb_host_config_t hc = {};
+     hc.skip_phy_setup = false;
+     hc.intr_flags = ESP_INTR_FLAG_LEVEL1;
+-    esp_err_t e = usb_host_install(&hc);
+-    if (e != ESP_OK) {
+-        out("USB host failed to start: " + String(esp_err_to_name(e)), TFT_RED);
+-    } else {
+-        s_run = true;
+-        xTaskCreatePinnedToCore(libTask, "elUsbHost", 4096, nullptr, 2, nullptr, 0);
+-        usb_host_client_config_t cc = {};
+-        cc.is_synchronous = false;
+-        cc.max_num_event_msg = 5;
+-        cc.async.client_event_callback = clientCb;
+-        usb_host_client_register(&cc, &s_client);
+-        xTaskCreatePinnedToCore(clientTask, "elUsbCli", 4096, nullptr, 2, nullptr, 0);
+-        out("2. Host ready. Plug in the iPhone now.", EL_COLOR);
+-        out("   (Back = stop and reboot)", TFT_DARKGREY);
+-        uint32_t t0 = millis();
+-        while (!s_newAddr && !check(EscPress)) {
+-            if (millis() - t0 > 60000) break;
+-            delay(50);
+-        }
+-        if (s_newAddr) {
+-            usb_device_handle_t dev;
+-            if (usb_host_device_open(s_client, s_newAddr, &dev) == ESP_OK) {
+-                const usb_device_desc_t *dd;
+-                usb_host_get_device_descriptor(dev, &dd);
+-                char b[64];
+-                snprintf(b, sizeof b, "3. Found %04X:%04X, %d configs%s", dd->idVendor, dd->idProduct,
+-                         dd->bNumConfigurations, dd->idVendor == 0x05AC ? " (Apple)" : "");
+-                out(b, dd->idVendor == 0x05AC ? TFT_GREEN : TFT_YELLOW);
+-                bool mux = false;
+-                for (int ci = 1; ci <= dd->bNumConfigurations && ci <= 6; ci++) {
+-                    const usb_config_desc_t *cd = nullptr;
+-                    if (usb_host_get_config_desc(s_client, dev, ci, &cd) != ESP_OK || !cd) {
+-                        out("   config " + String(ci) + ": unreadable", TFT_RED);
+-                        continue;
+-                    }
+-                    String l = "   cfg " + String(ci) + ":";
+-                    const uint8_t *p = (const uint8_t *)cd;
+-                    int n = cd->wTotalLength, i = 0;
+-                    while (i + 1 < n && p[i] >= 2) {
+-                        if (p[i + 1] == 4 && i + 8 < n) { // interface descriptor
+-                            char x[16];
+-                            snprintf(x, sizeof x, " %02X/%02X/%02X", p[i + 5], p[i + 6], p[i + 7]);
+-                            l += x;
+-                            if (p[i + 5] == 0xFF && p[i + 6] == 0xFE && p[i + 7] == 0x02) mux = true;
+-                        }
+-                        i += p[i];
+-                    }
+-                    out(l, TFT_LIGHTGREY);
+-                    usb_host_free_config_desc(cd);
+-                }
+-                out(mux ? "4. usbmux found: this route can work!" : "4. no usbmux interface seen", mux ? TFT_GREEN : TFT_RED);
+-                usb_host_device_close(s_client, dev);
+-            } else out("3. Device seen but couldn't open it", TFT_RED);
+-        } else {
+-            out("3. Nothing showed up (no power or no data?)", TFT_RED);
++    if (usb_host_install(&hc) != ESP_OK) return s_err = "USB host failed", false;
++    s_outDone = xSemaphoreCreateBinary();
++    s_txMtx = xSemaphoreCreateMutex();
++    usb_host_transfer_alloc(XFER, 0, &s_in);
++    usb_host_transfer_alloc(XFER, 0, &s_out);
++    if (!s_in || !s_out) return s_err = "no memory for USB", false;
++    s_in->callback = inCb;
++    s_out->callback = outCb;
++    s_wantCfg = 3;
++    usb_host_client_config_t cc = {};
++    cc.is_synchronous = false;
++    cc.max_num_event_msg = 5;
++    cc.async.client_event_callback = clientCb;
++    usb_host_client_register(&cc, &s_client);
++    s_on = true;
++    s_state = M_WAIT;
++    xTaskCreatePinnedToCore(libTask, "elUsbHost", 3072, nullptr, 3, nullptr, 0);
++    xTaskCreatePinnedToCore(clientTask, "elUsbCli", 3072, nullptr, 4, nullptr, 0);
++    xTaskCreatePinnedToCore(muxTask, "elUsbMux", 4096, nullptr, 3, &s_muxTask, 0);
++    Serial.println("[EmbedLink] USB host for the iPhone cable (no adapter); serial is gone until reboot");
++    return true;
++}
++
++// Phone Link › "iPhone cable (no adapter)": status screen. The host mode stays on after Back, until a reboot.
++void appUsbHostProbe() {
++    if (usbStarted() && !s_on) return (void)displayError("USB cable link (adapter) is on: reboot first", true);
++    if (!hostStart()) return (void)displayError(s_err.length() ? s_err : String("Couldn't start USB host"), true);
++    String last;
++    uint32_t t = 0;
++    while (!check(EscPress) && !check(SelPress)) {
++        if (millis() - t > 300) {
++            t = millis();
++            String now = hostState() + s_info + s_devMsg + String(s_lockdown) + String(s_rxTotal) + String(s_txTotal);
++            if (now != last) {
++                last = now;
++                drawMainBorderWithTitle("iPhone cable");
++                tft.setTextSize(1);
++                auto line = [](int y, const String &s, uint16_t c) {
++                    tft.setTextColor(c, bruceConfig.bgColor);
++                    tft.drawString(s.substring(0, 50), 10, y, 1);
++                };
++                line(34, hostState(), s_state == M_CONNECTED ? TFT_GREEN : s_state == M_FAIL ? TFT_RED : EL_COLOR);
++                line(50, "Device: " + (s_info.length() ? s_info : String("-")), TFT_LIGHTGREY);
++                line(62, String("usbmux: ") + (s_lockdown == 1 ? "works" : s_lockdown == 0 ? "refused" : "-"), TFT_LIGHTGREY);
++                line(74, "App port " + String(EL_MUX_PORT) + ": " + (s_state == M_CONNECTED ? "connected" : "waiting"),
++                     TFT_LIGHTGREY);
++                line(86, "Bytes in/out: " + String(s_rxTotal) + " / " + String(s_txTotal), TFT_LIGHTGREY);
++                if (s_devMsg.length()) line(98, "iPhone: " + s_devMsg, TFT_YELLOW);
++                line(118, "The T-Embed powers the iPhone: watch its battery.", TFT_DARKGREY);
++                line(130, "Back = keep running. Reboot to turn off.", TFT_DARKGREY);
++            }
+         }
++        delay(30);
+     }
+-    out("Take a photo of this screen. Press to reboot.", TFT_YELLOW);
+-    while (!check(SelPress) && !check(EscPress)) delay(30);
+-    hal_pmic_disable_otg();
+-    esp_restart();
+ }
+ #else
++bool hostOn() { return false; }
++bool hostLinked() { return false; }
++bool hostWrite(const uint8_t *, size_t) { return false; }
++String hostState() { return "not supported"; }
++bool hostStart() { return false; }
+ void appUsbHostProbe() { displayError("No USB host on this build", true); }
+ #endif
+ } // namespace EL
+-- 
+2.56.1
+

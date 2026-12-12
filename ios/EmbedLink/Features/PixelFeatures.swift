@@ -531,16 +531,7 @@ struct ScreenView: View {
 
     var body: some View {
         Page(title: "Screen") {
-            if !model.screenOnCable {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Cable only").font(Pix.font(20, .semibold)).foregroundStyle(Pix.cream)
-                    Text("Plug the T-Embed into the iPhone: USB-C cable, or Apple's Lightning to USB Camera Adapter. Then turn on iPhone > Phone Link > USB cable link on the T-Embed.")
-                        .font(Pix.font(15)).foregroundStyle(Pix.haze)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Pix.dusk, in: PixelFrame(step: 3))
-            } else {
+            VStack(alignment: .leading, spacing: 12) {
                 screen
                 HStack(spacing: 8) {
                     Button("Back") { model.screenPress("esc") }.buttonStyle(KeyStyle())
@@ -548,7 +539,7 @@ struct ScreenView: View {
                     Button("OK") { model.screenPress("sel") }.buttonStyle(KeyStyle())
                     Button("▶") { model.screenPress("next") }.buttonStyle(KeyStyle())
                 }
-                Text(model.screenError ?? String(format: "%.1f frames a second over the cable", model.screenFPS))
+                Text(model.screenError ?? String(format: "%.1f updates a second over %@ (only when the screen changes)", model.screenFPS, model.screenOnCable ? "the cable" : "Bluetooth"))
                     .font(Pix.font(12)).foregroundStyle(model.screenError == nil ? Pix.haze : Pix.rose)
             }
         }

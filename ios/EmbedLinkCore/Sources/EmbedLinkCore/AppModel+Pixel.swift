@@ -174,39 +174,51 @@ extension AppModel {
         Task { _ = try? await link.shell("menurun iPhone|Scroll Wheel", timeout: 8) { _ in } }
     }
 
-    // MARK: Screen tab (cable only)
+    // MARK: Screen tab
 
     public var screenOnCable: Bool { linkMedium == .usb }
 
+    /// Polls the device screen: `scr` with the last CRC (unchanged → tiny reply), then the base64 log in slices.
     public func startScreen() {
         guard tasks["screen"] == nil else { return }
         tasks["screen"] = Task { @MainActor [weak self] in
             var frames = 0
             var since = Date()
+            var crc = 0
             while !Task.isCancelled {
                 guard let self else { return }
-                if self.isConnected, self.screenOnCable, let link = self.link {
-                    do {
-                        let r = try await link.request(Message("scr", id: link.makeID()), timeout: 4)
-                        if let b = r.string("b"), let f = ScreenMirror.render(base64: b, width: r.int("w") ?? 320, height: r.int("h") ?? 170) {
+                guard self.isConnected, let link = self.link else {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    continue
+                }
+                do {
+                    let first = try await link.request(Message("scr", id: link.makeID(), ["off": .int(0), "crc": .int(crc)]), timeout: 4)
+                    if first.bool("same") != true {
+                        var b64 = first.string("b") ?? ""
+                        let total = first.int("n") ?? b64.count
+                        while b64.count < total, !Task.isCancelled {
+                            let r = try await link.request(Message("scr", id: link.makeID(), ["off": .int(b64.count)]), timeout: 4)
+                            guard let part = r.string("b"), !part.isEmpty else { break }
+                            b64 += part
+                        }
+                        if let f = ScreenMirror.render(base64: b64, width: first.int("w") ?? 320, height: first.int("h") ?? 170) {
                             self.screenFrame = f
-                            self.screenError = nil
+                            crc = first.int("crc") ?? 0
                             frames += 1
                         }
-                    } catch LinkError.remote(let code, _) where code == "unknown_type" {
-                        self.screenError = "Update the T-Embed firmware to see its screen"
-                    } catch {
-                        self.screenError = "\(error)"
                     }
-                    if Date().timeIntervalSince(since) > 2 {
-                        self.screenFPS = Double(frames) / Date().timeIntervalSince(since)
-                        frames = 0
-                        since = Date()
-                    }
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-                } else {
-                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    self.screenError = nil
+                } catch LinkError.remote(let code, _) where code == "unknown_type" {
+                    self.screenError = "Update the T-Embed firmware to see its screen"
+                } catch {
+                    self.screenError = "\(error)"
                 }
+                if Date().timeIntervalSince(since) > 2 {
+                    self.screenFPS = Double(frames) / Date().timeIntervalSince(since)
+                    frames = 0
+                    since = Date()
+                }
+                try? await Task.sleep(nanoseconds: self.screenOnCable ? 120_000_000 : 350_000_000)
             }
         }
     }

@@ -1,0 +1,268 @@
+From c6a366f8efe7794e59409d2b923248019a0df36c Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sat, 12 Dec 2026 23:16:10 +0100
+Subject: [PATCH 2/2] EmbedLink v0.11.1 (dev): screen mirror in slices with CRC
+ (fits 4 KB lines, works over BLE), iPhone cable test (T-Embed as USB host)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/modules/iphone/el_apps.cpp    |   1 +
+ src/modules/iphone/el_apps.h      |   1 +
+ src/modules/iphone/el_internal.h  |   2 +-
+ src/modules/iphone/el_look.cpp    |  46 ++++++++---
+ src/modules/iphone/el_proto.cpp   |   2 +-
+ src/modules/iphone/el_usbhost.cpp | 125 ++++++++++++++++++++++++++++++
+ 6 files changed, 165 insertions(+), 12 deletions(-)
+ create mode 100644 src/modules/iphone/el_usbhost.cpp
+
+diff --git a/src/modules/iphone/el_apps.cpp b/src/modules/iphone/el_apps.cpp
+index 4a60b950..23974454 100644
+--- a/src/modules/iphone/el_apps.cpp
++++ b/src/modules/iphone/el_apps.cpp
+@@ -536,6 +536,7 @@ void appPhoneLink() {
+             if (usbStart()) displaySuccess("Plug into the iPhone", true);
+             else displayError("USB busy: reboot first", true);
+         }));
++        if (!usbStarted()) o.push_back(Option("iPhone cable test (no adapter)", []() { appUsbHostProbe(); }));
+         o.push_back(Option(String("USB cable at boot: ") + (cfg().usbBoot ? "ON" : "OFF"), []() {
+             cfg().usbBoot = !cfg().usbBoot;
+             saveCfg();
+diff --git a/src/modules/iphone/el_apps.h b/src/modules/iphone/el_apps.h
+index 5c61881f..af3e04a3 100644
+--- a/src/modules/iphone/el_apps.h
++++ b/src/modules/iphone/el_apps.h
+@@ -13,5 +13,6 @@ void appPhoneKeyboard(); // v0.11
+ void appScrollWheel();
+ void appLockLook();
+ void lockNow();
++void appUsbHostProbe(); // experiment: T-Embed as USB host for a plain Lightning cable
+ } // namespace EL
+ #endif
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index 75cdc68d..f1ad9341 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -129,7 +129,7 @@ void usbAddMouse();
+ void setWheelVia(const String &v);
+ String wheelVia();
+ void remoteUnlock();
+-void screenMirror(uint32_t id);
++void screenMirror(uint32_t id, JsonDocument &d);
+ size_t b64decode(const char *in, uint8_t *out, size_t outCap);
+ uint32_t crc32Update(uint32_t crc, const uint8_t *data, size_t len);
+ String crcHex(uint32_t crc);
+diff --git a/src/modules/iphone/el_look.cpp b/src/modules/iphone/el_look.cpp
+index 0b3efc50..e05e8229 100644
+--- a/src/modules/iphone/el_look.cpp
++++ b/src/modules/iphone/el_look.cpp
+@@ -9,6 +9,7 @@
+ #include "modules/others/audio.h"
+ #include <MenuItemInterface.h>
+ #include <globals.h>
++#include "esp_rom_crc.h"
+ 
+ #ifdef HAS_RGB_LED
+ extern CRGB leds[LED_COUNT];
+@@ -404,20 +405,45 @@ void appLockLook() {
+ }
+ 
+ // ------------------------------------------------------------------ screen mirror (link worker)
+-// {"t":"scr","id":N} -> ok {"w":320,"h":170,"b":"<base64 of Bruce's tft draw log>"} (same records the old WebUI
+-// navigator used). Logging starts on the first request; the phone sees the screen from its next redraw.
+-void screenMirror(uint32_t id) {
++// {"t":"scr","id":N,"off":0,"crc":<last>} -> ok {"w":320,"h":170,"crc":C,"n":<base64 length>,"off":0,"b":"<slice>"}
++// Bruce's tft draw log (the records the old WebUI navigator used), base64, sent in slices of <= 2800 chars so every
++// line stays under the 4 KB limit (works over Bluetooth too). off=0 takes a new snapshot; when its CRC equals the
++// phone's `crc` the reply is just {"same":true}. Logging starts on the first request.
++void screenMirror(uint32_t id, JsonDocument &d) {
+     if (!tft.getLogging()) tft.setLogging(true);
+-    static uint8_t *buf = nullptr;
+-    const size_t cap = MAX_LOG_SIZE * MAX_LOG_ENTRIES + 64;
+-    if (!buf) buf = (uint8_t *)ps_malloc(cap);
+-    if (!buf) return (void)replyErr(id, "no_mem");
+-    size_t n = 0;
+-    tft.getBinLog(buf, n);
++    static uint8_t *raw = nullptr;
++    static char *b64 = nullptr;
++    static size_t b64len = 0;
++    static uint32_t crc = 0;
++    const size_t cap = MAX_LOG_SIZE * MAX_LOG_ENTRIES + 64, b64cap = cap * 4 / 3 + 8;
++    if (!raw) raw = (uint8_t *)ps_malloc(cap);
++    if (!b64) b64 = (char *)ps_malloc(b64cap);
++    if (!raw || !b64) return (void)replyErr(id, "no_mem");
++    size_t off = d["off"] | 0;
+     Doc r;
++    if (off == 0) {
++        size_t n = 0;
++        tft.getBinLog(raw, n);
++        crc = esp_rom_crc32_le(0, raw, n);
++        if ((d["crc"] | 0u) == crc && crc) {
++            r["same"] = true;
++            r["crc"] = crc;
++            return (void)replyOk(id, r);
++        }
++        b64len = b64encodeTo(raw, n, b64, b64cap);
++    }
++    const size_t SLICE = 2800;
++    if (off > b64len) off = b64len;
++    size_t len = min(SLICE, b64len - off);
+     r["w"] = tftWidth;
+     r["h"] = tftHeight;
+-    r["b"] = b64encode(buf, n);
++    r["crc"] = crc;
++    r["n"] = b64len;
++    r["off"] = off;
++    char save = b64[off + len];
++    b64[off + len] = 0;
++    r["b"] = (const char *)(b64 + off); // copied by ArduinoJson
++    b64[off + len] = save;
+     replyOk(id, r);
+ }
+ 
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index 304ecce7..8a38190f 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -335,7 +335,7 @@ void dispatch(JsonDocument &d, const String &line) {
+     if (t == "hid") return hidMessage(d);       // v0.11 Phone Keyboard
+     if (t == "hid.run") return hidRun(d);
+     if (t == "hid.stop") return hidStop(d);
+-    if (t == "scr") return screenMirror(id);    // v0.11 Screen tab
++    if (t == "scr") return screenMirror(id, d);    // v0.11 Screen tab
+     if (t == "sys") { // EmbedLink dev: system monitor snapshot (PROTOCOL proposals, "sys")
+         Doc r;
+         sysReport(r.to<JsonObject>(), d["tasks"] | true);
+diff --git a/src/modules/iphone/el_usbhost.cpp b/src/modules/iphone/el_usbhost.cpp
+new file mode 100644
+index 00000000..744ae8e7
+--- /dev/null
++++ b/src/modules/iphone/el_usbhost.cpp
+@@ -0,0 +1,125 @@
++// EmbedLink experiment: the T-Embed as USB *host* for an iPhone on a plain Lightning <-> USB-C cable (no camera
++// adapter). Step 1 only probes: 5 V out through the charger's OTG boost, USB host stack up, and what the iPhone
++// reports (configurations, interfaces; Apple's usbmux interface is class 0xFF/0xFE/0x02). Ends with a reboot,
++// because the USB port can't go back to serial without one.
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os")
++#include "el_apps.h"
++#include "el_internal.h"
++#include "core/display.h"
++#include "core/mykeyboard.h"
++#include "hal/power/pmic.h"
++#include <globals.h>
++#if __has_include("usb/usb_host.h")
++#include "usb/usb_host.h"
++#define EL_HAS_HOST 1
++#endif
++
++namespace EL {
++#ifdef EL_HAS_HOST
++static volatile uint8_t s_newAddr = 0;
++static volatile bool s_gone = false;
++static usb_host_client_handle_t s_client = nullptr;
++static volatile bool s_run = false;
++
++static void libTask(void *) {
++    while (s_run) {
++        uint32_t f = 0;
++        usb_host_lib_handle_events(pdMS_TO_TICKS(100), &f);
++    }
++    vTaskDelete(nullptr);
++}
++static void clientCb(const usb_host_client_event_msg_t *m, void *) {
++    if (m->event == USB_HOST_CLIENT_EVENT_NEW_DEV) s_newAddr = m->new_dev.address;
++    else if (m->event == USB_HOST_CLIENT_EVENT_DEV_GONE) s_gone = true;
++}
++static void clientTask(void *) {
++    while (s_run) usb_host_client_handle_events(s_client, pdMS_TO_TICKS(100));
++    vTaskDelete(nullptr);
++}
++
++static int s_line = 0;
++static void out(const String &s, uint16_t c = TFT_WHITE) {
++    tft.setTextSize(1);
++    tft.setTextColor(c, bruceConfig.bgColor);
++    tft.drawString(s.substring(0, 52), 6, 28 + s_line * 10, 1);
++    Serial.println(s);
++    s_line++;
++}
++
++void appUsbHostProbe() {
++    if (usbStarted()) return (void)displayError("USB cable link is on: reboot first", true);
++    drawMainBorderWithTitle("iPhone cable test");
++    out("1. Turning on 5V out on USB-C...", EL_COLOR);
++    hal_pmic_enable_otg();
++    delay(300);
++    usb_host_config_t hc = {};
++    hc.skip_phy_setup = false;
++    hc.intr_flags = ESP_INTR_FLAG_LEVEL1;
++    esp_err_t e = usb_host_install(&hc);
++    if (e != ESP_OK) {
++        out("USB host failed to start: " + String(esp_err_to_name(e)), TFT_RED);
++    } else {
++        s_run = true;
++        xTaskCreatePinnedToCore(libTask, "elUsbHost", 4096, nullptr, 2, nullptr, 0);
++        usb_host_client_config_t cc = {};
++        cc.is_synchronous = false;
++        cc.max_num_event_msg = 5;
++        cc.async.client_event_callback = clientCb;
++        usb_host_client_register(&cc, &s_client);
++        xTaskCreatePinnedToCore(clientTask, "elUsbCli", 4096, nullptr, 2, nullptr, 0);
++        out("2. Host ready. Plug in the iPhone now.", EL_COLOR);
++        out("   (Back = stop and reboot)", TFT_DARKGREY);
++        uint32_t t0 = millis();
++        while (!s_newAddr && !check(EscPress)) {
++            if (millis() - t0 > 60000) break;
++            delay(50);
++        }
++        if (s_newAddr) {
++            usb_device_handle_t dev;
++            if (usb_host_device_open(s_client, s_newAddr, &dev) == ESP_OK) {
++                const usb_device_desc_t *dd;
++                usb_host_get_device_descriptor(dev, &dd);
++                char b[64];
++                snprintf(b, sizeof b, "3. Found %04X:%04X, %d configs%s", dd->idVendor, dd->idProduct,
++                         dd->bNumConfigurations, dd->idVendor == 0x05AC ? " (Apple)" : "");
++                out(b, dd->idVendor == 0x05AC ? TFT_GREEN : TFT_YELLOW);
++                bool mux = false;
++                for (int ci = 1; ci <= dd->bNumConfigurations && ci <= 6; ci++) {
++                    const usb_config_desc_t *cd = nullptr;
++                    if (usb_host_get_config_desc(s_client, dev, ci, &cd) != ESP_OK || !cd) {
++                        out("   config " + String(ci) + ": unreadable", TFT_RED);
++                        continue;
++                    }
++                    String l = "   cfg " + String(ci) + ":";
++                    const uint8_t *p = (const uint8_t *)cd;
++                    int n = cd->wTotalLength, i = 0;
++                    while (i + 1 < n && p[i] >= 2) {
++                        if (p[i + 1] == 4 && i + 8 < n) { // interface descriptor
++                            char x[16];
++                            snprintf(x, sizeof x, " %02X/%02X/%02X", p[i + 5], p[i + 6], p[i + 7]);
++                            l += x;
++                            if (p[i + 5] == 0xFF && p[i + 6] == 0xFE && p[i + 7] == 0x02) mux = true;
++                        }
++                        i += p[i];
++                    }
++                    out(l, TFT_LIGHTGREY);
++                    usb_host_free_config_desc(cd);
++                }
++                out(mux ? "4. usbmux found: this route can work!" : "4. no usbmux interface seen", mux ? TFT_GREEN : TFT_RED);
++                usb_host_device_close(s_client, dev);
++            } else out("3. Device seen but couldn't open it", TFT_RED);
++        } else {
++            out("3. Nothing showed up (no power or no data?)", TFT_RED);
++        }
++    }
++    out("Take a photo of this screen. Press to reboot.", TFT_YELLOW);
++    while (!check(SelPress) && !check(EscPress)) delay(30);
++    hal_pmic_disable_otg();
++    esp_restart();
++}
++#else
++void appUsbHostProbe() { displayError("No USB host on this build", true); }
++#endif
++} // namespace EL
++#endif
+-- 
+2.56.1
+

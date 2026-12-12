@@ -353,3 +353,18 @@ Fast-forwarded fork `embedlink` to `embedlink-dev` (aafd9198), re-exported firmw
 (fast-forward) and cut the v0.7.1 GitHub pre-release. Evil Portal full BLE teardown (was v0.7.0 restricted),
 Pixie moved between Wire Tools and iPhone, app 0.7.1. Firmware flashed + boot-verified; portal behaviour to be
 confirmed with the phone.
+
+## Session 12 (2026-12-12, local, no hardware attached): v0.10 USB cable link (dev)
+- **What:** the phone link over a cable. The iPhone (Lightning to USB Camera Adapter + USB-A→USB-C cable) hosts
+  the T-Embed as a USB MIDI device "EmbedLink"; JSON Lines travel in SysEx (PROTOCOL.md, 2026-12-12 entry).
+- Fork `embedlink-dev` commit "EmbedLink v0.10 (dev)…", exported to `firmware/test/patches/0001-…`.
+  - `el_usb.cpp` (new): TinyUSB MIDI interface via `tinyusb_enable_interface` (no core USBMIDI lib), SysEx
+    7-bit codec, RX task, unplug detection in `usbTick()`, BQ25896 input limit 100 mA re-applied after mount.
+  - `el_link.cpp`: separate USB RX buffer, each line tagged with its source; `hello` picks the TX route
+    (`helloFrom`); `linkReady()`/`ensureLink()` true while cable-routed; BLE drop doesn't call onLinkDown then.
+  - Phone Link › options: **USB cable link** (until reboot), **USB cable at boot: ON/OFF** (`usbBoot`).
+  - Touched upstream: `src/hal/power/pmic.{h,cpp}` (+`hal_pmic_set_input_current_limit`, `// EmbedLink:`).
+- Build: `test/build.sh` OK, app 4,655,584 B (88 %). **Not flashed.**
+- **Verify on hardware:** iPhone shows no "accessory uses too much power" (else try the USB 3 camera adapter
+  with a charger in its Lightning port); app Home says "Connected · USB cable"; file transfer speed vs BLE;
+  unplug → back to Bluetooth; USB cable at boot; BadUSB after cable link says reboot; screen-lock behaviour.

@@ -7,6 +7,8 @@ import Foundation
 public protocol PlatformServices: AnyObject {
     /// Real BLE transport (CoreBluetooth). `nil` where unavailable (tests, previews).
     func makeBLETransport() -> LinkTransport?
+    /// USB cable transport (CoreMIDI; T-Embed via a Lightning/USB-C camera adapter). `nil` where unavailable.
+    func makeUSBTransport() -> LinkTransport?
 
     /// Silent audio loop keeping the app alive in the background while connected.
     func setKeepAlive(_ on: Bool)
@@ -32,6 +34,10 @@ public protocol PlatformServices: AnyObject {
 
     /// Uploads a WiGLE CSV with the user's own encoded API token. Returns a status text.
     func uploadToWigle(csv: Data, fileName: String, token: String) async throws -> String
+}
+
+extension PlatformServices {
+    public func makeUSBTransport() -> LinkTransport? { nil }
 }
 
 /// No-op services for tests and previews.

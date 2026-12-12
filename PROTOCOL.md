@@ -301,3 +301,27 @@ fast). While released the phone is disconnected and cannot send `portal.stop` �
 device, and the phone reconnects automatically; on (re)connect the device sends `portal.state {on:false}` so the
 app clears the banner. The `released` field is additive and defaults false; `restricted` is still sent (always
 false now). Pixie tab moved to between Wire Tools and iPhone in the mirrored menu tree.
+
+### 2026-12-12 · both · USB cable transport (v0.10, backward compatible)
+
+An iPhone can't open a USB serial port from an app, but every app may use **CoreMIDI**, and an iPhone with Apple's
+**Lightning to USB Camera Adapter** (or a USB-C iPhone with a USB-C cable/adapter) hosts class-compliant USB MIDI
+devices. So the cable link is USB MIDI. Nothing above the byte stream changes: same JSON Lines, same messages.
+
+- **Device:** Phone Link › **USB cable link** (or **USB cable at boot: ON**, cfg file key `usbBoot`) switches the
+  ESP32-S3's USB port from the serial console to TinyUSB with one MIDI interface named `EmbedLink`
+  (`bMaxPower` 100 mA). It stays that way until reboot (the serial console and Bruce's USB features such as
+  BadUSB need a reboot after it; if one of those already took the port, the cable link needs a reboot first).
+  While plugged in, the BQ25896 input limit is set to 100 mA so the iPhone doesn't refuse the accessory;
+  the battery covers the rest.
+- **Framing:** each SysEx message is `F0 7D 45 4C <packed> F7` (7D = non-commercial id, `45 4C` = "EL").
+  Packing: every group of up to 7 raw bytes → one byte holding their top bits (bit i = byte i), then the 7 bytes
+  with the top bit cleared. At most 245 raw bytes per frame; lines may span frames, the receiver concatenates
+  payloads and splits on `\n` as in §2. Receivers ignore real-time bytes (`F8`–`FF`) anywhere and any other
+  MIDI traffic.
+- **Routing:** the device answers on the transport the phone's latest `hello` came from. Unplugging the cable
+  returns to Bluetooth (the phone says `hello` again over BLE). The BLE link keeps running beside the cable,
+  so HID volume keys, AMS/CTS and link RSSI still need Bluetooth.
+- **App:** uses the cable whenever the `EmbedLink` MIDI endpoints exist, Bluetooth otherwise, switching on
+  plug/unplug with a fresh `hello`. `hello` reply `caps` gains `"usb"`.
+- The killswitch (`reboot` + `force`) over USB goes through the normal dispatcher (no host-task shortcut).

@@ -12,6 +12,7 @@ final class AppServices: NSObject, PlatformServices {
     private let location = LocationService()
     private let calls = CallService()
     private lazy var ble = BLETransport()
+    private lazy var usb = MIDITransport()
     private let haptics = UIImpactFeedbackGenerator(style: .light)
 
     override init() {
@@ -21,6 +22,7 @@ final class AppServices: NSObject, PlatformServices {
     }
 
     func makeBLETransport() -> LinkTransport? { ble }
+    func makeUSBTransport() -> LinkTransport? { usb }
 
     func setKeepAlive(_ on: Bool) { audio.setKeepAlive(on) }
     func startAlarm(_ sound: AlarmSound, custom: URL?) { audio.startAlarm(sound, custom: custom) }

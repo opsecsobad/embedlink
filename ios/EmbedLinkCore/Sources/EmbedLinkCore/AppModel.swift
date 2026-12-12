@@ -73,6 +73,9 @@ public final class AppModel {
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored public internal(set) var link: DeviceLink?
     @ObservationIgnored var bleTransport: LinkTransport?
+    @ObservationIgnored var hwTransport: DualTransport?
+    /// The physical link in use while connected (Bluetooth or the USB cable).
+    public internal(set) var linkMedium: LinkMedium?
     @ObservationIgnored var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var userWantsConnection = false
     @ObservationIgnored var wasConnected = false
@@ -315,7 +318,17 @@ public final class AppModel {
             transport = m
         } else if let b = bleTransport ?? services.makeBLETransport() {
             bleTransport = b
-            transport = b
+            if let d = hwTransport {
+                transport = d
+            } else if let u = services.makeUSBTransport() {
+                // v0.10: the USB cable (camera adapter) beside Bluetooth; the cable wins when plugged in.
+                let d = DualTransport(ble: b, usb: u)
+                d.onMediumChange = { [weak self] m in self?.mediumChanged(m) }
+                hwTransport = d
+                transport = d
+            } else {
+                transport = b
+            }
         } else {
             showToast("Bluetooth is not available here — try the simulated T-Embed in Settings")
             return
@@ -454,6 +467,12 @@ public final class AppModel {
         defaults.set(on, forKey: K.sim)
         if !on { mock = nil }
         if reconnect || on { connect() }
+    }
+
+    func mediumChanged(_ m: LinkMedium?) {
+        let old = linkMedium
+        linkMedium = m
+        if let m, old != nil, old != m { logActivity("Link moved to \(m.rawValue)") }
     }
 
     func transportChanged(_ s: TransportState) {

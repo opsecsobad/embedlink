@@ -1,0 +1,661 @@
+From 41307285836c96a6a2d19e7f9e1ed4193b75922a Mon Sep 17 00:00:00 2001
+From: EmbedLink agent <embedlink@localhost>
+Date: Sat, 12 Dec 2026 20:58:22 +0100
+Subject: [PATCH] EmbedLink v0.10 (dev): phone link over a USB cable (USB MIDI
+ SysEx via the iPhone camera adapter)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/hal/power/pmic.cpp           |   9 ++
+ src/hal/power/pmic.h             |   1 +
+ src/modules/iphone/el_apps.cpp   |  18 ++-
+ src/modules/iphone/el_internal.h |  10 ++
+ src/modules/iphone/el_link.cpp   | 138 +++++++++++++------
+ src/modules/iphone/el_proto.cpp  |   3 +-
+ src/modules/iphone/el_sys.cpp    |   1 +
+ src/modules/iphone/el_usb.cpp    | 219 +++++++++++++++++++++++++++++++
+ src/modules/iphone/embedlink.h   |   9 +-
+ 9 files changed, 365 insertions(+), 43 deletions(-)
+ create mode 100644 src/modules/iphone/el_usb.cpp
+
+diff --git a/src/hal/power/pmic.cpp b/src/hal/power/pmic.cpp
+index 9b75e45e..1dc5dd13 100644
+--- a/src/hal/power/pmic.cpp
++++ b/src/hal/power/pmic.cpp
+@@ -58,6 +58,15 @@ void hal_pmic_shutdown() {
+ #endif
+ }
+ 
++// EmbedLink: iPhone cable link (camera adapters give 100 mA). Not called by stock Bruce.
++void hal_pmic_set_input_current_limit(uint16_t ma) {
++#if defined(PMIC_BQ25896)
++    ppm.setInputCurrentLimit(ma);
++#else
++    (void)ma;
++#endif
++}
++
+ int hal_pmic_get_input_current_limit_ma() {
+ #if defined(PMIC_BQ25896)
+     return (int)ppm.getInputCurrentLimit();
+diff --git a/src/hal/power/pmic.h b/src/hal/power/pmic.h
+index 19c2cfc3..fc91b2ac 100644
+--- a/src/hal/power/pmic.h
++++ b/src/hal/power/pmic.h
+@@ -18,6 +18,7 @@ bool hal_pmic_is_charge_done();
+ int hal_pmic_get_batt_voltage_mv();
+ void hal_pmic_disable_bat_load();
+ int hal_pmic_get_input_current_limit_ma();
++void hal_pmic_set_input_current_limit(uint16_t ma); // EmbedLink: iPhone cable link
+ int hal_pmic_get_charger_constant_curr_ma();
+ int hal_pmic_get_system_voltage_mv();
+ int hal_pmic_get_ntc_percent();
+diff --git a/src/modules/iphone/el_apps.cpp b/src/modules/iphone/el_apps.cpp
+index c0dff335..4a60b950 100644
+--- a/src/modules/iphone/el_apps.cpp
++++ b/src/modules/iphone/el_apps.cpp
+@@ -292,7 +292,8 @@ static void knob(bool camera) {
+             } else {
+                 text("VOL " + String(vol * 100 / 16) + "%", BODY_Y + 16, 3, EL_COLOR);
+                 bar(BODY_Y + 46, vol / 16.0f, EL_COLOR);
+-                String np = nowPlaying();
++                if (usbStarted()) text("USB cable: " + usbState(), BODY_Y + 52, 1, usbLinked() ? EL_COLOR : TFT_YELLOW);
++                String np = usbStarted() ? String("") : nowPlaying();
+                 if (np.length() > 40) np = np.substring(0, 40);
+                 text(np.length() ? np : String(playing ? "playing" : "paused"), BODY_Y + 62, 1, TFT_LIGHTGREY);
+                 text("turn = volume  [OK] = play/pause", BODY_Y + 76, 1, TFT_DARKGREY);
+@@ -494,7 +495,8 @@ void appPhoneLink() {
+             if (millis() - last > 700) {
+                 last = millis();
+                 clearBody();
+-                String st = linkReady()   ? "CONNECTED"
++                String st = usbLinked()   ? "USB CABLE"
++                            : linkReady() ? "CONNECTED"
+                             : connected() ? "CONNECTING"
+                             : running()   ? "ADVERTISING"
+                             : paused()    ? "PAUSED (BLE/WiFi app)"
+@@ -510,7 +512,8 @@ void appPhoneLink() {
+                 text("bonds: " + String(NimBLEDevice::isInitialized() ? NimBLEDevice::getNumBonds() : 0) +
+                          "  auto-start " + (cfg().autostart ? "ON" : "OFF"),
+                      BODY_Y + 38, 1, TFT_LIGHTGREY);
+-                String np = nowPlaying();
++                if (usbStarted()) text("USB cable: " + usbState(), BODY_Y + 52, 1, usbLinked() ? EL_COLOR : TFT_YELLOW);
++                String np = usbStarted() ? String("") : nowPlaying();
+                 if (np.length() > 44) np = np.substring(0, 44);
+                 if (np.length()) text(np, BODY_Y + 52, 1, TFT_DARKGREY);
+                 text("[OK] options  [esc] back", BODY_Y + 72, 1, TFT_DARKGREY);
+@@ -528,6 +531,15 @@ void appPhoneLink() {
+             cfg().autostart = !cfg().autostart;
+             saveCfg();
+         }));
++        // v0.10: iPhone over a USB cable (Lightning/USB-C camera adapter). Stays on until reboot.
++        if (!usbStarted()) o.push_back(Option("USB cable link", []() {
++            if (usbStart()) displaySuccess("Plug into the iPhone", true);
++            else displayError("USB busy: reboot first", true);
++        }));
++        o.push_back(Option(String("USB cable at boot: ") + (cfg().usbBoot ? "ON" : "OFF"), []() {
++            cfg().usbBoot = !cfg().usbBoot;
++            saveCfg();
++        }));
+         o.push_back(Option("Forget pairing", []() {
+             if (NimBLEDevice::isInitialized()) {
+                 NimBLEDevice::deleteAllBonds();
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index 16bb7add..0c34665d 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -68,6 +68,16 @@ bool wanted();
+ bool linkRestricted(); // v0.7: link kept up but limited to STOP (Wi-Fi/portal low on RAM)
+ bool sendRaw(const char *json, size_t len); // one JSON line (without '\n') from a buffer
+ 
++// v0.10: phone link over a USB cable (el_usb.cpp: USB MIDI SysEx, PROTOCOL.md "USB cable transport")
++enum : uint8_t { RX_BLE = 0, RX_USB = 1 };
++void usbFeed(const uint8_t *data, size_t len); // el_link.cpp: decoded bytes from the cable
++uint8_t rxSource();                            // where the line being handled came from
++void helloFrom(uint8_t src);                   // hello handler: replies follow that transport
++void usbLinkLost();                            // el_usb.cpp: cable unplugged
++bool usbMounted();                             // el_usb.cpp: enumerated by a USB host (iPhone)
++bool usbWrite(const uint8_t *data, size_t len); // el_usb.cpp: as SysEx frames, blocks until queued
++void usbTick();                                // el_usb.cpp: link worker, ~20 Hz
++
+ // el_proto.cpp
+ void dispatch(JsonDocument &doc, const String &line); // quick, called from the link worker
+ void runJob(JsonDocument &doc);                        // long, called from the job task
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 0325b90b..b3f67152 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -75,6 +75,12 @@ template <class T> struct PsAllocator {
+ using PsString = std::basic_string<char, std::char_traits<char>, PsAllocator<char>>;
+ static PsString s_rxBuf;
+ static bool s_rxDropping = false; // worker only: discarding a runaway line up to its newline
++// EmbedLink v0.10: the USB cable link (el_usb.cpp) has its own RX buffer, so every line is known to come from
++// Bluetooth or USB. The transport that delivered the phone's last hello gets the replies (s_usbRoute).
++static PsString s_usbRxBuf;
++static bool s_usbRxDropping = false;
++static volatile uint8_t s_curSrc = RX_BLE; // worker only: source of the line being handled
++static volatile bool s_usbRoute = false;   // TX goes to USB (hello came over the cable and it is still plugged in)
+ static TaskHandle_t s_worker = nullptr;
+ static TaskHandle_t s_jobTask = nullptr;
+ static QueueHandle_t s_jobQ = nullptr;
+@@ -261,6 +267,7 @@ void loadCfg() {
+         s_cfg.alarmSound = d["alarm"] | s_cfg.alarmSound.c_str();
+         s_cfg.callName = d["callName"] | s_cfg.callName.c_str();
+         s_cfg.portalTemplate = d["portal"] | s_cfg.portalTemplate.c_str();
++        s_cfg.usbBoot = d["usbBoot"] | s_cfg.usbBoot;
+     }
+     f.close();
+ }
+@@ -275,6 +282,7 @@ void saveCfg() {
+     d["alarm"] = s_cfg.alarmSound;
+     d["callName"] = s_cfg.callName;
+     d["portal"] = s_cfg.portalTemplate;
++    d["usbBoot"] = s_cfg.usbBoot;
+     File f = LittleFS.open(EL_CFG_PATH, FILE_WRITE);
+     if (!f) return;
+     serializeJson(d, f);
+@@ -282,7 +290,20 @@ void saveCfg() {
+ }
+ 
+ // ------------------------------------------------------------------ TX
++static bool usbRouted() { return s_usbRoute && usbMounted(); }
++static bool txReady() { return usbRouted() || (s_running && s_subscribed); }
++
+ static bool notifyChunked(const uint8_t *data, size_t len, uint16_t lines = 1) {
++    if (usbRouted()) { // v0.10: cable link
++        xSemaphoreTake(s_txMtx, portMAX_DELAY);
++        bool ok = usbWrite(data, len);
++        if (ok) {
++            s_stats.txBytes += len;
++            s_stats.txMsgs += lines;
++        } else s_stats.txFail++;
++        xSemaphoreGive(s_txMtx);
++        return ok;
++    }
+     if (!s_running || !s_tx || !s_subscribed || !NimBLEDevice::isInitialized()) return false;
+     size_t chunk = s_mtu > 3 ? s_mtu - 3 : 20;
+     if (chunk > 244) chunk = 244;
+@@ -317,7 +338,7 @@ bool sendRaw(const char *json, size_t len) {
+ bool sendLine(const String &line) { return sendRaw(line.c_str(), line.length()); }
+ 
+ bool send(JsonDocument &doc) {
+-    if (!s_running || !s_subscribed) return false; // don't serialize for nobody
++    if (!txReady()) return false; // don't serialize for nobody
+     size_t n = measureJson(doc);
+     char *b = (char *)psAlloc(n + 2);
+     if (!b) return false;
+@@ -348,7 +369,7 @@ bool LineBatch::add(JsonDocument &d) {
+ 
+ bool LineBatch::flush() {
+     if (!m_len) return true;
+-    bool ok = s_running && s_subscribed && notifyChunked(reinterpret_cast<const uint8_t *>(m_buf), m_len, m_lines);
++    bool ok = txReady() && notifyChunked(reinterpret_cast<const uint8_t *>(m_buf), m_len, m_lines);
+     m_len = 0;
+     m_lines = 0;
+     return ok;
+@@ -482,41 +503,80 @@ static void handleLine(const String &line) {
+     dispatch(doc, line);
+ }
+ 
++// EmbedLink dev: take the whole backlog at once and parse every complete line in one pass (the old loop
++// erased each line from the front of the buffer, which is quadratic when a fast upload queues up).
++static void drainRx(PsString &buf, bool &dropping, uint8_t src) {
++    for (;;) {
++        PsString in;
++        xSemaphoreTake(s_rxMtx, portMAX_DELAY);
++        in.swap(buf);
++        xSemaphoreGive(s_rxMtx);
++        if (in.empty()) break;
++        size_t pos = 0, nl;
++        while ((nl = in.find('\n', pos)) != PsString::npos) {
++            if (dropping) dropping = false; // end of a runaway line
++            else if (nl > pos) {
++                String line;
++                line.concat(in.data() + pos, nl - pos);
++                line.trim();
++                s_curSrc = src;
++                if (line.length()) handleLine(line);
++            }
++            pos = nl + 1;
++        }
++        if (pos >= in.size()) continue; // all consumed; look for more
++        if (dropping || in.size() - pos > EL_MAX_LINE) {
++            dropping = true; // runaway line: drop it up to its newline
++            continue;
++        }
++        // a partial line: put it back in front of whatever arrived meanwhile
++        xSemaphoreTake(s_rxMtx, portMAX_DELAY);
++        buf.insert(0, in, pos, PsString::npos);
++        bool more = buf.find('\n') != PsString::npos;
++        xSemaphoreGive(s_rxMtx);
++        if (!more) break;
++    }
++}
++
++// v0.10: bytes from the USB cable link (el_usb.cpp task).
++void usbFeed(const uint8_t *data, size_t len) {
++    if (!len || !s_rxMtx) return;
++    s_stats.rxBytes += len;
++    xSemaphoreTake(s_rxMtx, portMAX_DELAY);
++    s_usbRxBuf.append(reinterpret_cast<const char *>(data), len);
++    if (s_usbRxBuf.size() > s_stats.rxqMax) s_stats.rxqMax = s_usbRxBuf.size();
++    xSemaphoreGive(s_rxMtx);
++    if (s_worker) xTaskNotifyGive(s_worker);
++}
++uint8_t rxSource() { return s_curSrc; }
++// v0.10: called first thing in the hello handler. Replies follow the transport the phone said hello on.
++void helloFrom(uint8_t src) {
++    bool usb = src == RX_USB;
++    if (usb != s_usbRoute) Serial.printf("[EmbedLink] phone link now over %s\n", usb ? "USB cable" : "Bluetooth");
++    s_usbRoute = usb;
++}
++bool usbLinked() { return usbRouted(); }
++// v0.10: the cable was unplugged (or the host stopped talking MIDI): back to Bluetooth.
++void usbLinkLost() {
++    if (!s_usbRoute) return;
++    s_usbRoute = false;
++    xSemaphoreTake(s_rxMtx, portMAX_DELAY);
++    s_usbRxBuf.clear();
++    xSemaphoreGive(s_rxMtx);
++    s_usbRxDropping = false;
++    Serial.println("[EmbedLink] USB cable link lost");
++    if (!(s_running && s_connected && s_subscribed)) onLinkDown();
++}
++
+ static void workerTask(void *) {
+     uint32_t lastTick = 0;
+     for (;;) {
+         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
+         // EmbedLink dev: take the whole backlog at once and parse every complete line in one pass (the old loop
+         // erased each line from the front of the buffer, which is quadratic when a fast upload queues up).
+-        for (;;) {
+-            PsString in;
+-            xSemaphoreTake(s_rxMtx, portMAX_DELAY);
+-            in.swap(s_rxBuf);
+-            xSemaphoreGive(s_rxMtx);
+-            if (in.empty()) break;
+-            size_t pos = 0, nl;
+-            while ((nl = in.find('\n', pos)) != PsString::npos) {
+-                if (s_rxDropping) s_rxDropping = false; // end of a runaway line
+-                else if (nl > pos) {
+-                    String line;
+-                    line.concat(in.data() + pos, nl - pos);
+-                    line.trim();
+-                    if (line.length()) handleLine(line);
+-                }
+-                pos = nl + 1;
+-            }
+-            if (pos >= in.size()) continue; // all consumed; look for more
+-            if (s_rxDropping || in.size() - pos > EL_MAX_LINE) {
+-                s_rxDropping = true; // runaway line: drop it up to its newline
+-                continue;
+-            }
+-            // a partial line: put it back in front of whatever arrived meanwhile
+-            xSemaphoreTake(s_rxMtx, portMAX_DELAY);
+-            s_rxBuf.insert(0, in, pos, PsString::npos);
+-            bool more = s_rxBuf.find('\n') != PsString::npos;
+-            xSemaphoreGive(s_rxMtx);
+-            if (!more) break;
+-        }
++        drainRx(s_rxBuf, s_rxDropping, RX_BLE);
++        drainRx(s_usbRxBuf, s_usbRxDropping, RX_USB);
++        usbTick(); // v0.10: notices the cable being unplugged
+         // A stock feature may have torn NimBLE down under us.
+         if (s_running && !NimBLEDevice::isInitialized()) {
+             s_running = false;
+@@ -524,7 +584,7 @@ static void workerTask(void *) {
+             s_server = nullptr;
+             s_rx = s_tx = s_hidIn = nullptr;
+             s_hid = nullptr; // owned objects were freed by deinit(true)
+-            onLinkDown();
++            if (!usbRouted()) onLinkDown(); // v0.10: the cable link carries on without Bluetooth
+         }
+         ancsPoll();
+         screenTick();
+@@ -634,7 +694,7 @@ class ServerCb : public NimBLEServerCallbacks {
+         s_connected = s_subscribed = s_hello = s_encrypted = false;
+         s_conn = BLE_HS_CONN_HANDLE_NONE;
+         s_mtu = 23;
+-        onLinkDown();
++        if (!usbRouted()) onLinkDown(); // v0.10: the cable link carries on without Bluetooth
+     }
+     void onMTUChange(uint16_t m, NimBLEConnInfo &) override { s_mtu = m; }
+     void onAuthenticationComplete(NimBLEConnInfo &ci) override {
+@@ -810,7 +870,7 @@ void stop() {
+     s_running = false;
+     bool wasConnected = s_connected;
+     s_connected = s_subscribed = s_hello = s_encrypted = false;
+-    if (wasConnected) onLinkDown();
++    if (wasConnected && !usbRouted()) onLinkDown();
+     xSemaphoreTake(s_txMtx, portMAX_DELAY);
+     if (s_rx) s_rx->setCallbacks(nullptr);
+     if (s_tx) s_tx->setCallbacks(nullptr);
+@@ -847,11 +907,12 @@ void boot() {
+     bootEarly(); // no-op when the early hook ran
+     s_bruceReady = true;
+     if (s_jobTask) xTaskNotifyGive(s_jobTask);
++    if (s_cfg.usbBoot) usbStart(); // v0.10: cable link at boot (after Bruce's setup, so its USB checks ran)
+ }
+ 
+ bool running() { return s_running; }
+-bool connected() { return s_running && s_connected; }
+-bool linkReady() { return s_running && s_connected && s_subscribed; }
++bool connected() { return s_running && s_connected; } // Bluetooth only (ANCS/CTS, RSSI)
++bool linkReady() { return usbRouted() || (s_running && s_connected && s_subscribed); }
+ bool encrypted() { return s_encrypted; }
+ uint16_t mtu() { return s_mtu; }
+ uint16_t connHandle() { return s_conn; }
+@@ -859,7 +920,7 @@ String peerName() { return s_peer; }
+ void markHello() { s_hello = true; }
+ 
+ int rssi() {
+-    if (!connected()) return 0;
++    if (!s_running || !s_connected) return 0;
+     int8_t r = 0;
+     if (ble_gap_conn_rssi(s_conn, &r) != 0) return 0;
+     return r;
+@@ -993,6 +1054,7 @@ void resume() {
+ bool paused() { return s_paused; }
+ 
+ bool ensureLink(uint32_t timeoutMs) {
++    if (usbRouted()) return true; // v0.10: the cable link needs no Bluetooth
+     if (!s_running) {
+         if (s_paused) {
+             s_paused = false;
+@@ -1018,7 +1080,7 @@ void releaseTemporary() {
+ }
+ 
+ void startSecurityIfNeeded() {
+-    if (connected() && !s_encrypted) NimBLEDevice::startSecurity(s_conn);
++    if (s_running && s_connected && !s_encrypted) NimBLEDevice::startSecurity(s_conn);
+ }
+ 
+ bool hidConsumer(uint16_t usage, uint16_t holdMs) {
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index cd879fef..25200dbc 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -246,6 +246,7 @@ static void cfgSet(JsonDocument &d) {
+ // ------------------------------------------------------------------ hello
+ static void hello(JsonDocument &d) {
+     uint32_t id = d["id"] | 0u;
++    helloFrom(rxSource()); // v0.10: first, so the reply goes back over the same transport (BLE or USB)
+     markHello();
+     Serial.printf("[EmbedLink] hello from %s %s\n", (const char *)(d["app"] | "?"), (const char *)(d["ver"] | "?"));
+     Doc r;
+@@ -254,7 +255,7 @@ static void hello(JsonDocument &d) {
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+     for (const char *c :
+-         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal"})
++         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb"})
+         caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+diff --git a/src/modules/iphone/el_sys.cpp b/src/modules/iphone/el_sys.cpp
+index a413b2f4..2560201e 100644
+--- a/src/modules/iphone/el_sys.cpp
++++ b/src/modules/iphone/el_sys.cpp
+@@ -113,6 +113,7 @@ static int snapshot(TaskRow *&rows) {
+ static float round1(float v) { return roundf(v * 10) / 10; }
+ 
+ static String linkState() {
++    if (usbLinked()) return "usb cable";
+     if (linkReady()) return encrypted() ? "encrypted" : "connected";
+     if (paused()) return "paused";
+     if (running()) return connected() ? "connecting" : "advertising";
+diff --git a/src/modules/iphone/el_usb.cpp b/src/modules/iphone/el_usb.cpp
+new file mode 100644
+index 00000000..5f845a7f
+--- /dev/null
++++ b/src/modules/iphone/el_usb.cpp
+@@ -0,0 +1,219 @@
++// EmbedLink v0.10: the phone link over a USB cable.
++//
++// iOS gives apps no access to USB serial, but it does give every app CoreMIDI, and an iPhone with a
++// Lightning (or USB-C) to USB camera adapter is a USB host for class-compliant MIDI devices. So the T-Embed
++// becomes a USB MIDI device named "EmbedLink" and the usual JSON Lines byte stream travels inside SysEx
++// messages (PROTOCOL.md, "USB cable transport"):
++//
++//     F0 7D 45 4C  <7-bit packed bytes>  F7        7D = non-commercial id, 45 4C = "EL"
++//
++// Packing: each group of up to 7 raw bytes becomes one byte holding their top bits (bit i = byte i), then the
++// 7 bytes with the top bit cleared. Frames carry at most EL_USB_FRAME raw bytes; lines may span frames.
++//
++// The ESP32-S3 has one USB PHY. Bruce boots it as the USB-Serial-JTAG console; starting the cable link moves
++// it to TinyUSB (like Bruce's BadUSB does) until the next reboot.
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
++#include "el_internal.h"
++#include "sdkconfig.h"
++#include "soc/soc_caps.h"
++
++#if SOC_USB_OTG_SUPPORTED && CONFIG_TINYUSB_MIDI_ENABLED && defined(USB_as_HID)
++#include "esp32-hal-tinyusb.h"
++#include <USB.h>
++#if defined(PMIC_BQ25896)
++#include "hal/power/pmic.h"
++#endif
++
++namespace EL {
++
++static const size_t EL_USB_FRAME = 245; // raw bytes per SysEx frame (35 groups -> 280 B + 5 B framing)
++static const uint8_t HDR[] = {0xF0, 0x7D, 0x45, 0x4C};
++
++static volatile bool s_started = false;
++static volatile bool s_failed = false; // the port was already taken by another USB feature
++static bool s_wasMounted = false;
++static uint32_t s_mountedAt = 0;
++static uint8_t s_pmicStep = 0;
++static SemaphoreHandle_t s_usbMtx = nullptr; // TinyUSB MIDI stream state isn't thread safe
++static TaskHandle_t s_rxTask = nullptr;
++
++// ------------------------------------------------------------------ descriptor (as the core's USBMIDI.cpp,
++// without pulling that library in; the name shows up in iOS as the MIDI device / endpoint name)
++static uint16_t loadDescriptor(uint8_t *dst, uint8_t *itf) {
++    uint8_t str = tinyusb_add_string_descriptor("EmbedLink");
++    uint8_t epIn = tinyusb_get_free_in_endpoint();
++    uint8_t epOut = tinyusb_get_free_out_endpoint();
++    if (!epIn || !epOut) return 0;
++    uint8_t d[TUD_MIDI_DESC_LEN] = {
++        TUD_MIDI_DESCRIPTOR(*itf, str, epOut, (uint8_t)(0x80 | epIn), CFG_TUD_ENDPOINT_SIZE),
++    };
++    *itf += 2;
++    memcpy(dst, d, TUD_MIDI_DESC_LEN);
++    return TUD_MIDI_DESC_LEN;
++}
++
++// ------------------------------------------------------------------ RX: SysEx frames -> byte stream
++struct Rx {
++    uint8_t hdr = 0;    // header bytes matched so far (4 = inside a frame)
++    uint8_t pos = 0;    // position in the current 8-byte group (0 = top-bits byte)
++    uint8_t msb = 0;
++    uint8_t out[256];
++    size_t n = 0;
++    void flush() {
++        if (n) usbFeed(out, n);
++        n = 0;
++    }
++    void byte(uint8_t b) {
++        if (b >= 0xF8) return; // real-time messages may sit anywhere, even inside SysEx
++        if (b == 0xF0) {
++            hdr = 1, pos = 0;
++            return;
++        }
++        if (hdr < 4) {
++            if (hdr && b == HDR[hdr]) hdr++;
++            else hdr = 0;
++            return;
++        }
++        if (b & 0x80) { // F7 ends the frame; any other status byte aborts it
++            hdr = 0;
++            flush();
++            return;
++        }
++        if (pos == 0) msb = b;
++        else {
++            out[n++] = b | (((msb >> (pos - 1)) & 1) << 7);
++            if (n == sizeof(out)) flush();
++        }
++        pos = (pos + 1) & 7;
++    }
++};
++
++static void rxTask(void *) {
++    static Rx rx;
++    uint8_t buf[64];
++    for (;;) {
++        bool got = false;
++        if (tud_mounted()) {
++            xSemaphoreTake(s_usbMtx, portMAX_DELAY);
++            uint32_t n = tud_midi_available() ? tud_midi_stream_read(buf, sizeof(buf)) : 0;
++            xSemaphoreGive(s_usbMtx);
++            for (uint32_t i = 0; i < n; i++) rx.byte(buf[i]);
++            got = n > 0;
++        }
++        if (!got) {
++            rx.flush();
++            vTaskDelay(pdMS_TO_TICKS(2));
++        }
++    }
++}
++
++// ------------------------------------------------------------------ TX: byte stream -> SysEx frames
++static bool writeAll(const uint8_t *p, size_t n) {
++    uint32_t idle = millis();
++    while (n) {
++        if (!tud_mounted()) return false;
++        xSemaphoreTake(s_usbMtx, portMAX_DELAY);
++        uint32_t w = tud_midi_stream_write(0, p, n);
++        xSemaphoreGive(s_usbMtx);
++        if (w) {
++            p += w, n -= w;
++            idle = millis();
++        } else {
++            if (millis() - idle > 1000) return false; // host stopped reading (app closed the port)
++            vTaskDelay(1);
++        }
++    }
++    return true;
++}
++
++bool usbWrite(const uint8_t *data, size_t len) {
++    if (!s_started) return false;
++    uint8_t f[sizeof(HDR) + EL_USB_FRAME + EL_USB_FRAME / 7 + 2];
++    while (len) {
++        size_t take = len < EL_USB_FRAME ? len : EL_USB_FRAME;
++        size_t o = 0;
++        memcpy(f, HDR, sizeof(HDR));
++        o = sizeof(HDR);
++        for (size_t g = 0; g < take; g += 7) {
++            size_t k = take - g < 7 ? take - g : 7;
++            uint8_t m = 0;
++            for (size_t i = 0; i < k; i++) m |= ((data[g + i] >> 7) & 1) << i;
++            f[o++] = m;
++            for (size_t i = 0; i < k; i++) f[o++] = data[g + i] & 0x7F;
++        }
++        f[o++] = 0xF7;
++        if (!writeAll(f, o)) return false;
++        data += take, len -= take;
++    }
++    return true;
++}
++
++// ------------------------------------------------------------------ lifecycle
++bool usbMounted() { return s_started && tud_mounted(); }
++bool usbStarted() { return s_started; }
++
++bool usbStart() {
++    if (s_started) return true;
++    if (s_failed) return false;
++    if (tinyusb_enable_interface(USB_INTERFACE_MIDI, TUD_MIDI_DESC_LEN, loadDescriptor) != ESP_OK) {
++        s_failed = true; // BadUSB & co. started the port already: needs a reboot
++        return false;
++    }
++    if (!s_usbMtx) s_usbMtx = xSemaphoreCreateMutex();
++    USB.productName("EmbedLink");
++    USB.manufacturerName("EmbedLink");
++    USB.usbPower(100); // iPhones refuse accessories that ask for more without a powered adapter
++    if (!USB.begin()) {
++        s_failed = true;
++        return false;
++    }
++    s_started = true;
++    if (!s_rxTask) xTaskCreatePinnedToCore(rxTask, "embedlinkUsb", 3072, nullptr, 2, &s_rxTask, 0);
++    Serial.println("[EmbedLink] USB switched to the iPhone cable link (USB MIDI)"); // last words on USB serial
++    return true;
++}
++
++// Link worker, every pass (~20 Hz): unplug detection and the charger input limit.
++void usbTick() {
++    if (!s_started) return;
++    bool m = tud_mounted();
++    if (m && !s_wasMounted) {
++        s_mountedAt = millis();
++        s_pmicStep = 0;
++    }
++    if (!m && s_wasMounted) usbLinkLost();
++    s_wasMounted = m;
++#if defined(PMIC_BQ25896)
++    // The charger's own USB detection sets a 500 mA input limit a moment after plug-in; an iPhone camera adapter
++    // only gives 100 mA and cuts accessories that pull more ("needs too much power"). Re-apply 100 mA a few times
++    // after each mount; the battery covers the rest. Back to normal on the next reboot.
++    static const uint16_t at[] = {300, 1500, 4000};
++    if (m && s_pmicStep < 3 && millis() - s_mountedAt > at[s_pmicStep]) {
++        s_pmicStep++;
++        hal_pmic_set_input_current_limit(100);
++    }
++#endif
++}
++
++String usbState() {
++    if (s_failed) return "USB busy: reboot first";
++    if (!s_started) return "off";
++    if (usbLinked()) return "iPhone linked";
++    if (tud_mounted()) return "plugged in, waiting for app";
++    return "waiting for cable";
++}
++
++} // namespace EL
++
++#else // no native USB on this board: the cable link is simply unavailable
++namespace EL {
++bool usbMounted() { return false; }
++bool usbStarted() { return false; }
++bool usbStart() { return false; }
++bool usbWrite(const uint8_t *, size_t) { return false; }
++void usbTick() {}
++String usbState() { return "not supported"; }
++} // namespace EL
++#endif
++#endif
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 3da369bc..9e6b39c6 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -30,7 +30,8 @@ struct Config {
+     int leashM = 8;
+     String alarmSound = "siren";     // siren | voice | horn
+     String callName = "Mom";
+-    String portalTemplate = "";      // v0.6: active Evil Portal template file under /portals ("" = Bruce default)
++    String portalTemplate = "";
++    bool usbBoot = false;            // v0.10: switch USB to the iPhone cable link at boot      // v0.6: active Evil Portal template file under /portals ("" = Bruce default)
+ };
+ Config &cfg();
+ void saveCfg();
+@@ -63,6 +64,12 @@ bool running();       // BLE stack owned by EmbedLink
+ bool connected();     // a central is connected (and subscribed)
+ bool linkReady();     // connected + subscribed + hello received
+ bool encrypted();
++// v0.10: USB cable link (iPhone via Lightning/USB-C camera adapter, USB MIDI). Switching the USB port from
++// serial to MIDI can't be undone without a reboot; Bruce's USB features (BadUSB, …) need a reboot after it.
++bool usbStart();      // false when the port is already taken by another USB feature
++bool usbStarted();
++bool usbLinked();     // the phone talks over the cable right now
++String usbState();
+ int rssi();           // link RSSI, 0 when unknown
+ uint16_t mtu();
+ String peerName();
+-- 
+2.56.1
+

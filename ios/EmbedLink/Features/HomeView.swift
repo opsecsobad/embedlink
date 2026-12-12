@@ -122,7 +122,7 @@ struct HomeView: View {
     private var statusText: String {
         switch model.linkStatus {
         case .connected:
-            var parts = ["Connected"]
+            var parts = [model.linkMedium == .usb ? "Connected · USB cable" : "Connected"]
             if let r = model.linkRSSI { parts.append("\(r) dBm") }
             if let b = model.battery { parts.append("🔋 \(b)%") }
             return parts.joined(separator: " · ")

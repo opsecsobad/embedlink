@@ -37,6 +37,13 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
   Test `testWhichPathsPauseTheLink`. Core tests on Linux: 85 passed.
 - Unverified on the iPhone: the new toasts/menu flow with v0.5 firmware.
 
+## Done (2026-12-12, v0.10 USB cable link, dev)
+- `USBLink.swift` (core): `SysExCodec` (PROTOCOL.md USB cable transport) + `DualTransport` (BLE + cable, cable
+  wins when plugged in, re-handshake on switch). Tests: `USBLinkTests` (4, pass on Linux).
+- `MIDITransport.swift` (app): CoreMIDI, finds the "EmbedLink" endpoints, legacy packet-list API (deprecation
+  warnings expected). `AppModel.linkMedium`, Home shows "Connected · USB cable".
+- **Unverified:** not compiled with Xcode yet (CI), not tested with the device.
+
 ## In progress
 - Nothing half-written.
 

@@ -383,3 +383,18 @@ Done (on `embedlink-dev`, then promoted to `embedlink` for the v0.11.0 release):
   hook, no status bar over the list).
 - Verify on hardware: lock/safe flow and animation timing, list menu icons at 18 px, Phone Keyboard on a PC/Mac,
   payload run + stop, Scroll Wheel over BLE (AssistiveTouch) and over the cable, Screen tab frame rate.
+
+## Session 14 (2026-12-13): v0.12.0 / v0.12.1, cable link without an adapter
+
+- **Done:** T-Embed as USB host for a plain Lightning/USB-C cable (`el_usbhost.cpp`): OTG 5 V, IDF USB host,
+  config 3 picked via `-Wl,--wrap=usbh_dev_submit_ctrl_urb`, usbmux v2 + TCP-like connection to the app on
+  127.0.0.1:62790, lockdown 62078 probe. Charging cap (`hal_pmic_set_boost_limit`, upstream hook in
+  `hal/power/pmic.*`), 20% cut-off, Charge iPhone screen, ⚡ in the pixel status bar (`EMBEDLINK_BATT_TEXT` hook in
+  `core/display.cpp` drawBatteryStatus), Back = lock screen reads GPIO 6 directly (dimmed-screen wake ate EscPress).
+  Screen mirror `scr` sliced with CRC (4 KB line limit).
+- **Verified on hardware:** iPhone enumerates (05AC:12A8), config 3, usbmux v2 answers, lockdown SYN-ACK, app
+  connection carried 1.5 KB in / 7.3 KB out.
+- **Open:** the app connection drops after the first exchange (screen now shows "Last drop" + link count; get a
+  photo + the app's Home activity list). Lock screen fix and bolt not yet confirmed by the user.
+- Touched upstream files added: `src/hal/power/pmic.{h,cpp}` (boost limit), `src/core/display.cpp`
+  (battery text hook), board ini (`--wrap=usbh_dev_submit_ctrl_urb`).

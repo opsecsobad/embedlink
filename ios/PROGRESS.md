@@ -252,3 +252,12 @@ version in System Monitor.
 - Agent: `AgentProgress` (Core, tested) → steps + percentage on the Agent page; local notifications when Claude is
   ready / needs sign-in / failed.
 - Core tests: 126 pass on Linux. Unverified on an iPhone: everything above.
+
+## v0.12 (2026-12-13)
+
+- `MuxTransport` (app target): NWListener on 127.0.0.1:62790 for the no-adapter cable (T-Embed connects through
+  usbmux). `FirstReadyTransport` (core, tested) combines it with `MIDITransport` as the USB side of `DualTransport`.
+- Screen tab polls `scr` in slices with CRC, over Bluetooth too.
+- Releases: `.github/workflows/release.yml` publishes a pre-release from main whenever `MARKETING_VERSION` is new.
+- **Open:** first iPhone test connected but dropped back to "Connecting…"; handle NWConnection `.waiting` and log
+  MuxTransport state changes once the drop reason is known.

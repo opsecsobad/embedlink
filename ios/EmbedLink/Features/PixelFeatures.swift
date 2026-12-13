@@ -63,29 +63,22 @@ private struct ColorToggle: View {
 
 struct KeyboardMouseView: View {
     @Environment(AppModel.self) private var model
-    @State private var mods: [String] = []
-    @State private var shift = false
-    @State private var draft = ""
+    @State private var typing = false
     @State private var lastDrag: CGSize = .zero
     @State private var lastScroll: CGFloat = 0
-
-    private let shifted: [Character: Character] = [
-        "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*", "9": "(", "0": ")", ",": "<", ".": ">",
-    ]
 
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     ColorToggle(title: model.kbdOS.name, symbol: model.kbdOS.superSymbol, color: model.kbdOS.color, deep: model.kbdOS.colorDeep) {
-                        mods.removeAll()
                         model.setKeyboardOS(model.kbdOS.next)
                     }
                     .accessibilityLabel("Computer system: \(model.kbdOS.name). Tap to change.")
-                    ColorToggle(title: model.kbdLive ? "Send as I type" : "Type, then send",
-                                color: model.kbdLive ? Pix.mint : Color(hex: "#ff5a5a"),
-                                deep: model.kbdLive ? Color(hex: "#3fb886") : Color(hex: "#c23434")) {
-                        model.kbdLive.toggle()
+                    ColorToggle(title: typing ? "Hide keyboard" : "Keyboard", symbol: "keyboard",
+                                color: typing ? Pix.mint : Color(hex: "#ff5a5a"),
+                                deep: typing ? Color(hex: "#3fb886") : Color(hex: "#c23434")) {
+                        typing.toggle()
                     }
                     .layoutPriority(1)
                 }
@@ -97,9 +90,7 @@ struct KeyboardMouseView: View {
                 }
                 output
                 chips
-                if !model.kbdLive { draftBox }
-                keyboard
-                Text("English (US) layout. Tap \(model.kbdOS.superLabel) twice to press it on its own.")
+                Text("Types with the iPhone keyboard, English (US) layout. The bar above it has Esc, Tab, Ctrl, Alt, \(model.kbdOS.superLabel), arrows and F-keys: tap a modifier, then a key (Ctrl, C). Tap a modifier twice to press it on its own.")
                     .font(Pix.font(12)).foregroundStyle(Pix.haze).frame(maxWidth: .infinity, alignment: .leading)
                 NavigationLink(value: HomeRoute.payloads) {
                     PixListRowLabel(title: "Payloads", subtitle: "Import and run Ducky scripts", symbol: "doc.text.fill", color: Pix.ember)
@@ -113,7 +104,19 @@ struct KeyboardMouseView: View {
         .background(Pix.night)
         .navigationTitle("Keyboard and mouse")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { if model.isConnected { model.openPhoneKeyboard() } }
+        .background(
+            NativeKeyboard(active: $typing, os: model.kbdOS,
+                           onText: { model.kbdType($0) },
+                           onKeys: { model.kbdCombo($0) })
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .accessibilityHidden(true)
+        )
+        .onAppear {
+            if model.isConnected { model.openPhoneKeyboard() }
+            typing = true
+        }
+        .onDisappear { typing = false }
     }
 
     private var trackpad: some View {
@@ -210,25 +213,6 @@ struct KeyboardMouseView: View {
         }
     }
 
-    private var draftBox: some View {
-        HStack(spacing: 6) {
-            Text(draft.isEmpty ? "Type, then send" : draft)
-                .font(Pix.font(14)).foregroundStyle(draft.isEmpty ? Pix.haze : Pix.cream).lineLimit(1)
-            Spacer()
-            Button("Send") {
-                model.kbdType(draft)
-                draft = ""
-            }
-            .font(Pix.font(14, .semibold))
-            .foregroundStyle(Pix.ink)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Color(hex: "#ff5a5a"), in: PixelFrame(step: 2))
-            .disabled(draft.isEmpty)
-        }
-        .padding(.leading, 10).padding(.trailing, 5).padding(.vertical, 5)
-        .background(Pix.ink, in: PixelFrame(step: 3))
-    }
-
     private func label(_ k: String) -> String {
         switch k {
         case "win": return "Win"
@@ -245,103 +229,6 @@ struct KeyboardMouseView: View {
         case "prtsc": return "PrtSc"
         default: return k.count == 1 ? k.uppercased() : k.capitalized
         }
-    }
-
-    // US layout rows; the bottom row depends on the system.
-    private var keyboard: some View {
-        let rows: [[String]] = [
-            Array("1234567890").map(String.init),
-            Array("qwertyuiop").map(String.init),
-            Array("asdfghjkl").map(String.init) + ["enter"],
-            ["shift"] + Array("zxcvbnm,.").map(String.init) + ["bksp"],
-        ]
-        let bottom: [String] = model.kbdOS == .mac ? ["esc", "ctrl", "option", "cmd", "space", "tab"]
-            : ["esc", "ctrl", model.kbdOS.superKey, "alt", "space", "tab"]
-        return VStack(spacing: 5) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 4) { ForEach(row, id: \.self) { key($0) } }
-            }
-            HStack(spacing: 4) { ForEach(bottom, id: \.self) { key($0) } }
-        }
-    }
-
-    @ViewBuilder
-    private func key(_ k: String) -> some View {
-        let isMod = ["ctrl", "alt", "option", "cmd", "win", "super"].contains(k)
-        let isSuper = k == model.kbdOS.superKey
-        let on = (isMod && mods.contains(k)) || (k == "shift" && shift)
-        Button {
-            press(k)
-        } label: {
-            Group {
-                if isSuper {
-                    Image(systemName: model.kbdOS.superSymbol).font(.system(size: 13, weight: .bold))
-                } else {
-                    Text(keyCap(k)).font(Pix.font(k.count == 1 ? 16 : 13))
-                }
-            }
-            .foregroundStyle(on ? Pix.ink : (isSuper ? Color(hex: "#5ac8fa") : Pix.cream))
-            .frame(maxWidth: .infinity, minHeight: 38)
-            .background(on ? (isSuper ? Color(hex: "#5ac8fa") : Pix.ember) : (isSuper ? Pix.ink : (isMod || k.count > 1 ? Pix.shellEdge : Pix.dusk)),
-                        in: PixelFrame(step: 2))
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: k == "space" ? .infinity : nil)
-        .layoutPriority(k == "space" ? 1 : 0)
-        .accessibilityLabel(k == model.kbdOS.superKey ? model.kbdOS.superLabel : label(k))
-    }
-
-    private func keyCap(_ k: String) -> String {
-        switch k {
-        case "enter": return model.kbdOS == .mac ? "return" : "Enter"
-        case "bksp": return "⌫"
-        case "shift": return "⇧"
-        case "space": return "space"
-        case "ctrl": return model.kbdOS == .mac ? "⌃" : "Ctrl"
-        case "option": return "⌥"
-        default:
-            if k.count == 1 { return shift ? String(shifted[Character(k)] ?? Character(k.uppercased())) : k }
-            return label(k)
-        }
-    }
-
-    private func press(_ k: String) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let isMod = ["ctrl", "alt", "option", "cmd", "win", "super"].contains(k)
-        if isMod {
-            if mods.contains(k) {
-                // tapped twice: press it on its own (e.g. the Start menu)
-                mods.removeAll { $0 == k }
-                if mods.isEmpty { model.kbdCombo([k]) }
-            } else {
-                mods.append(k)
-            }
-            return
-        }
-        if k == "shift" { shift.toggle(); return }
-        let special = ["enter", "bksp", "esc", "tab", "space"].contains(k)
-        if !mods.isEmpty {
-            model.kbdCombo(mods + [k == "space" ? "space" : k])
-            mods.removeAll()
-            shift = false
-            return
-        }
-        if special {
-            if !model.kbdLive && (k == "bksp" || k == "space") {
-                if k == "bksp" { if !draft.isEmpty { draft.removeLast() } } else { draft += " " }
-                return
-            }
-            if !model.kbdLive && k == "enter" && !draft.isEmpty {
-                model.kbdType(draft)
-                draft = ""
-                return
-            }
-            if k == "space" { model.kbdType(" ") } else { model.kbdCombo([k]) }
-            return
-        }
-        let ch = keyCap(k)
-        shift = false
-        if model.kbdLive { model.kbdType(ch) } else { draft += ch }
     }
 }
 

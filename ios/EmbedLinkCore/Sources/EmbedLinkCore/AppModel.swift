@@ -92,6 +92,8 @@ public final class AppModel {
     @ObservationIgnored var screenSeq = 0
     @ObservationIgnored var screenShown = 0
     @ObservationIgnored var screenWatchers = 0
+    @ObservationIgnored var screenDelta = ScreenDelta()
+    @ObservationIgnored var screenNeedsKey = true
     @ObservationIgnored var mouseAcc: (dx: Double, dy: Double, w: Double) = (0, 0, 0)
     @ObservationIgnored var mouseFlushAt: Date = .distantPast
     @ObservationIgnored var tasks: [String: Task<Void, Never>] = [:]
@@ -659,6 +661,7 @@ public final class AppModel {
         case .other(let m):
             if m.type == "prompt" { handlePromptEvent(m.fields) }
             else if m.type == "scr.f" { handleScreenPush(m) }
+            else if m.type == "scr.d" { handleScreenDelta(m) }
         }
     }
 

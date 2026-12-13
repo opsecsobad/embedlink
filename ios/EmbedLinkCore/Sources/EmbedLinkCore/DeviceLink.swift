@@ -72,7 +72,7 @@ public final class DeviceLink {
     static let knownEvents: Set<String> = [
         "status", "cap", "adv", "rssi", "alarm", "leash", "fakecall", "viz", "gps.want", "wd.net", "wd.state",
         "portal.cred", "portal.state", "link.limited", "cfg",
-        "bt.track.stop", "viz.f", "prompt", "scr.f",
+        "bt.track.stop", "viz.f", "prompt", "scr.f", "scr.d",
     ]
 
     private final class Pending {
@@ -256,7 +256,7 @@ public final class DeviceLink {
             onLog?(.note, "bad line: \(error)")
             return
         }
-        if m.type != "viz.f" && m.type != "scr.f" && m.type != "rssi" && !(m.id.map(quietIDs.contains) ?? false) { onLog?(.fromDevice, m.json) }
+        if m.type != "viz.f" && m.type != "scr.f" && m.type != "scr.d" && m.type != "rssi" && !(m.id.map(quietIDs.contains) ?? false) { onLog?(.fromDevice, m.json) }
         let id = m.id
 
         switch m.type {

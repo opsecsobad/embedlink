@@ -401,3 +401,12 @@ shows "update the firmware".
 - USB port ownership: every `USB.begin()` on the device goes through a claim. If the port is the USB host for the
   cable link but nothing is plugged in, the host is stopped and the USB feature gets the port; with an iPhone
   plugged in the feature is refused with a message. Caps gain `usbclaim`.
+
+### 2026-12-13 · both · screen deltas (v0.13.4, backward compatible)
+
+- `scr.sub` gains `"delta":true` (allowed over Bluetooth too) and `"reset":true` (force a keyframe). The device then
+  sends `{"t":"scr.d","w":320,"h":170,"k":0|1,"b":"<base64 ops>"}` when the screen changed. ops rebuild the tft-log
+  record list from the previous frame's: literal records (start 0xAA, size byte) and copy runs `0xCC first count`
+  (indexes into the previous list). `k:1` = keyframe without copies. A failed send forces a keyframe; an app that
+  can't apply a frame re-subscribes with `reset`. The device sends at most every `ms` and at most half the time
+  (slow links get fewer frames). Caps gain `scrdelta`. Without `delta` the cable-only `scr.f` stays.

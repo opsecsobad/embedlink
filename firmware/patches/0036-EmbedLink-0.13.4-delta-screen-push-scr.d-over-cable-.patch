@@ -1,0 +1,236 @@
+From ef006aad372547c4bd45b35cc7c792e081fc8952 Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sun, 13 Dec 2026 04:53:14 +0100
+Subject: [PATCH 36/36] EmbedLink 0.13.4: delta screen push (scr.d) over cable
+ and Bluetooth, adaptive frame rate
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/modules/iphone/el_look.cpp  | 153 +++++++++++++++++++++++++++-----
+ src/modules/iphone/el_proto.cpp |   2 +-
+ src/modules/iphone/embedlink.h  |   2 +-
+ 3 files changed, 132 insertions(+), 25 deletions(-)
+
+diff --git a/src/modules/iphone/el_look.cpp b/src/modules/iphone/el_look.cpp
+index 1e65a6e0..8c92190b 100644
+--- a/src/modules/iphone/el_look.cpp
++++ b/src/modules/iphone/el_look.cpp
+@@ -11,6 +11,7 @@
+ #include <globals.h>
+ #include "esp_rom_crc.h"
+ #include <algorithm>
++#include <new>
+ #include <vector>
+ 
+ #ifdef HAS_RGB_LED
+@@ -495,18 +496,25 @@ void screenMirror(uint32_t id, JsonDocument &d) {
+     replyOk(id, r);
+ }
+ 
+-// v0.13.3 pushed screen (cable only). {"t":"scr.sub","id":N,"on":true,"ms":60} -> ok {"push":true}: while the
+-// subscription is renewed (every <= 5 s), the link worker sends {"t":"scr.f","w":320,"h":170,"crc":C,"b":"<base64
+-// log>"} as one line whenever the screen changed, checked every `ms`. One line instead of a request per slice;
+-// lines can be ~33 KB, which only the cable carries well (the app accepts up to 128 KB per line from 0.13.3).
++// v0.13.3/0.13.4 pushed screen. {"t":"scr.sub","id":N,"on":true,"ms":60,"delta":true,"reset":true} -> ok
++// {"push":true}. While renewed (every <= 5 s) the link worker checks the tft log every `ms` and, when it changed,
++// sends one line:
++//  - delta (0.13.4, cable and Bluetooth): {"t":"scr.d","w":320,"h":170,"k":0|1,"b":"<base64 ops>"}. ops rebuild the
++//    record list from the previous frame's: a literal record (starts 0xAA, its own size byte) or a copy run
++//    0xCC <first previous index> <count>. k=1 = keyframe (no copies; the app drops its previous list). Menus usually
++//    change a few records, so a frame is a few hundred bytes instead of ~33 KB: fast enough for Bluetooth.
++//  - full (0.13.3 apps, cable only): {"t":"scr.f","w":..,"h":..,"crc":C,"b":"<base64 log>"}.
++// "reset" (first subscription of a screen session) forces a keyframe.
+ static volatile uint32_t s_pushUntil = 0;
+ static volatile uint16_t s_pushMs = 60;
+-static volatile bool s_pushForce = false;
++static volatile bool s_pushForce = false, s_pushDelta = false;
+ void screenSub(uint32_t id, JsonDocument &d) {
+     bool on = d["on"] | true;
+-    if (on && !usbLinked()) return (void)replyErr(id, "cable_only", "screen push needs the USB cable");
++    bool delta = d["delta"] | false;
++    if (on && !delta && !usbLinked()) return (void)replyErr(id, "cable_only", "full-frame push needs the USB cable");
+     if (on) {
+-        if (!s_pushUntil) s_pushForce = true; // fresh subscriber: send the current screen right away
++        if (!s_pushUntil || (d["reset"] | false) || delta != s_pushDelta) s_pushForce = true;
++        s_pushDelta = delta;
+         s_pushMs = constrain((int)(d["ms"] | 60), 30, 1000);
+         s_pushUntil = millis() + 5000;
+         if (!s_pushUntil) s_pushUntil = 1;
+@@ -516,33 +524,132 @@ void screenSub(uint32_t id, JsonDocument &d) {
+     replyOk(id, r);
+ }
+ 
++static const int REC_MAX = MAX_LOG_ENTRIES + 4;
++struct ScrFrame {
++    uint8_t *raw = nullptr;
++    size_t n = 0;
++    uint16_t off[REC_MAX];
++    uint8_t len[REC_MAX];
++    uint32_t hash[REC_MAX];
++    int count = 0;
++    void index() {
++        count = 0;
++        size_t i = 0;
++        while (i + 3 <= n && count < REC_MAX && raw[i] == LOG_PACKET_HEADER) {
++            uint8_t sz = raw[i + 1];
++            if (sz < 3 || i + sz > n) break;
++            off[count] = i;
++            len[count] = sz;
++            hash[count] = esp_rom_crc32_le(0, raw + i, sz);
++            count++;
++            i += sz;
++        }
++        n = i; // drop a torn tail
++    }
++};
++
++// ops for `cur` against `prev` (keyframe when prev is null). Returns the ops length.
++static size_t screenDelta(const ScrFrame &cur, const ScrFrame *prev, uint8_t *ops) {
++    size_t o = 0;
++    int runStart = -1, runCount = 0, lastJ = -1;
++    auto flush = [&]() {
++        if (runCount) ops[o++] = 0xCC, ops[o++] = (uint8_t)runStart, ops[o++] = (uint8_t)runCount;
++        runCount = 0;
++    };
++    for (int k = 0; k < cur.count; k++) {
++        int j = -1;
++        if (prev) {
++            auto same = [&](int q) {
++                return q >= 0 && q < prev->count && q < 256 && prev->hash[q] == cur.hash[k] && prev->len[q] == cur.len[k] &&
++                       !memcmp(prev->raw + prev->off[q], cur.raw + cur.off[k], cur.len[k]);
++            };
++            if (same(lastJ + 1)) j = lastJ + 1; // the common case: the next record is still there
++            else
++                for (int q = 0; q < prev->count && q < 256; q++)
++                    if (same(q)) {
++                        j = q;
++                        break;
++                    }
++        }
++        if (j >= 0) {
++            if (runCount && j == runStart + runCount && runCount < 255) runCount++;
++            else {
++                flush();
++                runStart = j, runCount = 1;
++            }
++            lastJ = j;
++        } else {
++            flush();
++            memcpy(ops + o, cur.raw + cur.off[k], cur.len[k]);
++            o += cur.len[k];
++            lastJ = -1;
++        }
++    }
++    flush();
++    return o;
++}
++
+ void screenPushTick() {
+     if (!s_pushUntil) return;
+-    if ((int32_t)(millis() - s_pushUntil) > 0 || !usbLinked()) {
++    if ((int32_t)(millis() - s_pushUntil) > 0 || !linkReady()) {
+         s_pushUntil = 0;
+         return;
+     }
+-    static uint32_t last = 0, lastCrc = 0;
+-    if (millis() - last < s_pushMs) return;
++    static uint32_t last = 0, lastCrc = 0, busyMs = 0;
++    // never spend more than about half the time sending: a slow link (Bluetooth) gets fewer, still current frames
++    if (millis() - last < max((uint32_t)s_pushMs, busyMs * 2)) return;
+     last = millis();
+     ensureTftLog();
+-    static uint8_t *raw = nullptr;
++    static ScrFrame *fa = nullptr, *fb = nullptr;
++    static ScrFrame *cur = nullptr, *prev = nullptr;
++    static bool havePrev = false;
++    static uint8_t *ops = nullptr;
+     static char *line = nullptr;
+     const size_t cap = MAX_LOG_SIZE * MAX_LOG_ENTRIES + 64, lineCap = cap * 4 / 3 + 128;
+-    if (!raw) raw = (uint8_t *)ps_malloc(cap);
+-    if (!line) line = (char *)ps_malloc(lineCap);
+-    if (!raw || !line) return;
+-    size_t n = 0;
+-    tft.getBinLog(raw, n);
+-    uint32_t crc = esp_rom_crc32_le(0, raw, n);
++    if (!fa) {
++        void *pa = ps_malloc(sizeof(ScrFrame)), *pb = ps_malloc(sizeof(ScrFrame));
++        fa = pa ? new (pa) ScrFrame() : nullptr;
++        fb = pb ? new (pb) ScrFrame() : nullptr;
++        if (fa) fa->raw = (uint8_t *)ps_malloc(cap);
++        if (fb) fb->raw = (uint8_t *)ps_malloc(cap);
++        ops = (uint8_t *)ps_malloc(cap + 64);
++        line = (char *)ps_malloc(lineCap);
++        cur = fa, prev = fb;
++    }
++    if (!fa || !fb || !fa->raw || !fb->raw || !ops || !line) return;
++    tft.getBinLog(cur->raw, cur->n);
++    uint32_t crc = esp_rom_crc32_le(0, cur->raw, cur->n);
+     if (crc == lastCrc && !s_pushForce) return;
+-    s_pushForce = false;
+-    int h = snprintf(line, 96, "{\"t\":\"scr.f\",\"w\":%d,\"h\":%d,\"crc\":%lu,\"b\":\"", (int)tftWidth, (int)tftHeight,
++    bool key = s_pushForce || !havePrev;
++    uint32_t t0 = millis();
++    int h;
++    size_t bodyLen;
++    if (s_pushDelta) {
++        cur->index();
++        size_t on = screenDelta(*cur, key ? nullptr : prev, ops);
++        h = snprintf(line, 96, "{\"t\":\"scr.d\",\"w\":%d,\"h\":%d,\"k\":%d,\"b\":\"", (int)tftWidth, (int)tftHeight, key ? 1 : 0);
++        bodyLen = b64encodeTo(ops, on, line + h, lineCap - h - 4);
++    } else {
++        h = snprintf(line, 96, "{\"t\":\"scr.f\",\"w\":%d,\"h\":%d,\"crc\":%lu,\"b\":\"", (int)tftWidth, (int)tftHeight,
+                      (unsigned long)crc);
+-    size_t b = b64encodeTo(raw, n, line + h, lineCap - h - 4);
+-    line[h + b] = '"';
+-    line[h + b + 1] = '}';
+-    if (sendRaw(line, h + b + 2)) lastCrc = crc; // a failed send is retried on the next tick
++        bodyLen = b64encodeTo(cur->raw, cur->n, line + h, lineCap - h - 4);
++    }
++    line[h + bodyLen] = '"';
++    line[h + bodyLen + 1] = '}';
++    bool ok = sendRaw(line, h + bodyLen + 2);
++    busyMs = millis() - t0;
++    if (!ok) { // the phone may have half a frame: start over with a keyframe
++        s_pushForce = true;
++        havePrev = false;
++        return;
++    }
++    s_pushForce = false;
++    lastCrc = crc;
++    if (s_pushDelta) {
++        ScrFrame *t = prev;
++        prev = cur, cur = t;
++        havePrev = true;
++    }
+ }
+ 
+ // v0.13 `scr.text`: what Bruce wrote on screen, as text lines (top to bottom, left to right), for the app's
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index f0048331..b1a0a95c 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -288,7 +288,7 @@ static void hello(JsonDocument &d) {
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+     for (const char *c :
+-         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb", "kbd", "scr", "lock", "look", "scrtext", "antenna", "prompt", "scrpush", "usbclaim"})
++         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb", "kbd", "scr", "lock", "look", "scrtext", "antenna", "prompt", "scrpush", "usbclaim", "scrdelta"})
+         caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 82f374c3..3dae77ab 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -10,7 +10,7 @@
+ #include <functional>
+ #include <vector>
+ 
+-#define EMBEDLINK_VERSION "0.13.3"
++#define EMBEDLINK_VERSION "0.13.4"
+ #define EMBEDLINK_PROTO 1
+ 
+ // iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
+-- 
+2.56.1
+

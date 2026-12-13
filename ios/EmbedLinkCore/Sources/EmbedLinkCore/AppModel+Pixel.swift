@@ -193,6 +193,22 @@ extension AppModel {
                     continue
                 }
                 do {
+                    // v0.13.4: change-only frames, on the cable and over Bluetooth
+                    if self.deviceInfo?.has("scrdelta") == true {
+                        let reset = self.screenNeedsKey
+                        self.screenNeedsKey = false
+                        _ = try await link.request(Message("scr.sub", id: link.makeID(), [
+                            "on": .bool(true), "delta": .bool(true), "reset": .bool(reset),
+                            "ms": .int(self.screenOnCable ? 40 : 90),
+                        ]), timeout: 4, quiet: true)
+                        self.screenPush = true
+                        self.screenError = nil
+                        // renew every 2 s, sooner when a keyframe is needed
+                        for _ in 0..<20 where !self.screenNeedsKey && !Task.isCancelled {
+                            try? await Task.sleep(nanoseconds: 100_000_000)
+                        }
+                        continue
+                    }
                     if self.screenOnCable, self.deviceInfo?.has("scrpush") == true {
                         _ = try await link.request(Message("scr.sub", id: link.makeID(), ["on": .bool(true), "ms": .int(50)]),
                                                    timeout: 4, quiet: true)
@@ -238,6 +254,8 @@ extension AppModel {
 
     public func stopScreen() {
         cancelTask("screen")
+        screenNeedsKey = true
+        screenDelta.reset()
         guard screenPush, isConnected, let link else { screenPush = false; return }
         screenPush = false
         Task { _ = try? await link.request(Message("scr.sub", id: link.makeID(), ["on": .bool(false)]), timeout: 3, quiet: true) }
@@ -248,13 +266,27 @@ extension AppModel {
         showScreen(base64: b64, width: m.int("w") ?? 320, height: m.int("h") ?? 170)
     }
 
+    /// `scr.d`: applied here in arrival order (cheap), drawn off the main thread.
+    func handleScreenDelta(_ m: Message) {
+        guard tasks["screen"] != nil, let b64 = m.string("b"), let ops = Data(base64Encoded: b64) else { return }
+        guard let log = screenDelta.apply([UInt8](ops), key: m.int("k") == 1) else {
+            screenDelta.reset()
+            screenNeedsKey = true  // the screen task re-subscribes with reset at once
+            return
+        }
+        showScreen(log: log, width: m.int("w") ?? 320, height: m.int("h") ?? 170)
+    }
+
     /// Decodes + draws off the main thread; a newer frame always wins over a slower older one.
     func showScreen(base64: String, width: Int, height: Int) {
+        guard let data = Data(base64Encoded: base64) else { return }
+        showScreen(log: [UInt8](data), width: width, height: height)
+    }
+
+    func showScreen(log: [UInt8], width: Int, height: Int) {
         screenSeq += 1
         let seq = screenSeq
         Task.detached(priority: .userInitiated) { [weak self] in
-            guard let data = Data(base64Encoded: base64) else { return }
-            let log = [UInt8](data)
             let frame = ScreenMirror.render(log: log, width: width, height: height)
             let lines = ScreenMirror.textLines(log: log)
             await MainActor.run { [weak self] in

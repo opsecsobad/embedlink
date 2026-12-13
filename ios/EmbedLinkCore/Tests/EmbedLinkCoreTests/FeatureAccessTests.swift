@@ -107,3 +107,25 @@ final class ScreenPushTests: XCTestCase {
         XCTAssertEqual(out, [.line(body), .line("short")])
     }
 }
+
+final class ScreenDeltaTests: XCTestCase {
+    private func rec(_ fn: UInt8, _ v: UInt8) -> [UInt8] { [0xAA, 5, fn, 0, v] }
+
+    func testKeyframeThenCopiesAndLiterals() {
+        var d = ScreenDelta()
+        let a = rec(0, 1), b = rec(2, 2), c = rec(16, 3), x = rec(16, 9)
+        XCTAssertEqual(d.apply(a + b + c, key: true), a + b + c)
+        // keep a and b (copy run 0,2), replace c with x
+        XCTAssertEqual(d.apply([0xCC, 0, 2] + x, key: false), a + b + x)
+        // reorder: x first, then a
+        XCTAssertEqual(d.apply([0xCC, 2, 1, 0xCC, 0, 1], key: false), x + a)
+    }
+
+    func testBadCopyAsksForKeyframe() {
+        var d = ScreenDelta()
+        _ = d.apply(rec(0, 1), key: true)
+        XCTAssertNil(d.apply([0xCC, 0, 5], key: false))
+        XCTAssertNil(d.apply([0x01, 0x02], key: false))
+        XCTAssertNil(d.apply([0xCC, 0, 1], key: true))
+    }
+}

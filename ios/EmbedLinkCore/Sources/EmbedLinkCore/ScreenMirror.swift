@@ -232,3 +232,43 @@ public enum ScreenMirror {
         return lines
     }
 }
+
+
+/// v0.13.4 screen deltas (`scr.d`): rebuilds the device's draw-log record list from the previous one.
+/// ops = literal records (start 0xAA, byte 1 = record size) or copy runs `0xCC first count` of previous records.
+public struct ScreenDelta: Sendable {
+    public private(set) var records: [ArraySlice<UInt8>] = []
+    public init() {}
+
+    /// Applies one frame; returns the full log to draw, or nil when it refers to records we don't have (then the
+    /// app asks for a keyframe).
+    public mutating func apply(_ ops: [UInt8], key: Bool) -> [UInt8]? {
+        if key { records.removeAll(keepingCapacity: true) }
+        let prev = records
+        var next: [ArraySlice<UInt8>] = []
+        next.reserveCapacity(max(prev.count, 16))
+        var i = 0
+        while i < ops.count {
+            switch ops[i] {
+            case 0xAA:
+                guard i + 1 < ops.count else { return nil }
+                let size = Int(ops[i + 1])
+                guard size >= 3, i + size <= ops.count else { return nil }
+                next.append(ops[i..<(i + size)])
+                i += size
+            case 0xCC:
+                guard i + 2 < ops.count, !key else { return nil }
+                let first = Int(ops[i + 1]), count = Int(ops[i + 2])
+                guard count > 0, first + count <= prev.count else { return nil }
+                next.append(contentsOf: prev[first..<(first + count)])
+                i += 3
+            default:
+                return nil
+            }
+        }
+        records = next.map { ArraySlice(Array($0)) }  // own the bytes: ops buffers don't outlive this call
+        return records.reduce(into: [UInt8]()) { $0.append(contentsOf: $1) }
+    }
+
+    public mutating func reset() { records.removeAll() }
+}

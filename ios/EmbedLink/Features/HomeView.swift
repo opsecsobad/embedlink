@@ -21,8 +21,9 @@ struct HomeView: View {
                     // v0.13.2: over the cable the T-Embed itself: its screen and its knob as buttons
                     DeviceScreenPanel()
                 } else {
-                    // v0.13.3: over Bluetooth, the features that run beside the link
+                    // v0.13.3: over Bluetooth, the features that run beside the link (v0.13.4: and the live screen)
                     linkModeCard
+                    DeviceScreenPanel(showText: false)
                     tileRows
                     bruceSection
                 }

@@ -1,0 +1,26 @@
+From 43bac12e91dc4349498132505f6c1086dc52bf0e Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sun, 13 Dec 2026 01:00:27 +0100
+Subject: [PATCH 29/29] EmbedLink 0.12.1
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/modules/iphone/embedlink.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 430c73e5..9b5f892c 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -10,7 +10,7 @@
+ #include <functional>
+ #include <vector>
+ 
+-#define EMBEDLINK_VERSION "0.12.0"
++#define EMBEDLINK_VERSION "0.12.1"
+ #define EMBEDLINK_PROTO 1
+ 
+ // iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
+-- 
+2.56.1
+

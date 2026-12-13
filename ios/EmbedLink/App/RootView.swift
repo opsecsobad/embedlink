@@ -68,6 +68,9 @@ struct RootView: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(item: Binding(get: { model.devicePrompt }, set: { _ in })) { p in
+            DevicePromptSheet(prompt: p)
+        }
     }
 }
 

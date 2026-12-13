@@ -26,7 +26,8 @@ struct BruceAppView: View {
             header
             if let r = running {
                 if !model.isConnected, BruceApp.linkPausing.contains(r.first ?? "") { pausedCard(r.first ?? "") } else { runningCard(r) }
-                if model.isConnected, !model.featureLines.isEmpty { outputCard }
+                if model.linkKind == .cable { DeviceScreenPanel() }
+                else if model.isConnected, !model.featureLines.isEmpty { outputCard }
                 if model.isConnected, let m = model.bruceMenu, m.live, m.title != (r.dropLast().last ?? "") {
                     SectionHeader("On the T-Embed: \(m.title)")
                     menuRows(m)
@@ -63,7 +64,7 @@ struct BruceAppView: View {
                 try? await Task.sleep(nanoseconds: model.linkKind == .cable ? 700_000_000 : 1_200_000_000)
                 if running != nil, !model.bruceBusy {
                     await model.refreshBruceMenu()
-                    await model.refreshFeatureText()
+                    if model.linkKind != .cable { await model.refreshFeatureText() } // the screen panel polls on the cable
                 }
             }
         }

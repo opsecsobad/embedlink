@@ -379,3 +379,14 @@ shows "update the firmware".
   holds the USB port); Bluetooth = what runs beside the link (IR, Sub-GHz, NFC/RFID, files, GPS/wardriving, wire
   tools, settings, BLE Scan, phone tiles); not connected = nothing. The Screen tab (v0.11 `scr`) is gone from the
   app; the firmware still answers `scr`.
+
+### 2026-12-13 · both · text prompts on the phone, headless screen fix (v0.13.1, backward compatible)
+
+- D→P event `{"t":"prompt","open":true,"pid":P,"title":"…","text":"…","max":N,"mask":bool,"kind":"text|hex|num"}`
+  when Bruce's keyboard opens while the link runs over the cable (re-sent every 4 s while waiting), and
+  `{"t":"prompt","open":false,"pid":P}` when it closes. `scr.text` replies also carry `"prompt":{…}` while one waits.
+- P→D `{"t":"prompt.answer","id":N,"pid":P,"text":"…"}` or `{…,"cancel":true}` → `ok`, or `err no_prompt` when
+  that prompt is gone. Cancel = ESC on Bruce's keyboard. Caps gain `prompt`.
+- Fix: the tft log kept running headless (Bruce paused it inside every drawString and only re-armed it after
+  drawing to the panel), and holds 192 entries on EmbedLink builds. The app shows the `scr` screen again, but only
+  on the running feature card and Home › T-Embed screen over the cable.

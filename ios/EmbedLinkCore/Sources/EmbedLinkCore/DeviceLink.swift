@@ -72,7 +72,7 @@ public final class DeviceLink {
     static let knownEvents: Set<String> = [
         "status", "cap", "adv", "rssi", "alarm", "leash", "fakecall", "viz", "gps.want", "wd.net", "wd.state",
         "portal.cred", "portal.state", "link.limited", "cfg",
-        "bt.track.stop", "viz.f",
+        "bt.track.stop", "viz.f", "prompt",
     ]
 
     private final class Pending {

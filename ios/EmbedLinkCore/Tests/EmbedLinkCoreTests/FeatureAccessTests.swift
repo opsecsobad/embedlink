@@ -52,3 +52,29 @@ final class FeatureAccessTests: XCTestCase {
         if let r = BruceTreeNode.root { walk(r, []) }
     }
 }
+
+final class DevicePromptTests: XCTestCase {
+    func testPromptParsesAndCleans() {
+        let p = DevicePrompt(["pid": .int(3), "title": .string("Password"), "text": .string(""), "max": .int(8),
+                              "mask": .bool(true), "kind": .string("text")])!
+        XCTAssertEqual(p.id, 3)
+        XCTAssertTrue(p.mask)
+        XCTAssertEqual(p.clean("abcdefghijk"), "abcdefgh")
+        let h = DevicePrompt(["pid": .int(4), "kind": .string("hex")])!
+        XCTAssertEqual(h.clean("de ad-zz"), "DE AD")
+        let n = DevicePrompt(["pid": .int(5), "kind": .string("num")])!
+        XCTAssertEqual(n.clean("433.92 MHz"), "433.92")
+        XCTAssertNil(DevicePrompt(["title": .string("no id")]))
+    }
+
+    @MainActor
+    func testPromptEventOpensAndCloses() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("el-prompt-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let m = AppModel(services: NullServices(), storeRoot: dir, defaults: UserDefaults(suiteName: "prompt-\(UUID())")!, seedSamples: false)
+        m.handlePromptEvent(["pid": .int(7), "title": .string("SSID"), "open": .bool(true)])
+        XCTAssertEqual(m.devicePrompt?.title, "SSID")
+        m.handlePromptEvent(["pid": .int(7), "open": .bool(false)])
+        XCTAssertNil(m.devicePrompt)
+    }
+}

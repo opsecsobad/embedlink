@@ -170,6 +170,8 @@ public final class AppModel {
     /// v0.13: text the running feature shows on the T-Embed (`scr.text`), top to bottom.
     public internal(set) var featureLines: [String] = []
     var featureCRC = 0
+    /// v0.13.1: Bruce is waiting for typed text (its keyboard) while the phone drives it over the cable.
+    public internal(set) var devicePrompt: DevicePrompt?
 
     // MARK: v0.6 remote control (custom portal HTML, custom lists)
     /// Active Evil Portal template file name under /littlefs/portals ("" = Bruce default).
@@ -647,8 +649,8 @@ public final class AppModel {
                 gpsFromPhone = s == "iphone"
                 defaults.set(gpsFromPhone, forKey: K.gps)
             }
-        case .other:
-            break
+        case .other(let m):
+            if m.type == "prompt" { handlePromptEvent(m.fields) }
         }
     }
 

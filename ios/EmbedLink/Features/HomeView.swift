@@ -4,7 +4,7 @@ import EmbedLinkCore
 enum HomeRoute: Hashable {
     case settings, findPhone, subGhz, nfc, viz, knob, call, system, files, evilPortal
     case bruce(String), appStore
-    case keyboard, payloads, wheel, lockLook
+    case keyboard, payloads, wheel, lockLook, screen
 }
 
 /// Home tab (emulator `pgHome`).
@@ -50,6 +50,7 @@ struct HomeView: View {
             case .payloads: PayloadsView()
             case .wheel: ScrollWheelView()
             case .lockLook: LockLookView()
+            case .screen: DeviceScreenPage()
             }
         }
     }
@@ -286,6 +287,10 @@ struct HomeView: View {
     @ViewBuilder
     private var deviceRows: some View {
         Rows {
+            if model.linkKind == .cable {
+                listRow(.screen, "T-Embed screen", "See and drive anything on it, like holding it", "#74f0b8", "rectangle.on.rectangle")
+                RowDivider()
+            }
             NavigationLink(value: HomeRoute.system) {
                 PixListRowLabel(title: "System Monitor", subtitle: systemSubtitle, symbol: "gauge.with.dots.needle.67percent", color: Color(hex: "#5ac8fa"))
             }

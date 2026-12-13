@@ -1,0 +1,67 @@
+From 3eade7bc119196a78e42ad8aac522860ed60eb7a Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sun, 13 Dec 2026 01:40:00 +0100
+Subject: [PATCH] EmbedLink (dev): usbmux data segments with plain ACK (PSH
+ made the iPhone reset), atomic seq
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/modules/iphone/el_usbhost.cpp | 18 ++++++++++++++----
+ 1 file changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/src/modules/iphone/el_usbhost.cpp b/src/modules/iphone/el_usbhost.cpp
+index f0c0dcdc..7ae6980c 100644
+--- a/src/modules/iphone/el_usbhost.cpp
++++ b/src/modules/iphone/el_usbhost.cpp
+@@ -72,7 +72,7 @@ static volatile bool s_gone = false;
+ static usb_device_handle_t s_dev = nullptr;
+ static uint8_t s_ifc = 0, s_epIn = 0, s_epOut = 0;
+ static usb_transfer_t *s_in = nullptr, *s_out = nullptr;
+-static SemaphoreHandle_t s_outDone = nullptr, s_txMtx = nullptr;
++static SemaphoreHandle_t s_outDone = nullptr, s_txMtx = nullptr, s_tcpMtx = nullptr; // tcp: seq + send atomically
+ static TaskHandle_t s_muxTask = nullptr;
+ static uint8_t *s_rx = nullptr; // reassembly (PSRAM)
+ static volatile size_t s_rxLen = 0;
+@@ -164,7 +164,12 @@ static bool sendTcp(uint8_t flags, const uint8_t *data, size_t len, uint32_t seq
+     put16(th + 14, (128 * 1024) >> 8); // our window, in units of 256 like usbmuxd
+     return sendPacket(6, th, data, len);
+ }
+-static bool sendCtl(uint8_t flags) { return sendTcp(flags, nullptr, 0, s_seq); }
++static bool sendCtl(uint8_t flags) {
++    xSemaphoreTake(s_tcpMtx, portMAX_DELAY);
++    bool ok = sendTcp(flags, nullptr, 0, s_seq);
++    xSemaphoreGive(s_tcpMtx);
++    return ok;
++}
+ static void connectTo(uint16_t port) {
+     s_sport = s_nextSport++;
+     if (!s_nextSport) s_nextSport = 1;
+@@ -417,11 +422,15 @@ bool hostWrite(const uint8_t *data, size_t len) {
+         uint32_t t0 = millis(); // respect the phone's receive window
+         while (s_peerWin && s_seq - s_peerAck + k > s_peerWin && s_state == M_CONNECTED && millis() - t0 < 2000) delay(2);
+         if (s_state != M_CONNECTED) return false;
+-        if (!sendTcp(TH_ACK | TH_PSH, data, k, s_seq)) {
++        // Plain ACK, no PSH: usbmux treats any other flags on a data segment as a reset (usbmuxd device.c).
++        xSemaphoreTake(s_tcpMtx, portMAX_DELAY);
++        bool ok = sendTcp(TH_ACK, data, k, s_seq);
++        if (ok) s_seq = s_seq + k;
++        xSemaphoreGive(s_tcpMtx);
++        if (!ok) {
+             s_why = "USB write failed";
+             return false;
+         }
+-        s_seq = s_seq + k;
+         s_txTotal += k;
+         data += k, len -= k;
+     }
+@@ -456,6 +465,7 @@ bool hostStart() {
+     if (usb_host_install(&hc) != ESP_OK) return s_err = "USB host failed", false;
+     s_outDone = xSemaphoreCreateBinary();
+     s_txMtx = xSemaphoreCreateMutex();
++    s_tcpMtx = xSemaphoreCreateMutex();
+     usb_host_transfer_alloc(XFER, 0, &s_in);
+     usb_host_transfer_alloc(XFER, 0, &s_out);
+     if (!s_in || !s_out) return s_err = "no memory for USB", false;
+-- 
+2.56.1
+

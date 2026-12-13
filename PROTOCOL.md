@@ -390,3 +390,14 @@ shows "update the firmware".
 - Fix: the tft log kept running headless (Bruce paused it inside every drawString and only re-armed it after
   drawing to the panel), and holds 192 entries on EmbedLink builds. The app shows the `scr` screen again, but only
   on the running feature card and Home › T-Embed screen over the cable.
+
+### 2026-12-13 · both · pushed screen, USB port ownership (v0.13.3, backward compatible)
+
+- P→D `{"t":"scr.sub","id":N,"on":true,"ms":50}` → `ok {"push":true}` (cable only, else `err cable_only`). While
+  renewed within 5 s, the device sends `{"t":"scr.f","w":320,"h":170,"crc":C,"b":"<base64 tft log>"}` as one line
+  whenever the screen changes (checked every `ms`, 30–1000). `{"on":false}` stops it. Caps gain `scrpush`.
+- The app accepts device lines up to 128 KB (was 4 KB); the device only sends long lines (`scr.f`, ~33 KB) after
+  the app subscribed over the cable. Phone→device lines stay ≤ 4 KB.
+- USB port ownership: every `USB.begin()` on the device goes through a claim. If the port is the USB host for the
+  cable link but nothing is plugged in, the host is stopped and the USB feature gets the port; with an iPhone
+  plugged in the feature is refused with a message. Caps gain `usbclaim`.

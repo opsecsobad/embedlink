@@ -261,3 +261,16 @@ version in System Monitor.
 - Releases: `.github/workflows/release.yml` publishes a pre-release from main whenever `MARKETING_VERSION` is new.
 - **Open:** first iPhone test connected but dropped back to "Connecting…"; handle NWConnection `.waiting` and log
   MuxTransport state changes once the drop reason is known.
+
+## v0.13 (2026-12-13)
+
+- 0.13.0: `FeatureAccess` / `LinkKind` (none / bluetooth / cable) with tests; Home hides features when not
+  connected; Screen tab removed; cable runs never pause the link.
+- 0.13.1: live T-Embed screen (`DeviceScreenPanel`, rendered from the `scr` log) with knob buttons; Bruce text
+  prompts as a sheet (`DevicePrompt`, `prompt.answer`).
+- 0.13.2: cable Home = screen + buttons only.
+- 0.13.3: Bluetooth Home lists the Bluetooth-safe features again; "T-Embed" rows on both links (Task manager, File
+  manager, T-Embed settings = Bruce Config, Lock and look, Settings; Keyboard greyed on the cable). Pushed screen
+  (`scr.sub` / `scr.f`), decoding + drawing off the main thread, text lines from the same log
+  (`ScreenMirror.textLines`), screen panels ref-counted (`watchScreen`), faster `LineFramer`, 128 KB incoming lines,
+  quiet polling requests. 135 core tests pass. **Untested on the iPhone.**

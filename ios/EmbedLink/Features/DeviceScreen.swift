@@ -33,15 +33,9 @@ struct DeviceScreenPanel: View {
                 .background(Pix.ink, in: PixelFrame(step: 3))
             }
         }
-        .onAppear { model.startScreen() }
-        .onDisappear { model.stopScreen() }
-        .task {
-            // the text and any question Bruce asks, about once a second
-            while !Task.isCancelled {
-                await model.refreshFeatureText()
-                try? await Task.sleep(nanoseconds: 900_000_000)
-            }
-        }
+        // The text comes from the same screen data; Bruce's questions arrive as `prompt` events.
+        .onAppear { model.watchScreen(true) }
+        .onDisappear { model.watchScreen(false) }
     }
 
     private var screen: some View {

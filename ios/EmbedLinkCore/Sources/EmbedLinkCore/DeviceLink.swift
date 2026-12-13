@@ -60,7 +60,7 @@ public final class DeviceLink {
     public var onLog: ((LogDirection, String) -> Void)?
     public weak var phoneFiles: PhoneFileServer?
 
-    private var framer = LineFramer()
+    private var framer = LineFramer(maxLineBytes: EmbedLinkProtocol.maxIncomingLineBytes)
     private var nextID = 1
     private var pending: [Int: Pending] = [:]
     /// Requests whose traffic stays out of the link log (1 Hz system-monitor polling).
@@ -72,7 +72,7 @@ public final class DeviceLink {
     static let knownEvents: Set<String> = [
         "status", "cap", "adv", "rssi", "alarm", "leash", "fakecall", "viz", "gps.want", "wd.net", "wd.state",
         "portal.cred", "portal.state", "link.limited", "cfg",
-        "bt.track.stop", "viz.f", "prompt",
+        "bt.track.stop", "viz.f", "prompt", "scr.f",
     ]
 
     private final class Pending {
@@ -134,9 +134,12 @@ public final class DeviceLink {
     /// `err` always terminates by throwing `LinkError.remote`. Non-terminal messages with the
     /// same id go to `onStream`, and each one extends the idle timeout.
     @discardableResult
-    public func request(_ m: Message, terminal: Set<String> = ["ok"], timeout: TimeInterval = 5, onStream: ((Message) -> Void)? = nil) async throws -> Message {
+    public func request(_ m: Message, terminal: Set<String> = ["ok"], timeout: TimeInterval = 5, quiet: Bool = false,
+                        onStream: ((Message) -> Void)? = nil) async throws -> Message {
         guard let id = m.id else { throw LinkError.badReply("request without id") }
         guard transport.state.isReady else { throw LinkError.notConnected }
+        if quiet { quietIDs.insert(id) }  // polling traffic stays out of the link log
+        defer { if quiet { quietIDs.remove(id) } }
         return try await withCheckedThrowingContinuation { cont in
             pending[id]?.continuation?.resume(throwing: LinkError.cancelled)
             pending[id] = Pending(terminal: terminal, timeout: timeout, continuation: cont, onStream: onStream)
@@ -253,7 +256,7 @@ public final class DeviceLink {
             onLog?(.note, "bad line: \(error)")
             return
         }
-        if m.type != "viz.f" && m.type != "rssi" && !(m.id.map(quietIDs.contains) ?? false) { onLog?(.fromDevice, m.json) }
+        if m.type != "viz.f" && m.type != "scr.f" && m.type != "rssi" && !(m.id.map(quietIDs.contains) ?? false) { onLog?(.fromDevice, m.json) }
         let id = m.id
 
         switch m.type {

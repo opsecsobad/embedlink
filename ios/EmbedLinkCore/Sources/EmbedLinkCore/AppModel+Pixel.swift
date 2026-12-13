@@ -178,52 +178,100 @@ extension AppModel {
 
     public var screenOnCable: Bool { linkMedium == .usb }
 
-    /// Polls the device screen: `scr` with the last CRC (unchanged → tiny reply), then the base64 log in slices.
+    /// Shows the device screen. Over the cable with v0.13.3 firmware the device pushes every change (`scr.sub`,
+    /// renewed every 2 s; frames arrive as `scr.f`). Otherwise it polls `scr` with the last CRC (unchanged → tiny
+    /// reply) and fetches the base64 log in slices. Decoding and drawing run off the main thread.
     public func startScreen() {
         guard tasks["screen"] == nil else { return }
         tasks["screen"] = Task { @MainActor [weak self] in
-            var frames = 0
-            var since = Date()
             var crc = 0
             while !Task.isCancelled {
                 guard let self else { return }
                 guard self.isConnected, let link = self.link else {
+                    self.screenPush = false
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     continue
                 }
                 do {
-                    let first = try await link.request(Message("scr", id: link.makeID(), ["off": .int(0), "crc": .int(crc)]), timeout: 4)
+                    if self.screenOnCable, self.deviceInfo?.has("scrpush") == true {
+                        _ = try await link.request(Message("scr.sub", id: link.makeID(), ["on": .bool(true), "ms": .int(50)]),
+                                                   timeout: 4, quiet: true)
+                        self.screenPush = true
+                        self.screenError = nil
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        continue
+                    }
+                    self.screenPush = false
+                    let first = try await link.request(Message("scr", id: link.makeID(), ["off": .int(0), "crc": .int(crc)]),
+                                                       timeout: 4, quiet: true)
                     if first.bool("same") != true {
                         var b64 = first.string("b") ?? ""
                         let total = first.int("n") ?? b64.count
                         while b64.count < total, !Task.isCancelled {
-                            let r = try await link.request(Message("scr", id: link.makeID(), ["off": .int(b64.count)]), timeout: 4)
+                            let r = try await link.request(Message("scr", id: link.makeID(), ["off": .int(b64.count)]),
+                                                           timeout: 4, quiet: true)
                             guard let part = r.string("b"), !part.isEmpty else { break }
                             b64 += part
                         }
-                        if let f = ScreenMirror.render(base64: b64, width: first.int("w") ?? 320, height: first.int("h") ?? 170) {
-                            self.screenFrame = f
-                            crc = first.int("crc") ?? 0
-                            frames += 1
-                        }
+                        crc = first.int("crc") ?? 0
+                        self.showScreen(base64: b64, width: first.int("w") ?? 320, height: first.int("h") ?? 170)
                     }
                     self.screenError = nil
                 } catch LinkError.remote(let code, _) where code == "unknown_type" {
                     self.screenError = "Update the T-Embed firmware to see its screen"
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
                 } catch {
                     self.screenError = "\(error)"
-                }
-                if Date().timeIntervalSince(since) > 2 {
-                    self.screenFPS = Double(frames) / Date().timeIntervalSince(since)
-                    frames = 0
-                    since = Date()
+                    try? await Task.sleep(nanoseconds: 500_000_000)
                 }
                 try? await Task.sleep(nanoseconds: self.screenOnCable ? 120_000_000 : 350_000_000)
             }
         }
     }
 
-    public func stopScreen() { cancelTask("screen") }
+    /// Screen panels call this on appear/disappear; the screen runs while at least one is visible (a pushed page
+    /// can appear before the page under it disappears).
+    public func watchScreen(_ on: Bool) {
+        screenWatchers = max(0, screenWatchers + (on ? 1 : -1))
+        if screenWatchers > 0 { startScreen() } else { stopScreen() }
+    }
+
+    public func stopScreen() {
+        cancelTask("screen")
+        guard screenPush, isConnected, let link else { screenPush = false; return }
+        screenPush = false
+        Task { _ = try? await link.request(Message("scr.sub", id: link.makeID(), ["on": .bool(false)]), timeout: 3, quiet: true) }
+    }
+
+    func handleScreenPush(_ m: Message) {
+        guard let b64 = m.string("b") else { return }
+        showScreen(base64: b64, width: m.int("w") ?? 320, height: m.int("h") ?? 170)
+    }
+
+    /// Decodes + draws off the main thread; a newer frame always wins over a slower older one.
+    func showScreen(base64: String, width: Int, height: Int) {
+        screenSeq += 1
+        let seq = screenSeq
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let data = Data(base64Encoded: base64) else { return }
+            let log = [UInt8](data)
+            let frame = ScreenMirror.render(log: log, width: width, height: height)
+            let lines = ScreenMirror.textLines(log: log)
+            await MainActor.run { [weak self] in
+                guard let self, seq > self.screenShown else { return }
+                self.screenShown = seq
+                self.screenFrame = frame
+                if self.featureLines != lines { self.featureLines = lines }
+                self.screenFrames += 1
+                let dt = Date().timeIntervalSince(self.screenSince)
+                if dt > 2 {
+                    self.screenFPS = Double(self.screenFrames) / dt
+                    self.screenFrames = 0
+                    self.screenSince = Date()
+                }
+            }
+        }
+    }
 
     /// One knob press on the device: next, prev, sel, esc.
     public func screenPress(_ key: String) {

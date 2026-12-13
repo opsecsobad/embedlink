@@ -196,4 +196,39 @@ public enum ScreenMirror {
         }
         return f
     }
+
+    /// The text on the screen as lines, top to bottom (strings on the same row joined), from the same draw log.
+    /// Replaces the `scr.text` request while the screen is shown.
+    public static func textLines(log b: [UInt8]) -> [String] {
+        var items: [(x: Int, y: Int, s: String)] = []
+        var i = 0
+        while i + 3 <= b.count {
+            guard b[i] == 0xAA else { i += 1; continue }
+            let size = Int(b[i + 1])
+            guard size >= 3, i + size <= b.count else { break }
+            let fn = b[i + 2]
+            if (14...17).contains(fn), size > 13 {
+                func u(_ k: Int) -> Int { Int(b[i + 3 + 2 * k]) << 8 | Int(b[i + 4 + 2 * k]) }
+                func sg(_ v: Int) -> Int { v >= 0x8000 ? v - 0x10000 : v }
+                let bytes = b[(i + 13)..<(i + size)].map { $0 < 32 ? UInt8(32) : $0 }
+                let t = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                if !t.isEmpty { items.append((sg(u(0)), sg(u(1)), t)) }
+            }
+            i += size
+        }
+        items.sort { abs($0.y - $1.y) > 4 ? $0.y < $1.y : $0.x < $1.x }
+        var lines: [String] = []
+        var cur = "", curY = Int.min / 2
+        for it in items {
+            if abs(it.y - curY) > 4 {
+                if !cur.isEmpty { lines.append(cur) }
+                cur = it.s
+                curY = it.y
+            } else {
+                cur += "  " + it.s
+            }
+        }
+        if !cur.isEmpty { lines.append(cur) }
+        return lines
+    }
 }

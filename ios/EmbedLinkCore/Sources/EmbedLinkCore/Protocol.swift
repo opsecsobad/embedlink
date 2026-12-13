@@ -15,6 +15,8 @@ public enum EmbedLinkProtocol {
     public static let advertisedName = "Bruce"
 
     public static let maxLineBytes = 4096  // §12
+    /// v0.13.3: what the app accepts from the device. Pushed screens over the cable are one ~33 KB line.
+    public static let maxIncomingLineBytes = 128 * 1024
     public static let maxFileBytes = 1_048_576  // §12
     public static let chunkRawBytes = 180  // §2
     public static let preferredMTU = 247

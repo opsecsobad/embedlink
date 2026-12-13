@@ -78,3 +78,32 @@ final class DevicePromptTests: XCTestCase {
         XCTAssertNil(m.devicePrompt)
     }
 }
+
+final class ScreenPushTests: XCTestCase {
+    private func rec(_ fn: UInt8, _ vals: [Int], _ text: String = "") -> [UInt8] {
+        var b: [UInt8] = [0xAA, 0, fn]
+        for v in vals { b += [UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)] }
+        b += Array(text.utf8)
+        b[1] = UInt8(b.count)
+        return b
+    }
+
+    func testTextLinesFromDrawLog() {
+        var log = rec(0, [0])                                      // fill screen
+        log += rec(16, [10, 40, 1, 0xFFFF, 0], "SSID: Home")       // drawString
+        log += rec(16, [200, 41, 1, 0xFFFF, 0], "ch 6")            // same row
+        log += rec(17, [10, 20, 2, 0xFFFF, 0], "AP info")          // print, higher up
+        log += rec(2, [0, 0, 10, 10, 0])                           // fillRect (ignored)
+        XCTAssertEqual(ScreenMirror.textLines(log: log), ["AP info", "SSID: Home  ch 6"])
+    }
+
+    func testFramerTakesBigScreenLinesInPieces() {
+        var f = LineFramer(maxLineBytes: EmbedLinkProtocol.maxIncomingLineBytes)
+        let body = "{\"t\":\"scr.f\",\"b\":\"" + String(repeating: "A", count: 40_000) + "\"}"
+        let bytes = Data((body + "\nshort\n").utf8)
+        var out: [LineFramer.Output] = []
+        var i = 0
+        while i < bytes.count { let n = min(2048, bytes.count - i); out += f.feed(bytes.subdata(in: i..<(i + n))); i += n }
+        XCTAssertEqual(out, [.line(body), .line("short")])
+    }
+}

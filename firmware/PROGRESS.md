@@ -398,3 +398,23 @@ Done (on `embedlink-dev`, then promoted to `embedlink` for the v0.11.0 release):
   photo + the app's Home activity list). Lock screen fix and bolt not yet confirmed by the user.
 - Touched upstream files added: `src/hal/power/pmic.{h,cpp}` (boost limit), `src/core/display.cpp`
   (battery text hook), board ini (`--wrap=usbh_dev_submit_ctrl_urb`).
+
+## Session 15 (2026-12-13): v0.12.2 → v0.13.3, antenna mode over the cable
+
+- v0.12.2: usbmux data segments with a plain ACK (the iPhone reset PSH segments). User confirmed: links stay at 1.
+- v0.13.0 antenna mode (`el_cable.cpp`): while `usbLinked()`, Bruce runs headless (`tft.setSleepMode(true)`, its
+  draws only go to the tft log) and the screen shows a pixel scene; on unplug the screen is handed back
+  (`EMBEDLINK_WANTS_REDRAW` in loopOptions, or the log is replayed). Evil Portal keeps the cable link. `scr.text`.
+- v0.13.1: logger fix (drawString paused logging and never re-armed it while sleeping, so headless screens logged
+  nothing: "it just sits there"), log 192 entries on EmbedLink builds, `print()` advances the cursor while
+  sleeping, Bruce's keyboard()/hex/num prompts go to the phone (`prompt` / `prompt.answer`, EMBEDLINK_KEYBOARD hook
+  in mykeyboard.cpp). Flashed + hash verified.
+- v0.13.3: USB port ownership. `-Wl,--wrap=_ZN6ESPUSB5beginEv`: every USB.begin() claims the port; host mode with
+  nothing plugged in is stopped cleanly (`hostStop`: tasks exit, transfers/client freed, `usb_host_uninstall`,
+  OTG off), with an iPhone plugged in the feature is refused with a message. After keyboard mode, "iPhone cable"
+  offers a reboot straight into host mode (RTC_NOINIT flag, `bootIntoCable`). Pushed screen `scr.sub`/`scr.f`.
+- **Verify on hardware:** Phone Keyboard after a cable session without rebooting (host stop → TinyUSB start);
+  BadUSB the same; reboot-into-cable; pushed screen frame rate; prompts; screen hand-back on unplug.
+- Touched upstream files added: `include/tftLogger.h` (192 entries), `src/core/tftLogger/tftLogger.cpp` (re-arm
+  logging + cursor while sleeping), `src/core/mykeyboard.cpp` (keyboard hook), `src/core/display.cpp` (redraw hook),
+  board ini (`--wrap=_ZN6ESPUSB5beginEv`).

@@ -85,6 +85,13 @@ public final class AppModel {
     public internal(set) var screenFrame: ScreenFrame?
     public internal(set) var screenFPS: Double = 0
     public internal(set) var screenError: String?
+    /// v0.13.3: the device pushes screen changes (cable) instead of the phone polling.
+    public internal(set) var screenPush = false
+    @ObservationIgnored var screenFrames = 0
+    @ObservationIgnored var screenSince = Date()
+    @ObservationIgnored var screenSeq = 0
+    @ObservationIgnored var screenShown = 0
+    @ObservationIgnored var screenWatchers = 0
     @ObservationIgnored var mouseAcc: (dx: Double, dy: Double, w: Double) = (0, 0, 0)
     @ObservationIgnored var mouseFlushAt: Date = .distantPast
     @ObservationIgnored var tasks: [String: Task<Void, Never>] = [:]
@@ -651,6 +658,7 @@ public final class AppModel {
             }
         case .other(let m):
             if m.type == "prompt" { handlePromptEvent(m.fields) }
+            else if m.type == "scr.f" { handleScreenPush(m) }
         }
     }
 

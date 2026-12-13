@@ -75,31 +75,37 @@ public struct LineFramer: Sendable {
 
     public mutating func feed(_ data: Data) -> [Output] {
         var out: [Output] = []
-        for b in data {
-            if b == 0x0A {
+        // Scans for newlines and copies whole runs (v0.13.3: screen lines are ~33 KB, byte-by-byte was the cost).
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            let p = raw.bindMemory(to: UInt8.self)
+            let n = p.count
+            var start = 0
+            while start <= n {
+                var nl = start
+                while nl < n, p[nl] != 0x0A { nl += 1 }
+                if nl > start {
+                    if dropping {
+                        dropped += nl - start
+                    } else {
+                        buffer.append(contentsOf: UnsafeBufferPointer(rebasing: p[start..<nl]))
+                        if buffer.count > maxLineBytes {
+                            dropping = true
+                            dropped = buffer.count
+                            buffer.removeAll(keepingCapacity: true)
+                        }
+                    }
+                }
+                if nl == n { break }
                 if dropping {
                     out.append(.overflow(dropped))
                     dropping = false
                     dropped = 0
                 } else {
-                    // tolerate CRLF
-                    if buffer.last == 0x0D { buffer.removeLast() }
-                    if !buffer.isEmpty {
-                        out.append(.line(String(decoding: buffer, as: UTF8.self)))
-                    }
+                    if buffer.last == 0x0D { buffer.removeLast() }  // tolerate CRLF
+                    if !buffer.isEmpty { out.append(.line(String(decoding: buffer, as: UTF8.self))) }
                 }
                 buffer.removeAll(keepingCapacity: true)
-                continue
-            }
-            if dropping {
-                dropped += 1
-                continue
-            }
-            buffer.append(b)
-            if buffer.count > maxLineBytes {
-                dropping = true
-                dropped = buffer.count
-                buffer.removeAll(keepingCapacity: true)
+                start = nl + 1
             }
         }
         return out

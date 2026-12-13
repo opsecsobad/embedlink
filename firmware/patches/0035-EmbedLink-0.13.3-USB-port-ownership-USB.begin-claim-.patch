@@ -1,0 +1,446 @@
+From 61fff4cdb3905c77f2f6efc8f9be53131bc5aad1 Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sun, 13 Dec 2026 04:33:51 +0100
+Subject: [PATCH 35/35] EmbedLink 0.13.3: USB port ownership (USB.begin claim,
+ clean host stop, reboot into cable), pushed screen over the cable
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../lilygo-t-embed-cc1101.ini                 |  2 +
+ src/modules/iphone/el_hid.cpp                 | 17 +++-
+ src/modules/iphone/el_internal.h              | 10 +++
+ src/modules/iphone/el_link.cpp                |  2 +
+ src/modules/iphone/el_look.cpp                | 50 +++++++++++
+ src/modules/iphone/el_proto.cpp               |  3 +-
+ src/modules/iphone/el_usb.cpp                 | 57 ++++++++++++
+ src/modules/iphone/el_usbhost.cpp             | 86 ++++++++++++++++++-
+ src/modules/iphone/embedlink.h                |  2 +-
+ 9 files changed, 221 insertions(+), 8 deletions(-)
+
+diff --git a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+index 247ebd2b..c4a8efac 100644
+--- a/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
++++ b/boards/lilygo-t-embed-cc1101/lilygo-t-embed-cc1101.ini
+@@ -37,6 +37,8 @@ build_flags =
+ 	-Wl,--wrap=os_msys_init
+ 	; EmbedLink v0.12: pick the iPhone's usbmux configuration during USB host enumeration (el_usbhost.cpp)
+ 	-Wl,--wrap=usbh_dev_submit_ctrl_urb
++	; EmbedLink v0.13.3: every USB.begin() asks first who owns the port (el_usb.cpp)
++	-Wl,--wrap=_ZN6ESPUSB5beginEv
+ 	; EmbedLink: stock BLE features share the phone link's stack (src/modules/iphone/el_share.cpp)
+ 	-Wl,--wrap=_ZN12NimBLEDevice4initERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE
+ 	-Wl,--wrap=_ZN12NimBLEDevice6deinitEb
+diff --git a/src/modules/iphone/el_hid.cpp b/src/modules/iphone/el_hid.cpp
+index bf75ff2f..4b8c67f9 100644
+--- a/src/modules/iphone/el_hid.cpp
++++ b/src/modules/iphone/el_hid.cpp
+@@ -67,9 +67,22 @@ static void addTyped(const String &s) {
+ 
+ // ------------------------------------------------------------------ USB HID (computer)
+ #if defined(USB_as_HID)
++static String s_hidErr;
+ static bool hidUsbStart() {
+     if (s_hidUsb) return true;
+-    if (usbStarted()) return false; // the port is the iPhone cable link until a reboot
++    s_hidErr = "";
++    if (usbStarted() && !hostOn()) { // MIDI adapter link owns TinyUSB: no keyboard interface in it
++        s_hidErr = usbLinked() ? "The iPhone is using the USB port" : "USB is the iPhone adapter link: reboot first";
++        return false;
++    }
++    if (!usbClaim()) { // v0.13.3: host mode with nothing plugged in gives the port back
++        s_hidErr = usbClaimError();
++        return false;
++    }
++    if (usbDeviceOn()) { // another USB feature started TinyUSB without our keyboard
++        s_hidErr = "USB is in use by another feature: reboot first";
++        return false;
++    }
+     s_kb = new USBHIDKeyboard();
+     s_ms = new USBHIDMouse();
+     s_ms->begin();
+@@ -219,7 +232,7 @@ static void kbdDraw(bool full) {
+ void appPhoneKeyboard() {
+ #if defined(USB_as_HID)
+     if (!hidUsbStart()) {
+-        displayError("USB is the iPhone cable now: reboot first", true);
++        displayError(s_hidErr.length() ? s_hidErr : String("USB failed to start: reboot"), true);
+         return;
+     }
+     s_kbdOpen = true;
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index 9e985553..1d410f58 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -88,6 +88,16 @@ void cableApplyPower();
+ void cableTick();
+ bool cableCurtain();
+ void ensureTftLog();
++// v0.13.3: USB port ownership (el_usb.cpp / el_usbhost.cpp) and the pushed screen (el_look.cpp)
++bool hostAttached();
++bool hostStop();
++bool usbDeviceOn();
++bool usbClaim();
++const String &usbClaimError();
++void rebootIntoCable();
++bool bootIntoCable();
++void screenSub(uint32_t id, JsonDocument &d);
++void screenPushTick();
+ void promptInfo(JsonDocument &r);                // adds "prompt" while Bruce waits for typed text
+ void promptAnswer(uint32_t id, JsonDocument &d); // `prompt.answer`
+ void screenText(uint32_t id, JsonDocument &d); // `scr.text`: the text Bruce drew (el_look.cpp) // re-applies cfg().cablePower to the 5 V output                                // el_usb.cpp: link worker, ~20 Hz
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index e8a6ca95..0929eb8c 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -592,6 +592,7 @@ static void workerTask(void *) {
+         drainRx(s_usbRxBuf, s_usbRxDropping, RX_USB);
+         usbTick(); // v0.10: notices the cable being unplugged
+         cableTick(); // v0.13: antenna mode screen while the phone drives us over a cable
++        screenPushTick(); // v0.13.3: stream the screen to the phone while it watches (cable)
+         // A stock feature may have torn NimBLE down under us.
+         if (s_running && !NimBLEDevice::isInitialized()) {
+             s_running = false;
+@@ -931,6 +932,7 @@ void boot() {
+     if (s_jobTask) xTaskNotifyGive(s_jobTask);
+     if (!s_cfg.lookSet) applyLook(s_cfg.look); // v0.11.1: the pixel look on first boot
+     if (s_cfg.usbBoot) usbStart(); // v0.10: cable link at boot (after Bruce's setup, so its USB checks ran)
++    else if (bootIntoCable()) hostStart(); // v0.13.3: "reboot into the iPhone cable" after keyboard mode
+ }
+ 
+ bool running() { return s_running; }
+diff --git a/src/modules/iphone/el_look.cpp b/src/modules/iphone/el_look.cpp
+index 8220e9f9..1e65a6e0 100644
+--- a/src/modules/iphone/el_look.cpp
++++ b/src/modules/iphone/el_look.cpp
+@@ -495,6 +495,56 @@ void screenMirror(uint32_t id, JsonDocument &d) {
+     replyOk(id, r);
+ }
+ 
++// v0.13.3 pushed screen (cable only). {"t":"scr.sub","id":N,"on":true,"ms":60} -> ok {"push":true}: while the
++// subscription is renewed (every <= 5 s), the link worker sends {"t":"scr.f","w":320,"h":170,"crc":C,"b":"<base64
++// log>"} as one line whenever the screen changed, checked every `ms`. One line instead of a request per slice;
++// lines can be ~33 KB, which only the cable carries well (the app accepts up to 128 KB per line from 0.13.3).
++static volatile uint32_t s_pushUntil = 0;
++static volatile uint16_t s_pushMs = 60;
++static volatile bool s_pushForce = false;
++void screenSub(uint32_t id, JsonDocument &d) {
++    bool on = d["on"] | true;
++    if (on && !usbLinked()) return (void)replyErr(id, "cable_only", "screen push needs the USB cable");
++    if (on) {
++        if (!s_pushUntil) s_pushForce = true; // fresh subscriber: send the current screen right away
++        s_pushMs = constrain((int)(d["ms"] | 60), 30, 1000);
++        s_pushUntil = millis() + 5000;
++        if (!s_pushUntil) s_pushUntil = 1;
++    } else s_pushUntil = 0;
++    Doc r;
++    r["push"] = on;
++    replyOk(id, r);
++}
++
++void screenPushTick() {
++    if (!s_pushUntil) return;
++    if ((int32_t)(millis() - s_pushUntil) > 0 || !usbLinked()) {
++        s_pushUntil = 0;
++        return;
++    }
++    static uint32_t last = 0, lastCrc = 0;
++    if (millis() - last < s_pushMs) return;
++    last = millis();
++    ensureTftLog();
++    static uint8_t *raw = nullptr;
++    static char *line = nullptr;
++    const size_t cap = MAX_LOG_SIZE * MAX_LOG_ENTRIES + 64, lineCap = cap * 4 / 3 + 128;
++    if (!raw) raw = (uint8_t *)ps_malloc(cap);
++    if (!line) line = (char *)ps_malloc(lineCap);
++    if (!raw || !line) return;
++    size_t n = 0;
++    tft.getBinLog(raw, n);
++    uint32_t crc = esp_rom_crc32_le(0, raw, n);
++    if (crc == lastCrc && !s_pushForce) return;
++    s_pushForce = false;
++    int h = snprintf(line, 96, "{\"t\":\"scr.f\",\"w\":%d,\"h\":%d,\"crc\":%lu,\"b\":\"", (int)tftWidth, (int)tftHeight,
++                     (unsigned long)crc);
++    size_t b = b64encodeTo(raw, n, line + h, lineCap - h - 4);
++    line[h + b] = '"';
++    line[h + b + 1] = '}';
++    if (sendRaw(line, h + b + 2)) lastCrc = crc; // a failed send is retried on the next tick
++}
++
+ // v0.13 `scr.text`: what Bruce wrote on screen, as text lines (top to bottom, left to right), for the app's
+ // running-feature card. Works headless too: in antenna mode Bruce's draws are logged but not shown.
+ void screenText(uint32_t id, JsonDocument &d) {
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index cc000e27..f0048331 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -288,7 +288,7 @@ static void hello(JsonDocument &d) {
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+     for (const char *c :
+-         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb", "kbd", "scr", "lock", "look", "scrtext", "antenna", "prompt"})
++         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb", "kbd", "scr", "lock", "look", "scrtext", "antenna", "prompt", "scrpush", "usbclaim"})
+         caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+@@ -346,6 +346,7 @@ void dispatch(JsonDocument &d, const String &line) {
+     if (t == "scr") return screenMirror(id, d);    // v0.11 Screen tab
+     if (t == "scr.text") return screenText(id, d); // v0.13 running feature output (text)
+     if (t == "prompt.answer") return promptAnswer(id, d); // v0.13.1 text typed on the phone for Bruce
++    if (t == "scr.sub") return screenSub(id, d);           // v0.13.3 pushed screen over the cable
+     if (t == "sys") { // EmbedLink dev: system monitor snapshot (PROTOCOL proposals, "sys")
+         Doc r;
+         sysReport(r.to<JsonObject>(), d["tasks"] | true);
+diff --git a/src/modules/iphone/el_usb.cpp b/src/modules/iphone/el_usb.cpp
+index 602be86d..2435145c 100644
+--- a/src/modules/iphone/el_usb.cpp
++++ b/src/modules/iphone/el_usb.cpp
+@@ -15,6 +15,7 @@
+ #ifdef EMBEDLINK
+ #pragma GCC optimize("Os") // EmbedLink: the factory partition is ~98% full
+ #include "el_internal.h"
++#include "core/display.h" // displayError
+ #include "sdkconfig.h"
+ #include "soc/soc_caps.h"
+ 
+@@ -150,6 +151,42 @@ bool usbWrite(const uint8_t *data, size_t len) {
+     return true;
+ }
+ 
++// ------------------------------------------------------------------ who owns the USB port (v0.13.3)
++// Every USB *device* feature (Phone Keyboard, BadUSB, mass storage, clicker, U2F, our MIDI link) starts TinyUSB
++// with USB.begin(): the linker sends those calls through __wrap below. If the port is still the USB host for the
++// iPhone cable but no iPhone is plugged in, the host is stopped and the feature gets the port. With an iPhone on
++// it, the feature is told so instead of silently getting nothing.
++static volatile bool s_devOn = false; // TinyUSB started (by anyone) since boot
++static String s_claimErr;
++bool usbDeviceOn() { return s_devOn; }
++const String &usbClaimError() { return s_claimErr; }
++bool usbClaim() {
++    s_claimErr = "";
++    if (!hostOn()) return true;
++    if (hostAttached()) {
++        s_claimErr = "Unplug the iPhone first: the cable link uses the USB port";
++        return false;
++    }
++    if (!hostStop()) {
++        s_claimErr = "USB port busy: reboot first";
++        return false;
++    }
++    return true;
++}
++
++static RTC_NOINIT_ATTR uint32_t s_bootCable;
++static const uint32_t BOOT_CABLE_MAGIC = 0xE1CAB1E5;
++void rebootIntoCable() {
++    s_bootCable = BOOT_CABLE_MAGIC;
++    delay(50);
++    ESP.restart();
++}
++bool bootIntoCable() {
++    bool b = s_bootCable == BOOT_CABLE_MAGIC;
++    s_bootCable = 0;
++    return b;
++}
++
+ // ------------------------------------------------------------------ lifecycle
+ bool usbMounted() { return hostOn() ? hostLinked() : s_started && tud_mounted(); }
+ bool usbStarted() { return s_started || hostOn(); }
+@@ -209,8 +246,28 @@ String usbState() {
+ 
+ } // namespace EL
+ 
++extern TaskHandle_t loopTaskHandle;
++class ESPUSB;
++extern "C" bool __real__ZN6ESPUSB5beginEv(ESPUSB *self);
++extern "C" bool __wrap__ZN6ESPUSB5beginEv(ESPUSB *self) {
++    if (!EL::usbClaim()) {
++        Serial.println("[EmbedLink] USB.begin refused: " + EL::usbClaimError());
++        if (xTaskGetCurrentTaskHandle() == loopTaskHandle) displayError(EL::usbClaimError(), true);
++        return false;
++    }
++    bool ok = __real__ZN6ESPUSB5beginEv(self);
++    if (ok) EL::s_devOn = true;
++    return ok;
++}
++
+ #else // no native USB on this board: the cable link is simply unavailable
+ namespace EL {
++bool usbDeviceOn() { return false; }
++bool usbClaim() { return true; }
++static String s_none;
++const String &usbClaimError() { return s_none; }
++void rebootIntoCable() { ESP.restart(); }
++bool bootIntoCable() { return false; }
+ bool usbMounted() { return false; }
+ bool usbStarted() { return false; }
+ bool usbStart() { return false; }
+diff --git a/src/modules/iphone/el_usbhost.cpp b/src/modules/iphone/el_usbhost.cpp
+index 7ae6980c..5e7c366d 100644
+--- a/src/modules/iphone/el_usbhost.cpp
++++ b/src/modules/iphone/el_usbhost.cpp
+@@ -91,6 +91,10 @@ static uint32_t s_rxTotal = 0, s_txTotal = 0;
+ static uint16_t s_conns = 0, s_drops = 0;
+ static String s_why = ""; // why the last app connection ended (shown on the status screen)
+ 
++static volatile bool s_stopping = false; // v0.13.3: hostStop() is shutting the host down
++static TaskHandle_t s_libTask = nullptr, s_cliTask = nullptr;
++static SemaphoreHandle_t s_libDone = nullptr;
++static volatile bool s_libOk = false;
+ static volatile bool s_lowBatt = false; // powering the iPhone stopped to save the T-Embed's battery
+ static bool s_bankOn = false;            // standalone "Charge iPhone" screen
+ static uint16_t cableMa() { return cfg().cablePower ? 1400 : 500; }
+@@ -357,6 +361,7 @@ static void muxTask(void *) {
+     uint32_t versionAt = 0, battAt = 0;
+     for (;;) {
+         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
++        if (s_stopping) break;
+         if (!s_lowBatt && millis() - battAt > 15000) { // protect the T-Embed: the iPhone drinks its battery
+             battAt = millis();
+             if (battLow()) {
+@@ -397,23 +402,79 @@ static void muxTask(void *) {
+             }
+         }
+     }
++    s_muxTask = nullptr;
++    vTaskDelete(nullptr);
+ }
+ 
+ // Transfer callbacks run inside usb_host_client_handle_events: keep it in its own task, so muxTask can block on
+ // an OUT transfer.
+ static void clientTask(void *) {
+-    for (;;) usb_host_client_handle_events(s_client, portMAX_DELAY);
++    while (!s_stopping) usb_host_client_handle_events(s_client, portMAX_DELAY);
++    s_cliTask = nullptr;
++    vTaskDelete(nullptr);
+ }
+ 
+ static void libTask(void *) {
+-    for (;;) {
++    while (!s_stopping) {
+         uint32_t f = 0;
+         usb_host_lib_handle_events(portMAX_DELAY, &f);
+     }
++    // hostStop(): free every device, wait until the library says so, then uninstall (releases the USB PHY)
++    if (usb_host_device_free_all() != ESP_OK) {
++        uint32_t t0 = millis();
++        while (millis() - t0 < 1500) {
++            uint32_t f = 0;
++            usb_host_lib_handle_events(pdMS_TO_TICKS(50), &f);
++            if (f & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) break;
++        }
++    }
++    s_libOk = usb_host_uninstall() == ESP_OK;
++    s_libTask = nullptr;
++    xSemaphoreGive(s_libDone);
++    vTaskDelete(nullptr);
++}
++
++static bool waitGone(TaskHandle_t volatile &h, uint32_t ms) {
++    uint32_t t0 = millis();
++    while (h && millis() - t0 < ms) delay(5);
++    return !h;
+ }
+ 
+ bool hostOn() { return s_on; }
+ bool hostLinked() { return s_state == M_CONNECTED; }
++// v0.13.3: something is actually plugged into the port while we are the USB host
++bool hostAttached() { return s_on && (s_dev != nullptr || s_newAddr != 0 || s_state == M_FOUND || s_state == M_VERSION); }
++
++// v0.13.3: give the port back (USB device features: Phone Keyboard, BadUSB, …) when no iPhone is plugged in.
++// Stops the tasks, frees the transfers and the client, uninstalls the host library (frees the PHY) and turns the
++// 5 V output off. Afterwards TinyUSB can take the port; the cable link needs a reboot to come back.
++bool hostStop() {
++    if (!s_on) return true;
++    if (hostAttached()) return s_err = "the iPhone is plugged in", false;
++    s_stopping = true;
++    s_on = false;
++    s_wantCfg = 0;
++    if (s_muxTask) xTaskNotifyGive(s_muxTask);
++    bool ok = waitGone(s_muxTask, 500);
++    if (s_cliTask) usb_host_client_unblock(s_client);
++    ok = waitGone(s_cliTask, 500) && ok;
++    if (!ok) return s_err = "USB tasks didn't stop", false; // leave the rest: a reboot cleans up
++    usb_host_transfer_free(s_in);
++    usb_host_transfer_free(s_out);
++    s_in = s_out = nullptr;
++    usb_host_client_deregister(s_client);
++    s_client = nullptr;
++    if (!s_libDone) s_libDone = xSemaphoreCreateBinary();
++    usb_host_lib_unblock();
++    bool done = xSemaphoreTake(s_libDone, pdMS_TO_TICKS(2500)) == pdTRUE && s_libOk;
++    hal_pmic_disable_otg();
++    if (s_rx) free(s_rx), s_rx = nullptr;
++    s_state = M_OFF;
++    s_stopping = false;
++    if (!done) return s_err = "USB host didn't uninstall", false;
++    Serial.println("[EmbedLink] USB host stopped: the port is free for USB features");
++    return true;
++}
+ bool hostWrite(const uint8_t *data, size_t len) {
+     if (s_state != M_CONNECTED) return false;
+     const size_t max = XFER - MUXHDR - TCPHDR;
+@@ -453,6 +514,7 @@ String hostState() {
+ bool hostStart() {
+     if (s_on) return true;
+     if (usbStarted()) return false; // the port is already a USB device until a reboot
++    if (usbDeviceOn()) return s_err = "USB is in use (keyboard/BadUSB): reboot first", false;
+     s_rx = (uint8_t *)ps_malloc(RXCAP);
+     if (!s_rx) return s_err = "no PSRAM", false;
+     if (battLow()) return s_err = "T-Embed battery below " + String(cfg().cableStop) + "%: charge it first", false;
+@@ -479,8 +541,8 @@ bool hostStart() {
+     usb_host_client_register(&cc, &s_client);
+     s_on = true;
+     s_state = M_WAIT;
+-    xTaskCreatePinnedToCore(libTask, "elUsbHost", 3072, nullptr, 3, nullptr, 0);
+-    xTaskCreatePinnedToCore(clientTask, "elUsbCli", 3072, nullptr, 4, nullptr, 0);
++    xTaskCreatePinnedToCore(libTask, "elUsbHost", 3072, nullptr, 3, &s_libTask, 0);
++    xTaskCreatePinnedToCore(clientTask, "elUsbCli", 3072, nullptr, 4, &s_cliTask, 0);
+     xTaskCreatePinnedToCore(muxTask, "elUsbMux", 4096, nullptr, 3, &s_muxTask, 0);
+     Serial.println("[EmbedLink] USB host for the iPhone cable (no adapter); serial is gone until reboot");
+     return true;
+@@ -489,6 +551,20 @@ bool hostStart() {
+ // Phone Link › "iPhone cable (no adapter)": status screen. The host mode stays on after Back, until a reboot.
+ void appUsbHostProbe() {
+     if (usbStarted() && !s_on) return (void)displayError("USB cable link (adapter) is on: reboot first", true);
++    if (usbDeviceOn() && !s_on) { // keyboard / BadUSB took the port: one reboot straight into the cable link
++        drawMainBorderWithTitle("iPhone cable");
++        tft.setTextSize(1);
++        tft.setTextColor(TFT_YELLOW, bruceConfig.bgColor);
++        tft.drawString("USB is in keyboard mode.", 10, 40, 1);
++        tft.setTextColor(TFT_LIGHTGREY, bruceConfig.bgColor);
++        tft.drawString("OK = reboot into the iPhone cable", 10, 60, 1);
++        tft.drawString("Back = cancel", 10, 74, 1);
++        for (;;) {
++            if (check(EscPress)) return;
++            if (check(SelPress)) rebootIntoCable();
++            delay(30);
++        }
++    }
+     if (!hostStart()) return (void)displayError(s_err.length() ? s_err : String("Couldn't start USB host"), true);
+     String last;
+     uint32_t t = 0;
+@@ -566,6 +642,8 @@ void cableApplyPower() {}
+ void appPowerBank() { displayError("Not on this board", true); }
+ bool hostOn() { return false; }
+ bool hostLinked() { return false; }
++bool hostAttached() { return false; }
++bool hostStop() { return true; }
+ bool hostWrite(const uint8_t *, size_t) { return false; }
+ String hostState() { return "not supported"; }
+ bool hostStart() { return false; }
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 16a426d9..82f374c3 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -10,7 +10,7 @@
+ #include <functional>
+ #include <vector>
+ 
+-#define EMBEDLINK_VERSION "0.13.2"
++#define EMBEDLINK_VERSION "0.13.3"
+ #define EMBEDLINK_PROTO 1
+ 
+ // iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
+-- 
+2.56.1
+

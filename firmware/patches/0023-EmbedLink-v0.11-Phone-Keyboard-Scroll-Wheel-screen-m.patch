@@ -1,7 +1,7 @@
 From d3665da904bb96e79dba5cfb9213ab1fd023143a Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Sat, 12 Dec 2026 22:20:11 +0100
-Subject: [PATCH 23/29] EmbedLink v0.11: Phone Keyboard, Scroll Wheel, screen
+Subject: [PATCH 23/31] EmbedLink v0.11: Phone Keyboard, Scroll Wheel, screen
  mirror, lock screen + safe, pixel look + List main menu
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

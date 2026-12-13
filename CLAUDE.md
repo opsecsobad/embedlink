@@ -69,21 +69,19 @@ no serial, no BLE tests. Build and test what you can, and mark the rest as "veri
   on push (main, `claude/**`) and on release; artifact `EmbedLink-firmware` (merged bin, SHA256SUMS, manifest, elf).
 - **iOS:** Core tests on Linux with `ios/scripts/test-core-linux.sh` (needs a Swift toolchain or Docker). The app is
   built by GitHub Actions (`.github/workflows/ios.yml`) on push; artifact `EmbedLink-ipa`.
-- **Releases (automatic, always from main, never from dev):** `.github/workflows/release.yml` runs on every push
-  to main. If `ios/project.yml` `MARKETING_VERSION` has no `vX.Y.Z` tag yet, it creates the pre-release (notes
-  from `release-notes/vX.Y.Z.md`) and starts the iOS and firmware workflows, which attach the plain
-  `EmbedLink.ipa` and the firmware bins. So to ship: bump `MARKETING_VERSION` (and `EMBEDLINK_VERSION`), write the
-  release notes, promote dev, merge into main, push. Give the user the release link, never a dev artifact (those
-  come zipped). Releases published by hand still work (`release: published`). Cloud sessions can't call the
-  releases API (HTTP 403) but the workflow can.
-- **`dev` branch = staging for firmware experiments.** v0.4.0 promoted the optimized firmware + System Monitor to
-  main (2026-12-05); `firmware/test/patches/` is empty again.
-  - New experiments: fork branch `embedlink-dev` (on top of `embedlink`), exported to `firmware/test/patches/`
-    (applied *after* `firmware/patches/`). `firmware/test/build.sh [--export] [--no-build]` builds into
-    `firmware/test/webflasher/`. On `dev`, CI builds this variant (artifact `EmbedLink-firmware-dev`). How it was
-    measured (soak, lab mode, serial `nav`): `firmware/test/README.md`.
-  - Promote = fast-forward fork `embedlink` to `embedlink-dev`, re-export `firmware/patches/` from 2b6ba4d4, empty
-    `firmware/test/patches/`, merge `dev` into main.
+- **RULE (user, 2026-12-13): everything goes to `main` and every shipped change is released from `main`.**
+  No `dev` branch, no staging: work on `main` in the root repo and on `embedlink` in the fork, commit, push to
+  `origin main`. Each change the user should get = bump `ios/project.yml` `MARKETING_VERSION` **and**
+  `EMBEDLINK_VERSION` (firmware `embedlink.h`), write `release-notes/vX.Y.Z.md`, push to main. That push releases
+  itself: `.github/workflows/release.yml` creates the pre-release `vX.Y.Z` and starts the iOS and firmware
+  workflows, which attach the plain `EmbedLink.ipa` and the firmware bins. Give the user the release link, never
+  an Actions artifact (those come zipped). Cloud sessions can't call the releases API (HTTP 403); the workflow can.
+  - Firmware flow: commit in the fork on `embedlink`, re-export `firmware/patches/` from 2b6ba4d4 (delete the old
+    patches first), build with `firmware/tools/build.sh`, flash
+    `firmware/webflasher/firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101-app-0x10000.bin` at 0x10000.
+  - The old `dev` branch, fork branch `embedlink-dev`, `firmware/test/patches/` and `firmware/test/build.sh` are
+    retired (kept only for history; `firmware/test/README.md` still documents how the v0.4 optimizations were
+    measured).
   - Every build (`tools/build.sh`) makes the merged bin (0x0, wipes Bluetooth bonds), an app-only bin (0x10000,
     keeps them) and a 3-part web-flasher manifest that never touches NVS.
   - Protocol `sys` / shell `top` (System Monitor): the app falls back to `sh meminfo` on older firmware.

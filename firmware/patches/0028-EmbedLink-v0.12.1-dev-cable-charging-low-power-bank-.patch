@@ -1,7 +1,7 @@
 From 13dee39cd041548bc2cba2077b07fc3dabfe1cfd Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Sun, 13 Dec 2026 00:58:52 +0100
-Subject: [PATCH 28/29] EmbedLink v0.12.1 (dev): cable charging low/power bank
+Subject: [PATCH 28/31] EmbedLink v0.12.1 (dev): cable charging low/power bank
  + battery cut-off, Charge iPhone, charging bolt, reliable Back = lock screen,
  cable drop reasons
 

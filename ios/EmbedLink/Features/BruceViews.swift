@@ -26,6 +26,7 @@ struct BruceAppView: View {
             header
             if let r = running {
                 if !model.isConnected, BruceApp.linkPausing.contains(r.first ?? "") { pausedCard(r.first ?? "") } else { runningCard(r) }
+                if model.isConnected, !model.featureLines.isEmpty { outputCard }
                 if model.isConnected, let m = model.bruceMenu, m.live, m.title != (r.dropLast().last ?? "") {
                     SectionHeader("On the T-Embed: \(m.title)")
                     menuRows(m)
@@ -57,10 +58,13 @@ struct BruceAppView: View {
         .addFilesButton(ifAny: app?.acceptedKinds)
         .task(id: model.isConnected) {
             if appStore, model.isConnected, running == nil { await model.runBruce(root) }
-            // Poll only while a feature runs, to show menus it opens (e.g. picking a network).
+            // Poll only while a feature runs: menus it opens (e.g. picking a network) and the text it shows.
             while !Task.isCancelled, model.isConnected {
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                if running != nil, !model.bruceBusy { await model.refreshBruceMenu() }
+                try? await Task.sleep(nanoseconds: model.linkKind == .cable ? 700_000_000 : 1_200_000_000)
+                if running != nil, !model.bruceBusy {
+                    await model.refreshBruceMenu()
+                    await model.refreshFeatureText()
+                }
             }
         }
     }
@@ -120,7 +124,7 @@ struct BruceAppView: View {
 
     @ViewBuilder
     private var treeRows: some View {
-        let items = node?.items ?? []
+        let items = (node?.items ?? []).filter { model.allows(root + path + [$0.name]) }
         if node?.isLeaf == true {
             BigButton(title: "Open \(path.last ?? title) on T-Embed", systemImage: "play.fill") {
                 Task { await model.runBruce(root + path) }
@@ -174,13 +178,25 @@ struct BruceAppView: View {
         }
     }
 
+    /// v0.13: what the feature shows on the T-Embed, as text (its screen is the antenna scene over the cable).
+    private var outputCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("On the T-Embed").font(Pix.font(12, .semibold)).foregroundStyle(Color.elMute)
+            ForEach(Array(model.featureLines.enumerated()), id: \.offset) { _, line in
+                Text(line).font(Pix.font(14)).foregroundStyle(Pix.cream).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(14)
+        .background(Pix.ink, in: PixelFrame(step: 3))
+    }
+
     private func runningCard(_ r: [String]) -> some View {
         Card {
             HStack(spacing: 10) {
                 Image(systemName: "play.circle.fill").font(Pix.font(22)).foregroundStyle(Color.elAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(r.last ?? "Feature").font(Pix.font(17, .semibold))
-                    Text("Running on the T-Embed. Use the remote below or the knob.")
+                    Text(model.linkKind == .cable ? "Running on the T-Embed for your iPhone." : "Running on the T-Embed. Use the remote below or the knob.")
                         .font(Pix.font(14)).foregroundStyle(Color.elMute)
                 }
                 Spacer()

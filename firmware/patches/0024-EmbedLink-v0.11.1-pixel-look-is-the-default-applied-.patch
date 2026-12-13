@@ -1,7 +1,7 @@
 From c2f65813753fc190671f0d919d772242c1a3e0d7 Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Sat, 12 Dec 2026 22:55:27 +0100
-Subject: [PATCH 24/31] EmbedLink v0.11.1: pixel look is the default (applied
+Subject: [PATCH 24/32] EmbedLink v0.11.1: pixel look is the default (applied
  once at first boot)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

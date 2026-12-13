@@ -80,7 +80,6 @@ extension RootView {
         case .finder: NavigationStack { FinderView() }
         case .wardrive: NavigationStack { WardriveView() }
         case .terminal: NavigationStack { TerminalView() }
-        case .screen: NavigationStack { ScreenView() }
         case .agent: NavigationStack { AgentView() }
         }
     }

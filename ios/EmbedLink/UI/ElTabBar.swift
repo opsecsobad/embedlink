@@ -57,7 +57,6 @@ extension AppModel.Tab {
         case .finder: return "Finder"
         case .wardrive: return "Wardrive"
         case .terminal: return "Terminal"
-        case .screen: return "Screen"
         case .agent: return "Agent"
         }
     }
@@ -69,7 +68,6 @@ extension AppModel.Tab {
         case .finder: return "dot.radiowaves.left.and.right"
         case .wardrive: return "mappin.and.ellipse"
         case .terminal: return "terminal.fill"
-        case .screen: return "display"
         case .agent: return "sparkles"
         }
     }

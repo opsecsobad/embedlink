@@ -60,7 +60,7 @@ public struct LogLine: Equatable, Identifiable, Sendable {
 @MainActor
 @Observable
 public final class AppModel {
-    public enum Tab: String, CaseIterable, Sendable { case home, remotes, finder, wardrive, terminal, screen, agent }
+    public enum Tab: String, CaseIterable, Sendable { case home, remotes, finder, wardrive, terminal, agent }
 
     public enum LinkStatus: Equatable, Sendable {
         case disconnected, unavailable(String), scanning, connecting, handshaking, connected
@@ -167,6 +167,9 @@ public final class AppModel {
     public internal(set) var screenOff = false
     /// Feature last started on the T-Embed with `runBruce` (label path), until stopped.
     public internal(set) var bruceRun: [String]?
+    /// v0.13: text the running feature shows on the T-Embed (`scr.text`), top to bottom.
+    public internal(set) var featureLines: [String] = []
+    var featureCRC = 0
 
     // MARK: v0.6 remote control (custom portal HTML, custom lists)
     /// Active Evil Portal template file name under /littlefs/portals ("" = Bruce default).

@@ -21,6 +21,7 @@ extension AppModel {
     public func stopFeature() async -> Bool {
         guard requireLink() != nil else { return false }
         bruceRun = nil
+        clearFeatureText()
         let out = await bruceShell("stop", timeout: 11) ?? ""
         let ok = out.contains("ok") || out.isEmpty
         logActivity(ok ? "Stopped the feature on the T-Embed" : "Stop: \(out.trimmingCharacters(in: .whitespacesAndNewlines))")

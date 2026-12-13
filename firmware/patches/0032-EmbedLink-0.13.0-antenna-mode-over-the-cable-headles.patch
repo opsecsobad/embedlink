@@ -1,0 +1,465 @@
+From a2e66c73d47399acc92fbf53516e44b80f5be63d Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Sun, 13 Dec 2026 02:24:19 +0100
+Subject: [PATCH 32/32] EmbedLink 0.13.0: antenna mode over the cable (headless
+ Bruce + pixel scene, screen handed back on unplug), scr.text, portal keeps
+ the cable link
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/display.cpp                 |   3 +-
+ src/core/tftLogger/tftLogger.cpp     |  12 +-
+ src/modules/iphone/el_cable.cpp      | 218 +++++++++++++++++++++++++++
+ src/modules/iphone/el_internal.h     |   6 +-
+ src/modules/iphone/el_link.cpp       |   1 +
+ src/modules/iphone/el_look.cpp       |  63 ++++++++
+ src/modules/iphone/el_proto.cpp      |   5 +-
+ src/modules/iphone/embedlink.h       |   3 +-
+ src/modules/iphone/embedlink_hooks.h |   2 +
+ 9 files changed, 306 insertions(+), 7 deletions(-)
+ create mode 100644 src/modules/iphone/el_cable.cpp
+
+diff --git a/src/core/display.cpp b/src/core/display.cpp
+index 0e82e93f..02ac6a99 100644
+--- a/src/core/display.cpp
++++ b/src/core/display.cpp
+@@ -772,7 +772,8 @@ int loopOptions(
+             index = -1;
+             break;
+         }
+-        if (menuType == MENU_TYPE_MAIN && EMBEDLINK_MAIN_ESC()) { // EmbedLink: Back on the main menu = lock screen
++        if ((menuType == MENU_TYPE_MAIN && EMBEDLINK_MAIN_ESC()) || EMBEDLINK_WANTS_REDRAW()) {
++            // EmbedLink: Back on the main menu = lock screen; the screen given back after the iPhone cable link
+             tft.fillScreen(bruceConfig.bgColor);
+             if (!compact) drawMainBorder();
+             redraw = true;
+diff --git a/src/core/tftLogger/tftLogger.cpp b/src/core/tftLogger/tftLogger.cpp
+index 85b9dbe9..fffa102d 100644
+--- a/src/core/tftLogger/tftLogger.cpp
++++ b/src/core/tftLogger/tftLogger.cpp
+@@ -545,8 +545,16 @@ size_t tft_logger::print(const String &s) {
+         String chunk = s.substring(offset, offset + chunkSize);
+ 
+         log_print(chunk);
+-        if (isSleeping) totalPrinted += chunk.length();
+-        else totalPrinted += BRUCE_TFT_DRIVER::print(chunk);
++        if (isSleeping) {
++            totalPrinted += chunk.length();
++            // EmbedLink: keep the cursor moving while the panel is off, so the log (iPhone antenna mode) keeps
++            // every printed line instead of stacking them on one spot.
++            for (unsigned k = 0; k < chunk.length(); k++) {
++                char c = chunk[k];
++                if (c == '\n') setCursor(0, getCursorY() + fontHeight());
++                else if (c != '\r') setCursor(getCursorX() + textWidth(String(c)), getCursorY());
++            }
++        } else totalPrinted += BRUCE_TFT_DRIVER::print(chunk);
+ 
+         offset += chunkSize;
+         remaining -= chunkSize;
+diff --git a/src/modules/iphone/el_cable.cpp b/src/modules/iphone/el_cable.cpp
+new file mode 100644
+index 00000000..1991b835
+--- /dev/null
++++ b/src/modules/iphone/el_cable.cpp
+@@ -0,0 +1,218 @@
++// EmbedLink v0.13: "antenna mode". While the iPhone drives the T-Embed over a USB cable, Bruce keeps running every
++// feature headless (tft.setSleepMode: its draws are recorded by the tft logger but not sent to the panel) and the
++// screen shows a small pixel-art night scene instead. When the cable link ends, the screen is given back to Bruce:
++// a live menu redraws itself (EMBEDLINK_WANTS_REDRAW in loopOptions), a running feature gets its recorded screen
++// replayed from the tft log.
++//
++// Over Bluetooth nothing changes: the T-Embed shows Bruce as before.
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os")
++#include "el_internal.h"
++#include "core/display.h"
++#include "core/utils.h" // getBattery
++#include <globals.h>
++
++namespace EL {
++static volatile bool s_curtain = false;
++static volatile bool s_wantRedraw = false;
++static uint32_t s_frame = 0;
++
++// Pix palette (RGB565)
++static const uint16_t C_NIGHT = 0x18A6, C_DUSK = 0x292B, C_EMBER = 0xFBC3, C_CREAM = 0xFF59, C_MINT = 0x7797,
++                      C_ROSE = 0xFC55, C_HAZE = 0x9C99, C_INK = 0x1063, C_SHELL = 0x39AA, C_EDGE = 0x4A0E;
++
++// Our own drawing goes straight to the panel driver: no logging, and it isn't blocked by setSleepMode.
++static inline void rect(int x, int y, int w, int h, uint16_t c) { tft.BRUCE_TFT_DRIVER::fillRect(x, y, w, h, c); }
++static void text(const String &s, int x, int y, uint16_t fg, uint16_t bg, uint8_t size = 1, bool centre = true) {
++    tft.setTextSize(size);
++    tft.setTextColor(fg, bg);
++    if (centre) tft.BRUCE_TFT_DRIVER::drawCentreString(s, x, y, 1);
++    else tft.BRUCE_TFT_DRIVER::drawString(s, x, y, 1);
++}
++
++static const int16_t STARS[][2] = {{14, 12}, {40, 30}, {70, 8},  {98, 40},  {130, 16}, {196, 10}, {226, 34},
++                                  {254, 14}, {286, 28}, {306, 8}, {22, 52}, {170, 44}, {110, 64}, {276, 58}};
++
++static void drawStars(bool all) {
++    int n = sizeof(STARS) / sizeof(STARS[0]);
++    for (int i = 0; i < n; i++) {
++        int x = STARS[i][0], y = STARS[i][1];
++        bool bright = ((s_frame + i * 3) % 7) < 2;
++        if (!all && ((s_frame + i * 3) % 7) > 2) continue;
++        uint16_t c = bright ? C_CREAM : C_HAZE;
++        uint16_t bg = y < 40 ? C_NIGHT : C_DUSK;
++        rect(x - 2, y, 5, 1, bright ? c : bg);
++        rect(x, y - 2, 1, 5, bright ? c : bg);
++        rect(x, y, 1, 1, c);
++    }
++}
++
++// A little T-Embed with its antenna, sending waves to a phone.
++static void drawScene() {
++    rect(0, 0, tftWidth, 40, C_NIGHT);
++    rect(0, 40, tftWidth, 50, C_DUSK);
++    // moon
++    rect(266, 14, 18, 18, C_CREAM);
++    rect(272, 12, 6, 2, C_CREAM);
++    rect(264, 20, 2, 6, C_CREAM);
++    rect(274, 16, 14, 14, C_NIGHT);
++    // hills
++    for (int x = 0; x < tftWidth; x += 4) {
++        int h = 10 + ((x * 7) % 23) / 3 + (x % 40 < 20 ? x % 20 : 20 - x % 20) / 2;
++        rect(x, 120 - h, 4, h, C_SHELL);
++    }
++    rect(0, 120, tftWidth, tftHeight - 120, C_INK);
++    // the T-Embed: body, screen, knob, antenna
++    int bx = 70, by = 82;
++    rect(bx, by, 52, 26, C_EDGE);
++    rect(bx + 2, by + 2, 48, 22, C_SHELL);
++    rect(bx + 6, by + 6, 24, 14, C_NIGHT);
++    rect(bx + 9, by + 10, 4, 4, C_EMBER); // happy eyes
++    rect(bx + 21, by + 10, 4, 4, C_EMBER);
++    rect(bx + 36, by + 8, 10, 10, C_INK);
++    rect(bx + 38, by + 10, 6, 6, C_EMBER);
++    rect(bx + 42, by - 26, 3, 26, C_EDGE); // antenna
++    rect(bx + 40, by - 30, 7, 5, C_EMBER);
++    // the phone
++    int px = 224, py = 70;
++    rect(px, py, 26, 44, C_EDGE);
++    rect(px + 2, py + 2, 22, 38, C_SHELL);
++    rect(px + 4, py + 6, 18, 28, C_DUSK);
++    rect(px + 9, py + 36, 8, 2, C_HAZE);
++    // cable along the ground
++    rect(bx + 52, by + 18, 4, 3, C_EDGE);
++    for (int x = bx + 56; x < px; x += 2) rect(x, 118 + ((x / 6) % 2), 2, 2, C_EDGE);
++    rect(px + 11, py + 44, 4, 6, C_EDGE);
++}
++
++static void drawWaves() {
++    // three arcs from the antenna toward the phone, one lit per frame
++    int ax = 113, ay = 54;
++    for (int i = 0; i < 3; i++) {
++        uint16_t c = (s_frame % 3) == (uint32_t)i ? C_MINT : C_DUSK;
++        int r = 12 + i * 12;
++        for (int a = -2; a <= 2; a++) rect(ax + r, ay + a * 4 - 2, 2, 3, c);
++        rect(ax + r - 2, ay - 12, 2, 3, c);
++        rect(ax + r - 2, ay + 10, 2, 3, c);
++    }
++}
++
++static String s_lastStatus;
++static void drawStatus(bool force) {
++    int b = getBattery();
++    String feat = screenName();
++    if (feat == "" || feat == "Main Menu") feat = "Ready";
++    String st = feat + "|" + String(b) + "|" + String(isCharging && isCharging());
++    if (!force && st == s_lastStatus) return;
++    s_lastStatus = st;
++    rect(0, 124, tftWidth, tftHeight - 124, C_INK);
++    text("Antenna for your iPhone", tftWidth / 2, 130, C_EMBER, C_INK, 1);
++    String f = feat.length() > 34 ? feat.substring(0, 33) + "." : feat;
++    text(f, tftWidth / 2, 144, C_CREAM, C_INK, 1);
++    String batt = b > 0 ? String(b) + "%" : String("");
++    text(batt, 312 - tft.textWidth(batt), 156, C_HAZE, C_INK, 1, false);
++    text("USB cable", 8, 156, C_MINT, C_INK, 1, false);
++}
++
++static void curtainOn() {
++    if (!tft.getLogging()) tft.setLogging(true); // keep a record of what Bruce draws: replayed on unplug
++    tft.setSleepMode(true);                       // Bruce's draws go to the log only
++    s_frame = 0;
++    s_lastStatus = "";
++    drawScene();
++    drawStars(true);
++    drawWaves();
++    drawStatus(true);
++    s_curtain = true;
++    Serial.println("[EmbedLink] cable: antenna mode screen on");
++}
++
++// Replays the tft log (what Bruce drew while hidden) onto the panel. Best effort: the log holds the last 64 ops.
++static void replayLog() {
++    static uint8_t *raw = nullptr;
++    const size_t cap = MAX_LOG_SIZE * MAX_LOG_ENTRIES + 64;
++    if (!raw) raw = (uint8_t *)ps_malloc(cap);
++    if (!raw) return;
++    size_t n = 0;
++    tft.getBinLog(raw, n);
++    auto u = [&](size_t at) -> int16_t { return (int16_t)((raw[at] << 8) | raw[at + 1]); };
++    size_t i = 0;
++    while (i + 3 <= n) {
++        if (raw[i] != LOG_PACKET_HEADER) break;
++        uint8_t sz = raw[i + 1], fn = raw[i + 2];
++        if (sz < 3 || i + sz > n) break;
++        size_t a = i + 3;
++        switch (fn) {
++            case FILLSCREEN: tft.BRUCE_TFT_DRIVER::fillScreen(u(a)); break;
++            case DRAWRECT: tft.BRUCE_TFT_DRIVER::drawRect(u(a), u(a + 2), u(a + 4), u(a + 6), u(a + 8)); break;
++            case FILLRECT: tft.BRUCE_TFT_DRIVER::fillRect(u(a), u(a + 2), u(a + 4), u(a + 6), u(a + 8)); break;
++            case DRAWROUNDRECT:
++                tft.BRUCE_TFT_DRIVER::drawRoundRect(u(a), u(a + 2), u(a + 4), u(a + 6), u(a + 8), u(a + 10));
++                break;
++            case FILLROUNDRECT:
++                tft.BRUCE_TFT_DRIVER::fillRoundRect(u(a), u(a + 2), u(a + 4), u(a + 6), u(a + 8), u(a + 10));
++                break;
++            case DRAWCIRCLE: tft.BRUCE_TFT_DRIVER::drawCircle(u(a), u(a + 2), u(a + 4), u(a + 6)); break;
++            case FILLCIRCLE: tft.BRUCE_TFT_DRIVER::fillCircle(u(a), u(a + 2), u(a + 4), u(a + 6)); break;
++            case DRAWLINE: tft.BRUCE_TFT_DRIVER::drawLine(u(a), u(a + 2), u(a + 4), u(a + 6), u(a + 8)); break;
++            case DRAWFASTVLINE: tft.BRUCE_TFT_DRIVER::drawFastVLine(u(a), u(a + 2), u(a + 4), u(a + 6)); break;
++            case DRAWFASTHLINE: tft.BRUCE_TFT_DRIVER::drawFastHLine(u(a), u(a + 2), u(a + 4), u(a + 6)); break;
++            case DRAWSTRING:
++            case DRAWCENTRESTRING:
++            case DRAWRIGHTSTRING:
++            case PRINT: {
++                if (sz < 13) break;
++                String s;
++                for (size_t k = a + 10; k < i + sz; k++) s += (char)raw[k];
++                tft.setTextSize(u(a + 4) ? u(a + 4) : 1);
++                tft.setTextColor(u(a + 6), u(a + 8));
++                if (fn == DRAWSTRING) tft.BRUCE_TFT_DRIVER::drawString(s, u(a), u(a + 2), 1);
++                else if (fn == DRAWCENTRESTRING) tft.BRUCE_TFT_DRIVER::drawCentreString(s, u(a), u(a + 2), 1);
++                else if (fn == DRAWRIGHTSTRING) tft.BRUCE_TFT_DRIVER::drawRightString(s, u(a), u(a + 2), 1);
++                else {
++                    tft.setCursor(u(a), u(a + 2));
++                    tft.BRUCE_TFT_DRIVER::print(s);
++                }
++                break;
++            }
++            default: break; // images, arcs, triangles: skipped
++        }
++        i += sz;
++    }
++}
++
++static void curtainOff() {
++    s_curtain = false;
++    if (!screenLocked()) tft.setSleepMode(false); // dim mode (screen.off) keeps it dark
++    tft.BRUCE_TFT_DRIVER::fillScreen(bruceConfig.bgColor);
++    if (menuLive()) s_wantRedraw = true; // loopOptions redraws on its next pass
++    else replayLog();
++    previousMillis = millis();
++    Serial.println("[EmbedLink] cable: screen back to Bruce");
++}
++
++bool cableCurtain() { return s_curtain; }
++bool wantsRedraw() {
++    if (!s_wantRedraw) return false;
++    s_wantRedraw = false;
++    return true;
++}
++
++// Link worker, ~20 Hz.
++void cableTick() {
++    bool want = usbLinked();
++    if (want && !s_curtain) curtainOn();
++    else if (!want && s_curtain) curtainOff();
++    if (!s_curtain) return;
++    previousMillis = millis(); // Bruce's dimmer would fade the scene out
++    static uint32_t last = 0;
++    if (millis() - last < 450) return;
++    last = millis();
++    s_frame++;
++    drawStars(false);
++    drawWaves();
++    drawStatus(false);
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index 64c17109..ecc02232 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -83,7 +83,11 @@ bool hostLinked();
+ bool hostWrite(const uint8_t *data, size_t len);
+ String hostState();
+ bool hostStart();
+-void cableApplyPower(); // re-applies cfg().cablePower to the 5 V output                                // el_usb.cpp: link worker, ~20 Hz
++void cableApplyPower();
++// v0.13: antenna mode screen while the iPhone drives the T-Embed over a cable (el_cable.cpp)
++void cableTick();
++bool cableCurtain();
++void screenText(uint32_t id, JsonDocument &d); // `scr.text`: the text Bruce drew (el_look.cpp) // re-applies cfg().cablePower to the 5 V output                                // el_usb.cpp: link worker, ~20 Hz
+ 
+ // el_proto.cpp
+ void dispatch(JsonDocument &doc, const String &line); // quick, called from the link worker
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index 7b474e30..e8a6ca95 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -591,6 +591,7 @@ static void workerTask(void *) {
+         drainRx(s_rxBuf, s_rxDropping, RX_BLE);
+         drainRx(s_usbRxBuf, s_usbRxDropping, RX_USB);
+         usbTick(); // v0.10: notices the cable being unplugged
++        cableTick(); // v0.13: antenna mode screen while the phone drives us over a cable
+         // A stock feature may have torn NimBLE down under us.
+         if (s_running && !NimBLEDevice::isInitialized()) {
+             s_running = false;
+diff --git a/src/modules/iphone/el_look.cpp b/src/modules/iphone/el_look.cpp
+index 5cd1af4d..7daea0fc 100644
+--- a/src/modules/iphone/el_look.cpp
++++ b/src/modules/iphone/el_look.cpp
+@@ -10,6 +10,8 @@
+ #include <MenuItemInterface.h>
+ #include <globals.h>
+ #include "esp_rom_crc.h"
++#include <algorithm>
++#include <vector>
+ 
+ #ifdef HAS_RGB_LED
+ extern CRGB leds[LED_COUNT];
+@@ -493,5 +495,66 @@ void screenMirror(uint32_t id, JsonDocument &d) {
+     replyOk(id, r);
+ }
+ 
++// v0.13 `scr.text`: what Bruce wrote on screen, as text lines (top to bottom, left to right), for the app's
++// running-feature card. Works headless too: in antenna mode Bruce's draws are logged but not shown.
++void screenText(uint32_t id, JsonDocument &d) {
++    if (!tft.getLogging()) tft.setLogging(true);
++    static uint8_t *raw = nullptr;
++    const size_t cap = MAX_LOG_SIZE * MAX_LOG_ENTRIES + 64;
++    if (!raw) raw = (uint8_t *)ps_malloc(cap);
++    if (!raw) return (void)replyErr(id, "no_mem");
++    size_t n = 0;
++    tft.getBinLog(raw, n);
++    struct T {
++        int16_t x, y;
++        String s;
++    };
++    std::vector<T> items;
++    size_t i = 0;
++    while (i + 3 <= n && raw[i] == LOG_PACKET_HEADER) {
++        uint8_t sz = raw[i + 1], fn = raw[i + 2];
++        if (sz < 3 || i + sz > n) break;
++        if ((fn == DRAWSTRING || fn == DRAWCENTRESTRING || fn == DRAWRIGHTSTRING || fn == PRINT) && sz > 13) {
++            T t;
++            t.x = (int16_t)((raw[i + 3] << 8) | raw[i + 4]);
++            t.y = (int16_t)((raw[i + 5] << 8) | raw[i + 6]);
++            for (size_t k = i + 13; k < i + sz; k++) {
++                char c = (char)raw[k];
++                if (c == '\n' || c == '\r') c = ' ';
++                if ((uint8_t)c >= 32) t.s += c;
++            }
++            t.s.trim();
++            if (t.s.length()) items.push_back(t);
++        }
++        i += sz;
++    }
++    std::sort(items.begin(), items.end(), [](const T &a, const T &b) {
++        return abs(a.y - b.y) > 4 ? a.y < b.y : a.x < b.x;
++    });
++    uint32_t crc = 0;
++    for (auto &t : items) crc = esp_rom_crc32_le(crc, (const uint8_t *)t.s.c_str(), t.s.length());
++    Doc r;
++    r["crc"] = crc;
++    if ((d["crc"] | 0u) == crc && crc) {
++        r["same"] = true;
++        return (void)replyOk(id, r);
++    }
++    r["screen"] = screenName();
++    JsonArray lines = r["lines"].to<JsonArray>();
++    String cur;
++    int16_t curY = -1000;
++    size_t total = 0;
++    for (auto &t : items) { // same row -> one line
++        if (abs(t.y - curY) > 4) {
++            if (cur.length()) lines.add(cur), total += cur.length();
++            cur = t.s;
++            curY = t.y;
++        } else cur += "  " + t.s;
++        if (total > 2500) break; // stay well under the 4 KB line limit
++    }
++    if (cur.length() && total <= 2500) lines.add(cur);
++    replyOk(id, r);
++}
++
+ } // namespace EL
+ #endif
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index fbdea744..d9ef6346 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -288,7 +288,7 @@ static void hello(JsonDocument &d) {
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+     for (const char *c :
+-         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb", "kbd", "scr", "lock", "look"})
++         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb", "kbd", "scr", "lock", "look", "scrtext", "antenna"})
+         caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+@@ -344,6 +344,7 @@ void dispatch(JsonDocument &d, const String &line) {
+     if (t == "hid.run") return hidRun(d);
+     if (t == "hid.stop") return hidStop(d);
+     if (t == "scr") return screenMirror(id, d);    // v0.11 Screen tab
++    if (t == "scr.text") return screenText(id, d); // v0.13 running feature output (text)
+     if (t == "sys") { // EmbedLink dev: system monitor snapshot (PROTOCOL proposals, "sys")
+         Doc r;
+         sysReport(r.to<JsonObject>(), d["tasks"] | true);
+@@ -440,7 +441,7 @@ static void jobPortal(JsonDocument &d, uint32_t id, bool start) {
+     // v0.7.1: free the WHOLE BLE stack for the AP (so the custom template loads and the AP comes up fast)
+     // instead of keeping a RAM-starved link. Tell the phone first — it keeps the portal banner and reconnects
+     // when the portal is stopped on the device — let the notification flush, then drop the link and launch.
+-    portalState(true, ssid, "", /*released=*/true);
++    portalState(true, ssid, "", /*released=*/!usbLinked()); // v0.13: over the cable the link stays
+     replyOk(id);
+     vTaskDelay(pdMS_TO_TICKS(250)); // let NimBLE push the reply + state out before the stack goes down
+     requestPortalRelease();         // the link task tears NimBLE down (frees ~44 KB internal + the PSRAM pools)
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index bac7c869..8d27890e 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -10,7 +10,7 @@
+ #include <functional>
+ #include <vector>
+ 
+-#define EMBEDLINK_VERSION "0.12.2"
++#define EMBEDLINK_VERSION "0.13.0"
+ #define EMBEDLINK_PROTO 1
+ 
+ // iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
+@@ -200,6 +200,7 @@ String screenName();
+ // v0.11 look + lock (el_look.cpp)
+ void drawMainList(int index); // list main menu renderer (UI thread)
+ bool mainMenuEsc();
++bool wantsRedraw(); // v0.13: loopOptions should redraw (screen given back after antenna mode)
+ bool battText(int bat, bool charging, int rightX, int y); // status bar battery text in the pixel look (bolt when charging)           // main-menu hook: boot lock + Back = lock screen
+ void applyLook(const String &look);
+ 
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index a6124e4c..10a4b75a 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -35,6 +35,7 @@
+ // v0.11: main menu Back = lock screen (and the boot lock); list main-menu renderer
+ #define EMBEDLINK_MAIN_ESC() (EL::mainMenuEsc())
+ #define EMBEDLINK_MAIN_LIST(idx) EL::drawMainList(idx)
++#define EMBEDLINK_WANTS_REDRAW() (EL::wantsRedraw())
+ #define EMBEDLINK_BATT_TEXT(bat, chg, rx, y) (EL::battText(bat, chg, rx, y))
+ // A file picked on the iPhone is copied to LittleFS (fs/path are updated) and a
+ // temporarily resumed link is released, for features that open it later
+@@ -66,6 +67,7 @@
+ #define EMBEDLINK_MENU_TICK(opts, type, title, idx)
+ #define EMBEDLINK_MAIN_ESC() false
+ #define EMBEDLINK_MAIN_LIST(idx)
++#define EMBEDLINK_WANTS_REDRAW() false
+ #define EMBEDLINK_BATT_TEXT(bat, chg, rx, y) false
+ #define EMBEDLINK_MATERIALIZE(fs, path)
+ #define EMBEDLINK_PORTAL_TEMPLATE() String("")
+-- 
+2.56.1
+

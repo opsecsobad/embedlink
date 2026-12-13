@@ -15,91 +15,15 @@ struct HomeView: View {
     var body: some View {
         Page(title: "EmbedLink") {
             deviceCard
-            if model.portalOn { portalBanner }
-            Rows {
-                listRow(.keyboard, "Keyboard and mouse", "Control a computer", "#5ac8fa", "keyboard")
-                RowDivider()
-                listRow(.wheel, "Scroll wheel", "Scroll TikTok with the knob", "#74f0b8", "dial.medium")
-                RowDivider()
-                listRow(.findPhone, "Find Phone", "Alarm and leash", "#ff8aa8", "iphone.radiowaves.left.and.right")
-                RowDivider()
-                listRow(.subGhz, "Sub-GHz", "Record and replay", "#ffd60a", "wave.3.right")
-                RowDivider()
-                listRow(.nfc, "NFC", "Read and write tags", "#74f0b8", "wave.3.forward.circle")
-                RowDivider()
-                listRow(.viz, "Visualizer", "LED ring and strips", "#bf5af2", "waveform")
-                RowDivider()
-                listRow(.knob, "Knob", "Volume and shutter", "#5ac8fa", "dial.low")
-                RowDivider()
-                listRow(.call, "Fake Call", "Escape button", "#74f0b8", "phone.fill")
-                RowDivider()
-                listRow(.evilPortal, "Evil Portal", "Capture creds", "#ff8aa8", "wifi.router")
-            }
-            SectionHeader("T-Embed, Bruce")
-            Rows {
-                NavigationLink(value: HomeRoute.appStore) {
-                    PixListRowLabel(title: "App Store", subtitle: "Bruce apps for the T-Embed", symbol: "bag.fill", color: .elBlue)
-                }
-                .buttonStyle(.plain)
-                ForEach(BruceApp.catalog) { app in
-                    RowDivider()
-                    NavigationLink(value: HomeRoute.bruce(app.name)) {
-                        PixListRowLabel(title: app.title, subtitle: app.subtitle, symbol: app.symbol, color: Color(hex: app.colorHex))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Footnote("Bruce's own apps run on the T-Embed. Here you get their live menus and a remote knob.")
-            Rows {
-                NavigationLink(value: HomeRoute.system) {
-                    HStack(spacing: 12) {
-                        IconSquare(symbol: "gauge.with.dots.needle.67percent", color: Color(hex: "#5ac8fa"))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("System Monitor")
-                            Text(systemSubtitle).font(Pix.font(14)).foregroundStyle(Color.elMute).lineLimit(1)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(Color.elMute).font(Pix.font(14, .bold))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                RowDivider()
-                NavigationLink(value: HomeRoute.files) {
-                    HStack(spacing: 12) {
-                        IconSquare(symbol: "folder.fill", color: Color(hex: "#ffb300"))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Device Files")
-                            Text("Browse · view · edit · download · upload").font(Pix.font(14)).foregroundStyle(Color.elMute).lineLimit(1)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(Color.elMute).font(Pix.font(14, .bold))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                RowDivider()
-                listRow(.lockLook, "Lock and look", "Safe code and the T-Embed's look", "#ff7a1a", "lock.fill")
-                RowDivider()
-                NavigationLink(value: HomeRoute.settings) {
-                    HStack(spacing: 12) {
-                        IconSquare(symbol: "gearshape.fill", color: Color(hex: "#636366"))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Storage & Settings")
-                            Text("Default save: \(model.storageDefault.defaultLabel)").font(Pix.font(14)).foregroundStyle(Color.elMute)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(Color.elMute).font(Pix.font(14, .bold))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            if model.isConnected {
+                linkModeCard
+                if model.portalOn { portalBanner }
+                tileRows
+                bruceSection
+                deviceRows
+            } else {
+                notConnectedCard
+                Rows { settingsRow }
             }
             versionFooter
         }
@@ -186,6 +110,7 @@ struct HomeView: View {
         }
         .padding(14)
         if model.isConnected {
+            if model.linkKind != .cable {
             Rectangle().fill(Color.elCard2).frame(height: 0.5).padding(.leading, 14)
             HStack(spacing: 12) {
                 Image(systemName: model.screenOff ? "moon.fill" : "moon")
@@ -201,6 +126,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            }
             Rectangle().fill(Color.elCard2).frame(height: 0.5).padding(.leading, 14)
             HStack(spacing: 12) {
                 Image(systemName: "power").foregroundStyle(Color.elRed).frame(width: 24)
@@ -264,6 +190,116 @@ struct HomeView: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 18)
         .padding(.bottom, 4)
+    }
+
+    // MARK: v0.13 link-aware Home
+
+    private struct TileItem {
+        let tile: FeatureAccess.Tile
+        let route: HomeRoute
+        let title: String, sub: String, hex: String, symbol: String
+    }
+
+    private static let tiles: [TileItem] = [
+        TileItem(tile: .keyboard, route: .keyboard, title: "Keyboard and mouse", sub: "Control a computer", hex: "#5ac8fa", symbol: "keyboard"),
+        TileItem(tile: .wheel, route: .wheel, title: "Scroll wheel", sub: "Scroll TikTok with the knob", hex: "#74f0b8", symbol: "dial.medium"),
+        TileItem(tile: .findPhone, route: .findPhone, title: "Find Phone", sub: "Alarm and leash", hex: "#ff8aa8", symbol: "iphone.radiowaves.left.and.right"),
+        TileItem(tile: .subGhz, route: .subGhz, title: "Sub-GHz", sub: "Record and replay", hex: "#ffd60a", symbol: "wave.3.right"),
+        TileItem(tile: .nfc, route: .nfc, title: "NFC", sub: "Read and write tags", hex: "#74f0b8", symbol: "wave.3.forward.circle"),
+        TileItem(tile: .viz, route: .viz, title: "Visualizer", sub: "LED ring and strips", hex: "#bf5af2", symbol: "waveform"),
+        TileItem(tile: .knob, route: .knob, title: "Knob", sub: "Volume and shutter", hex: "#5ac8fa", symbol: "dial.low"),
+        TileItem(tile: .call, route: .call, title: "Fake Call", sub: "Escape button", hex: "#74f0b8", symbol: "phone.fill"),
+        TileItem(tile: .evilPortal, route: .evilPortal, title: "Evil Portal", sub: "Capture creds", hex: "#ff8aa8", symbol: "wifi.router"),
+    ]
+
+    @ViewBuilder
+    private var tileRows: some View {
+        let shown = Self.tiles.filter { model.allows($0.tile) }
+        Rows {
+            ForEach(Array(shown.enumerated()), id: \.offset) { i, t in
+                if i > 0 { RowDivider() }
+                listRow(t.route, t.title, t.sub, t.hex, t.symbol)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var bruceSection: some View {
+        let apps = BruceApp.catalog.filter { model.allows([$0.name]) }
+        SectionHeader("T-Embed, Bruce")
+        Rows {
+            if model.allows(.appStore) {
+                NavigationLink(value: HomeRoute.appStore) {
+                    PixListRowLabel(title: "App Store", subtitle: "Bruce apps for the T-Embed", symbol: "bag.fill", color: .elBlue)
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(Array(apps.enumerated()), id: \.element.id) { i, app in
+                if i > 0 || model.allows(.appStore) { RowDivider() }
+                NavigationLink(value: HomeRoute.bruce(app.name)) {
+                    PixListRowLabel(title: app.title, subtitle: app.subtitle, symbol: app.symbol, color: Color(hex: app.colorHex))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        Footnote(model.linkKind == .cable
+                 ? "Antenna mode: every Bruce feature runs from here, the T-Embed's screen just shows it's working."
+                 : "Over Bluetooth you get what runs beside the link. Plug in the USB cable for all of Bruce (\(FeatureAccess.cableOnlyCount(in: BruceTreeNode.root)) more features).")
+    }
+
+    private var linkModeCard: some View {
+        let cable = model.linkKind == .cable
+        return HStack(spacing: 12) {
+            IconSquare(symbol: cable ? "cable.connector" : "dot.radiowaves.left.and.right", color: cable ? .elGreen : .elBlue)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(cable ? "Antenna mode (USB cable)" : "Bluetooth")
+                Text(cable ? "Everything runs from the phone" : "Basic features. Plug in the cable for everything.")
+                    .font(Pix.font(14)).foregroundStyle(Color.elMute).lineLimit(2)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(Color.elCard, in: PixelFrame(step: 3))
+    }
+
+    private var notConnectedCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "antenna.radiowaves.left.and.right.slash").font(Pix.font(22)).foregroundStyle(Color.elRed)
+                Text("T-Embed not connected").font(Pix.font(18, .semibold))
+            }
+            Text("Plug it in with the USB cable for everything (on the T-Embed: iPhone › Phone Link › iPhone cable), or connect over Bluetooth for the basics.")
+                .font(Pix.font(14)).foregroundStyle(Color.elMute)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color.elCard, in: PixelFrame(step: 3))
+    }
+
+    private var settingsRow: some View {
+        NavigationLink(value: HomeRoute.settings) {
+            PixListRowLabel(title: "Storage & Settings", subtitle: "Default save: \(model.storageDefault.defaultLabel)", symbol: "gearshape.fill", color: Color(hex: "#636366"))
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var deviceRows: some View {
+        Rows {
+            NavigationLink(value: HomeRoute.system) {
+                PixListRowLabel(title: "System Monitor", subtitle: systemSubtitle, symbol: "gauge.with.dots.needle.67percent", color: Color(hex: "#5ac8fa"))
+            }
+            .buttonStyle(.plain)
+            RowDivider()
+            NavigationLink(value: HomeRoute.files) {
+                PixListRowLabel(title: "Device Files", subtitle: "Browse · view · edit · download · upload", symbol: "folder.fill", color: Color(hex: "#ffb300"))
+            }
+            .buttonStyle(.plain)
+            RowDivider()
+            listRow(.lockLook, "Lock and look", "Safe code and the T-Embed's look", "#ff7a1a", "lock.fill")
+            RowDivider()
+            settingsRow
+        }
     }
 
     private func listRow(_ route: HomeRoute, _ title: String, _ sub: String, _ hex: String, _ symbol: String) -> some View {

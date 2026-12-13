@@ -363,3 +363,19 @@ shows "update the firmware".
   framing. It counts as `LinkMedium.usb`; the device replies over whichever transport the last `hello` came from,
   as in v0.10.
 - The firmware first knocks on lockdown (62078) to tell "usbmux works" from "app not listening"; it never pairs.
+
+### 2026-12-13 · both · antenna mode over the cable, `scr.text` (v0.13, backward compatible)
+
+- While the phone link runs over a USB cable (`usbLinked()` on the device, `LinkMedium.usb` in the app), the
+  T-Embed runs Bruce headless: Bruce's drawing goes to the tft log only (`tft.setSleepMode`) and the screen shows a
+  pixel "antenna" scene. When the cable link ends the screen is handed back (live menus redraw, a running feature
+  has its logged screen replayed). Over Bluetooth nothing changes.
+- Over the cable the link doesn't need Bluetooth, so features that pause the Bluetooth link (BLE apps, Wi-Fi under
+  low RAM, Evil Portal) no longer cut the phone off; `portal.state` no longer says `released` then.
+- New P→D `{"t":"scr.text","id":N,"crc":C}` → `ok` `{"crc":C2,"screen":"…","lines":["…",…]}` (or `{"same":true}`
+  when unchanged): the text Bruce drew on screen, rows top to bottom (≤ 2.5 KB). The app shows it on the running
+  feature's card. Caps gain `scrtext` and `antenna`.
+- The app offers features by link (`FeatureAccess`): cable = all of Bruce except USB-device features (the cable
+  holds the USB port); Bluetooth = what runs beside the link (IR, Sub-GHz, NFC/RFID, files, GPS/wardriving, wire
+  tools, settings, BLE Scan, phone tiles); not connected = nothing. The Screen tab (v0.11 `scr`) is gone from the
+  app; the firmware still answers `scr`.

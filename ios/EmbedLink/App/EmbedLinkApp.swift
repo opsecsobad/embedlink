@@ -14,6 +14,7 @@ struct EmbedLinkApp: App {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let model = AppModel(services: services, storeRoot: docs)
         services.model = model
+        model.appVersion = SemVer(EmbedLinkProtocol.appVersion) // v0.14 Update compares against this
         self.services = services
         _model = State(initialValue: model)
         let agent = AgentController()

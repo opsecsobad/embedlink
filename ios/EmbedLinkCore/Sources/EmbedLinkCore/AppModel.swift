@@ -121,6 +121,13 @@ public final class AppModel {
     public internal(set) var battery: Int?
     public internal(set) var deviceScreen: String?
     public internal(set) var deviceInfo: DeviceInfo?
+    /// v0.14 Update: progress of "Update" and the newest release seen.
+    public internal(set) var update: UpdateStep = .idle
+    public internal(set) var latestRelease: GitHubRelease?
+    /// The app's own version (set by the app from its bundle; nil in tests).
+    public var appVersion: SemVer?
+    /// v0.14 Find LilyGO: the T-Embed is ringing.
+    public internal(set) var findingDevice = false
     public internal(set) var activity: [ActivityItem] = []
     public internal(set) var linkLog: [LogLine] = []
     public internal(set) var mock: MockPeripheral?
@@ -659,7 +666,8 @@ public final class AppModel {
                 defaults.set(gpsFromPhone, forKey: K.gps)
             }
         case .other(let m):
-            if m.type == "prompt" { handlePromptEvent(m.fields) }
+            if m.type == "findme" { handleFindMeEvent(m) }
+            else if m.type == "prompt" { handlePromptEvent(m.fields) }
             else if m.type == "scr.f" { handleScreenPush(m) }
             else if m.type == "scr.d" { handleScreenDelta(m) }
         }

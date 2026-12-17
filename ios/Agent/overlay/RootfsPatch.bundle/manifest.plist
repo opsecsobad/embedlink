@@ -30,6 +30,14 @@
 		</dict>
 		<dict>
 			<key>dst</key>
+			<string>/usr/local/bin/embedlink-console</string>
+			<key>mode</key>
+			<string>0755</string>
+			<key>src</key>
+			<string>files/usr/local/bin/embedlink-console</string>
+		</dict>
+		<dict>
+			<key>dst</key>
 			<string>/etc/profile.d/embedlink.sh</string>
 			<key>mode</key>
 			<string>0644</string>
@@ -46,6 +54,6 @@
 		</dict>
 	</array>
 	<key>version</key>
-	<integer>101</integer>
+	<integer>102</integer>
 </dict>
 </plist>

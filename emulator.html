@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>EmbedLink — T-Embed × iPhone emulator</title>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0b0d12;--line:#262b38;--text:#e8ebf2;--mute:#8a93a6;--acc:#ff7a1a;--blue:#0a84ff;--green:#30d158;--red:#ff453a;--purple:#bf5af2;--yellow:#ffd60a;--card:#1c1c1e;--card2:#2c2c2e}
 *{box-sizing:border-box}
@@ -217,6 +218,61 @@ input{font:inherit}
 .egrid div{display:flex;flex-direction:column;align-items:center;justify-content:center;height:66px;border:1px solid #2a2a30;border-radius:5px;font-size:9.5px;gap:3px;color:#888;text-align:center}
 .qr{display:grid;grid-template-columns:repeat(25,5px);border:6px solid #fff}
 .qr i{width:5px;height:5px}
+
+/* ---------- EmbedLink UI Theme (opt-in: Config › Display & UI › UI Theme) ---------- */
+.escreen.el{--night:#1a1433;--dusk:#2d2459;--ink:#120d24;--ember:#ff7a1a;--cream:#ffe9c9;--mint:#74f0b8;--rose:#ff8aa8;--haze:#9a90c9;--edge:#4b4370;--ipc:#5ac8fa;
+ background:radial-gradient(140px 60px at 82% 110%,rgba(255,122,26,.10),transparent 70%),linear-gradient(180deg,#1d1638 0%,#1a1433 45%,#140f2a 100%);
+ color:var(--cream);font:500 13px/1.3 "Pixelify Sans","JetBrains Mono",ui-monospace,monospace;-webkit-font-smoothing:none;font-smooth:never}
+.escreen.el:after{content:"";position:absolute;inset:0;pointer-events:none;z-index:5;background:repeating-linear-gradient(0deg,rgba(0,0,0,.16) 0 1px,transparent 1px 2px)}
+.escreen.el .pf,.escreen.el .elist .s,.escreen.el .egrid div,.escreen.el .etoast,.escreen.el .ebar{clip-path:polygon(0 4px,2px 4px,2px 2px,4px 2px,4px 0,calc(100% - 4px) 0,calc(100% - 4px) 2px,calc(100% - 2px) 2px,calc(100% - 2px) 4px,100% 4px,100% calc(100% - 4px),calc(100% - 2px) calc(100% - 4px),calc(100% - 2px) calc(100% - 2px),calc(100% - 4px) calc(100% - 2px),calc(100% - 4px) 100%,4px 100%,4px calc(100% - 2px),2px calc(100% - 2px),2px calc(100% - 4px),0 calc(100% - 4px))}
+.escreen.el svg.px{shape-rendering:crispEdges;display:inline-block;vertical-align:middle}
+/* status bar */
+.el .esb2{display:flex;align-items:center;justify-content:space-between;height:21px;padding:0 8px 0 7px;background:var(--ink);border-bottom:2px solid var(--dusk);font-size:12px;letter-spacing:.6px;font-weight:600}
+.el .esb2 .t{display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden}
+.el .esb2 .t i{width:6px;height:6px;background:var(--bc);box-shadow:0 0 6px var(--bc)}
+.el .esb2 .r{display:flex;align-items:center;gap:7px;color:var(--haze);font-size:11.5px}
+.el .esb2 .r b{color:var(--cream);font-weight:600}
+.el .bat{display:inline-flex;align-items:center;gap:6px}
+.el .bat .cell{position:relative;width:17px;height:8px;background:var(--edge);padding:1px}
+.el .bat .cell:after{content:"";position:absolute;right:-3px;top:2px;width:2px;height:4px;background:var(--edge)}
+.el .bat .cell i{display:block;height:100%;background:var(--mint)}
+.el .ebd{top:23px;padding:6px 10px}
+/* text */
+.el .hint{color:var(--haze);font-size:11.5px}
+.el .big{font-weight:700;letter-spacing:1px;text-shadow:2px 2px 0 var(--ink)}
+.el .lst div{color:var(--cream)}
+/* lists */
+.el .elist{font-size:13px}
+.el .elist div{height:19px;line-height:18px;padding:0 8px;margin-right:8px}
+.el .elist .s{color:var(--ink);font-weight:700;padding-left:14px;position:relative}
+.el .elist .s:before{content:"";position:absolute;left:5px;top:6px;border:4px solid transparent;border-left:5px solid var(--ink);border-right:0}
+.el .escroll{right:2px;top:6px;bottom:6px;width:4px;background:var(--dusk)}
+.el .escroll i{background:var(--bc)}
+/* main menu: carousel */
+.el .car{height:106px;padding:0 4px}
+.el .car .side{color:var(--edge);width:46px;opacity:.9}
+.el .tile{display:inline-block;background:var(--fc);padding:2px;margin:2px auto 0}
+.el .tile .in{background:linear-gradient(180deg,#2f2560,#231b48);padding:8px 18px 6px;min-width:150px;display:flex;flex-direction:column;align-items:center}
+.el .tile .nm{font-size:16px;font-weight:700;margin-top:3px;letter-spacing:.5px}
+.el .pips{display:flex;gap:3px;justify-content:center;margin-top:7px}
+.el .pips i{width:5px;height:5px;background:var(--dusk)}
+.el .pips i.on{background:var(--bc);box-shadow:0 0 4px var(--bc)}
+.el .pips i.ip{background:#24415a}.el .pips i.ip.on{background:var(--ipc);box-shadow:0 0 4px var(--ipc)}
+/* main menu: list */
+.el .mlist div{display:flex;align-items:center;gap:9px;height:28px;padding:0 10px;margin:0 8px 1px 0;color:var(--cream);font-size:15px}
+.el .mlist div svg{color:var(--haze)}
+.el .mlist .s{background:linear-gradient(90deg,var(--bc) 0 3px,var(--dusk) 3px);color:var(--bc);font-weight:600;padding-left:10px}
+.el .mlist .s:before{display:none}
+.el .mlist .s svg{color:var(--bc)}
+.el .mlist .s:after{content:"›";margin-left:auto;font-size:18px}
+/* grid */
+.el .egrid div{background:var(--dusk);border:2px solid var(--edge);border-radius:0;color:var(--haze)}
+/* bars, toast */
+.el .ebar{height:12px;background:var(--dusk);border:0;padding:2px}
+.el .ebar i{-webkit-mask:repeating-linear-gradient(90deg,#000 0 6px,transparent 6px 8px);mask:repeating-linear-gradient(90deg,#000 0 6px,transparent 6px 8px)}
+.el .ebars i{background:linear-gradient(0deg,var(--ember),#ffb36b);-webkit-mask:repeating-linear-gradient(0deg,#000 0 3px,transparent 3px 4px);mask:repeating-linear-gradient(0deg,#000 0 3px,transparent 3px 4px)}
+.el .etoast{background:var(--ink);border-width:2px 2px 2px 6px;font-weight:600}
+.el .etoast span{color:var(--haze);font-weight:500}
 /* sim panel */
 .sim{width:320px;background:#121620;border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:12.5px}
 .sim h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:var(--mute)}
@@ -372,8 +428,8 @@ const S={
   {name:'hello_world.txt',type:'txt',where:'device',meta:'DuckyScript',size:120},
   {name:'wardrive_2026-11-28.csv',type:'wd',where:'phone',meta:'WiGLE CSV · 412 networks'},
  ],
- sd:false,wifiOn:false,bc:'#b46cff',notifs:[],
- cfg:{sound:true,instaboot:false,wifiStartup:false,bleapi:true,sshlog:false,gpsPhone:true,bri:100,dim:'30s',layout:'Carousel',uicolor:'Purple',theme:'Default',ledcolor:'Purple',ledfx:'Breathe',ledbri:100,vol:75,freq:'433.92',rfmod:'CC1101 (SPI)',irrep:1,baud:9600,rfidmod:'PN532 on I2C',lorafreq:'868',kbd:'us'},
+ sd:false,wifiOn:false,bc:'#ff7a1a',notifs:[],
+ cfg:{sound:true,instaboot:false,wifiStartup:false,bleapi:true,sshlog:false,gpsPhone:true,bri:100,dim:'30s',layout:'Carousel',uicolor:'Purple',theme:'EmbedLink',ledcolor:'Purple',ledfx:'Breathe',ledbri:100,vol:75,freq:'433.92',rfmod:'CC1101 (SPI)',irrep:1,baud:9600,rfidmod:'PN532 on I2C',lorafreq:'868',kbd:'us'},
  act:[],term:[],thist:[],thi:0,pending:null,saveWhere:'both',learnN:1,capN:1,irSearch:'',
 };
 const E={stack:[],sel:0,app:null,sleep:false,angle:0,toast:null,fx:null,sub:{state:'idle'},nfc:{state:'idle'},ringing:false,booting:0,batt:87};
@@ -400,7 +456,7 @@ function requireLink(){if(!S.connected){phoneToast('⚠️ T-Embed not connected
 function logAct(t){S.act.unshift({t,time:new Date().toTimeString().slice(0,5)});S.act.length=Math.min(S.act.length,6)}
 
 /* ================= T-Embed effects ================= */
-function embToast(title,sub,color='#c9b3ff',ms=1800){E.toast={title,sub,color,until:now()+ms};embDraw()}
+function embToast(title,sub,color,ms=1800){color=color||(isEL()?EL.cream:'#c9b3ff');E.toast={title,sub,color,until:now()+ms};embDraw()}
 function ledFx(color,ms=700,kind='flash'){E.fx={color,until:now()+ms,dur:ms,kind}}
 function linkRssi(){return Math.round(-42-21*Math.log10(Math.max(S.phoneDist,.3))+rnd(-2,2))}
 function rssiAt(d){return Math.round(-45-22*Math.log10(Math.max(d,.2))+rnd(-3,3))}
@@ -424,6 +480,11 @@ const PICK=(n,key,vals,o={})=>L(n,[...vals.map(v=>({n:String(v),pick:key,val:v})
 const NOHW=(n,hw)=>INFO(n,hw+' not detected','','Connect the module and','set its pins in Config.');
 const COLORS={Purple:'#b46cff',Red:'#ff3b30',Green:'#30d158',Blue:'#0a84ff',White:'#ffffff',Orange:'#ff9500',Cyan:'#5ac8fa',Pink:'#ff2d55'};
 const IPC='#5ac8fa';
+const EL={night:'#1a1433',dusk:'#2d2459',ink:'#120d24',ember:'#ff7a1a',cream:'#ffe9c9',mint:'#74f0b8',rose:'#ff8aa8',haze:'#9a90c9',edge:'#4b4370'};
+const isEL=()=>S.cfg.theme==='EmbedLink';
+/* tiny 1-bit sprites for the EmbedLink status bar ('#' = pixel) */
+const PXS={wifi:['......#','....#.#','..#.#.#','#.#.#.#'],phone:['####','#..#','#..#','#..#','#..#','#.##','####'],bolt:['..##','.##.','####','.##.','##..']};
+const pxi=(k,col,sc=2)=>{const r=PXS[k];return `<svg class="px" width="${r[0].length*sc}" height="${r.length*sc}" viewBox="0 0 ${r[0].length} ${r.length}">${r.map((row,y)=>[...row].map((c,x)=>c==='#'?`<rect x="${x}" y="${y}" width="1" height="1"/>`:'').join('')).join('')}</svg>`.replace('<svg ',`<svg fill="${col}" `)};
 const TARGET=n=>L(n,[INFO('Information','SSID: '+n,'BSSID: '+hexb(6),'CH: '+pick([1,6,11])+' · WPA2'),RUN('Deauth','Deauthing '+n,'frames'),RUN('Capture Handshake','Waiting for EAPOL','pkts'),RUN('Clone Portal','Cloned portal up','creds'),RUN('Deauth+Clone','Deauth + portal','creds'),RUN('Deauth+Clone+Verify','Deauth + portal + verify','creds'),MM]);
 const TREE=L('Main Menu',[
  L('WiFi',[
@@ -482,7 +543,7 @@ const TREE=L('Main Menu',[
  L('Pixie',[RUN('WPS Pixie-Dust','Auditing WPS (M1..M7)','creds',{rate:.04})]),
  L('iPhone',[X('Find Phone','findphone',{ip:1}),X('Find Devices','finder',{ip:1}),X('Volume Knob','knob',{ip:1}),X('Camera Shutter','knob',{cam:1,ip:1}),X('Visualizer','viz',{ip:1}),X('Fake Call','call',{ip:1}),X('Phone Link','link',{ip:1}),MM],{ip:1}),
  L('Config',[
-  L('Display & UI',[PICK('Brightness','bri',[100,75,50,25]),PICK('Dim Time','dim',['10s','30s','60s','Never']),X('Orientation','orient'),PICK('Menu Layout','layout',['Carousel','Grid']),PICK('UI Color','uicolor',Object.keys(COLORS)),PICK('UI Theme','theme',['Default']),BK]),
+  L('Display & UI',[PICK('Brightness','bri',[100,75,50,25]),PICK('Dim Time','dim',['10s','30s','60s','Never']),X('Orientation','orient'),PICK('Menu Layout','layout',['Carousel','Grid','List']),PICK('UI Color','uicolor',Object.keys(COLORS)),PICK('UI Theme','theme',['Default','EmbedLink']),BK]),
   L('LED Config',[PICK('LED Color','ledcolor',Object.keys(COLORS)),PICK('LED Effect','ledfx',['Solid','Breathe','Rainbow','Chase','Off']),PICK('LED Brightness','ledbri',[100,75,50,25,10]),BK]),
   L('Audio Config',[TG('sound',()=>'Sound: '+(S.cfg.sound?'ON':'OFF')),PICK('Sound Volume','vol',[100,75,50,25]),BK]),
   L('System Config',[TG('instaboot',()=>'InstaBoot: '+(S.cfg.instaboot?'ON':'OFF')),TG('wifiStartup',()=>'WiFi Startup: '+(S.cfg.wifiStartup?'ON':'OFF')),INFO('Startup App','Startup App: None'),INFO('Hide/Show Apps','Toggle apps in main menu'),X('Clock','clock'),PICK('Keyboard Language: us','kbd',['us','pt-br','es','fr','de','it']),
@@ -493,7 +554,7 @@ const TREE=L('Main Menu',[
   X('About','about'),
   MM]),
 ]);
-const ICON_OF={WiFi:'wifi',BLE:'link',RF:'wave',NRF24:'nrf',LoRa:'lora',FM:'fm',IR:'remote',Ethernet:'eth',GPS:'pin',RFID:'nfc',Files:'folder','JS Interpreter':'js',Clock:'clock',Others:'others','Wire Tools':'wire',iPhone:'phone',Config:'gear'};
+const ICON_OF={Pixie:'radar',WiFi:'wifi',BLE:'link',RF:'wave',NRF24:'nrf',LoRa:'lora',FM:'fm',IR:'remote',Ethernet:'eth',GPS:'pin',RFID:'nfc',Files:'folder','JS Interpreter':'js',Clock:'clock',Others:'others','Wire Tools':'wire',iPhone:'phone',Config:'gear'};
 
 /* ================= T-Embed navigation ================= */
 const kidsOf=n=>n.dyn?n.dyn():n.kids;
@@ -502,7 +563,7 @@ function openApp(node,extra={}){if(E.app&&E.app!==node){const h0=APP[E.app.k]||A
 function closeApp(){const a=E.app;if(!a)return;const h=APP[a.k]||APP.stub;h.exit&&h.exit(a);E.app=null;embDraw()}
 function goMain(){if(E.app)closeApp();E.stack=[]}
 function onCfg(k){
- if(k==='uicolor')S.bc=COLORS[S.cfg.uicolor];
+ if(k==='uicolor'||k==='theme'){S.bc=isEL()?EL.ember:COLORS[S.cfg.uicolor];if(k==='theme')renderSim()}
  if(k==='bri')$('#escreen').style.filter=`brightness(${S.cfg.bri/100})`;
  if(k==='freq'){S.subFreq=S.cfg.freq;if(S.page==='subghz')renderPhone()}
  if(k==='gpsPhone'&&S.connected)pkt('e2p','cfg gps.source='+(S.cfg.gpsPhone?'iphone':'module'));
@@ -549,17 +610,20 @@ function ebar(q,c){return `<div class="ebar"><i style="width:${Math.round(clamp(
 function listHTML(items,sel,lbl=labelOf,rows=7){
  const s=clamp(sel-3,0,Math.max(0,items.length-rows)),vis=items.slice(s,s+rows);
  const bar=items.length>rows?`<div class="escroll"><i style="top:${s/items.length*100}%;height:${rows/items.length*100}%"></i></div>`:'';
- return `<div class="elist">${vis.map((it,k)=>{const on=s+k===sel,ip=it&&it.ip;return `<div class="${on?'s':''}" style="${on?`background:${ip?IPC:S.bc}`:ip?`color:${IPC}`:''}">${esc(lbl(it))}${ip&&!on?' ◆':''}</div>`}).join('')||'<div style="color:#777">(empty)</div>'}</div>${bar}`;
+ return `<div class="elist">${vis.map((it,k)=>{const on=s+k===sel,ip=it&&it.ip;return `<div class="${on?'s':''}" style="${on?`background:${ip?IPC:S.bc}`:ip?`color:${IPC}`:''}">${esc(lbl(it))}${ip&&!on?(isEL()?' '+pxi('phone',IPC,1.5):' ◆'):''}</div>`}).join('')||'<div style="color:#777">(empty)</div>'}</div>${bar}`;
 }
 function mainHTML(){
  const K=TREE.kids,n=K.length,c=K[E.sel];
  if(S.cfg.layout==='Grid'){const pg=Math.floor(E.sel/8);return `<div class="egrid">${K.slice(pg*8,pg*8+8).map((it,i)=>{const on=pg*8+i===E.sel,col=it.ip?IPC:S.bc;return `<div style="${on?`border-color:${col};color:${col}`:''}">${ico(ICON_OF[it.n],26,2)}<span>${esc(it.n)}</span></div>`}).join('')}</div>`}
+ if(isEL()&&S.cfg.layout==='List'){const R=5,s=clamp(E.sel-2,0,n-R);return `<div class="elist mlist">${K.slice(s,s+R).map((it,k)=>{const on=s+k===E.sel,col=it.ip?IPC:S.bc;return `<div class="${on?'s pf':''}" style="${on?`--bc:${col}`:it.ip?`color:${IPC}`:''}">${ico(ICON_OF[it.n],18,2.2)}<span>${esc(it.n)}</span></div>`}).join('')}</div><div class="escroll"><i style="top:${s/n*100}%;height:${R/n*100}%"></i></div>`}
  const p=K[(E.sel-1+n)%n],x=K[(E.sel+1)%n];
+ if(isEL()){const col=c.ip?IPC:S.bc;return `<div class="car"><div class="side">${ico(ICON_OF[p.n],28,2.2)}</div><div class="mid"><div class="tile pf" style="--fc:${col}"><div class="in pf" style="color:${col}">${ico(ICON_OF[c.n],54,2)}<div class="nm">${esc(c.n)}</div></div></div></div><div class="side">${ico(ICON_OF[x.n],28,2.2)}</div></div><div class="pips">${K.map((it,i)=>`<i class="${i===E.sel?'on':''}${it.ip?' ip':''}"></i>`).join('')}</div><div class="hint" style="text-align:center;margin-top:3px;height:14px">${c.ip?'<span style="color:'+IPC+'">added for iPhone</span>':''}</div>`}
  return `<div class="car"><div class="side">${ico(ICON_OF[p.n],30,2)}</div><div class="mid" style="color:${c.ip?IPC:S.bc}">${ico(ICON_OF[c.n],66,1.7)}<div class="nm">${esc(c.n)}</div></div><div class="side">${ico(ICON_OF[x.n],30,2)}</div></div><div class="hint" style="text-align:center;margin-top:0">${E.sel+1}/${n}${c.ip?' · <span style="color:'+IPC+'">added for iPhone</span>':''}</div>`;
 }
 let lastEmb=0;
 function embDraw(){
- const el=$('#escreen');const t=now();el.style.setProperty('--bc',S.bc);
+ const el=$('#escreen');const t=now();el.style.setProperty('--bc',S.bc);el.classList.toggle('el',isEL());
+ if(E.booting>t&&isEL()){el.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px"><div style="font-size:34px;font-weight:700;color:${EL.ember};letter-spacing:6px;text-shadow:3px 3px 0 ${EL.ink},0 0 14px rgba(255,122,26,.35)">BRUCE</div><div style="color:${IPC};font-size:12px;letter-spacing:2px">+ EMBEDLINK</div><div style="width:190px;margin-top:6px">${ebar(1-(E.booting-t)/2200,EL.ember)}</div><div style="color:${EL.haze};font-size:11px">booting${'.'.repeat(1+Math.floor(t/300)%3)}</div></div>`;return}
  if(E.booting>t){el.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px"><div style="font-size:30px;font-weight:900;color:${S.bc};letter-spacing:4px">BRUCE</div><div style="color:#888;font-size:11px">booting${'.'.repeat(1+Math.floor(t/300)%3)}</div><div style="width:200px">${ebar(1-(E.booting-t)/2200,S.bc)}</div></div>`;return}
  if(E.sleep){el.innerHTML='';return}
  let title,b;
@@ -568,6 +632,8 @@ function embDraw(){
  else{const top=E.stack[E.stack.length-1];title=top.node.title||top.node.n;b=listHTML(kidsOf(top.node),top.sel)}
  let toast='';if(E.toast&&t<E.toast.until)toast=`<div class="etoast" style="border-color:${E.toast.color}"><b style="color:${E.toast.color}">${esc(E.toast.title)}</b><span>${esc(E.toast.sub)}</span></div>`;
  const d=new Date(),clk=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+const sb=isEL()?`<div class="esb2"><span class="t"><i></i>${esc(String(title).toUpperCase().slice(0,20))}</span><span class="r">${S.wifiOn?pxi('wifi',EL.mint):''}${pxi('phone',S.connected?IPC:EL.edge)}<b>${clk}</b><span class="bat"><span class="cell"><i style="width:${E.batt}%;background:${E.batt<20?EL.rose:EL.mint}"></i></span>${E.batt}</span></span></div>`:null;
+ if(sb){el.innerHTML=sb+`<div class="ebd">${b}</div>${toast}`;return}
  el.innerHTML=`<div class="esb" style="color:${S.bc};border-color:${S.bc}55"><span>${esc(String(title).toUpperCase().slice(0,22))}</span><span>${S.wifiOn?'<b style="color:#30d158">W</b> ':''}<b style="color:${S.connected?IPC:'#555'}" title="iPhone link">${S.connected?'':'·'}BT${S.connected?'●':'○'}</b> ${clk} ${E.batt}%</span></div><div class="ebd">${b}</div>${toast}`;
 }
 
@@ -1026,7 +1092,7 @@ function renderSim(){
  <label><span>🎧 Distance to tracked device</span><b id="tdv">${F.target?F.dist.toFixed(1)+' m':'not tracking'}</b></label><input type="range" id="td" min="0.1" max="20" step="0.1" value="${F.dist}" ${F.target?'':'disabled'}>
  <div class="sb"><button class="${S.autoWalk?'on':''}" data-act="autowalk">🚶 Auto-walk to target</button><button data-act="walkoff">🏃 Friend runs off with phone</button></div>
  
- <div class="sb"><button class="${S.sound?'on':''}" data-act="sound">${S.sound?'🔊 Sound on':'🔇 Sound off'}</button><button data-act="reboot">↻ Reboot T-Embed</button><button class="${S.sd?'on':''}" data-act="sdToggle">💾 ${S.sd?'SD card inserted':'No SD card'}</button></div>`;
+ <div class="sb"><button class="${S.sound?'on':''}" data-act="sound">${S.sound?'🔊 Sound on':'🔇 Sound off'}</button><button data-act="reboot">↻ Reboot T-Embed</button><button class="${S.sd?'on':''}" data-act="sdToggle">💾 ${S.sd?'SD card inserted':'No SD card'}</button><button class="${isEL()?'on':''}" data-act="lookToggle">🎨 Look: ${isEL()?'EmbedLink':'Stock Bruce'}</button></div>`;
 }
 function syncSim(){const a=$('#pd'),b=$('#td');if(a){a.value=S.phoneDist;$('#pdv').textContent=S.phoneDist.toFixed(1)+' m'}if(b){b.value=S.finder.dist;b.disabled=!S.finder.target;$('#tdv').textContent=S.finder.target?S.finder.dist.toFixed(1)+' m':'not tracking'}}
 
@@ -1120,6 +1186,7 @@ const A={
  rot:d=>rot(+d),embClick,embBack,
  notif:k=>notif(k),walkoff,autowalk:()=>{S.autoWalk=!S.autoWalk;renderSim()},reboot,
  tq:c=>termRun(c),
+ lookToggle:()=>{S.cfg.theme=isEL()?'Default':'EmbedLink';onCfg('theme');embDraw()},
  sdToggle:()=>{S.sd=!S.sd;if(S.sd&&!S.fs.some(f=>f.where==='sd'))S.fs.push({name:'tv_codes_eu.ir',type:'ir',where:'sd',rid:'samsung',size:5200},{name:'Gate_868.sub',type:'sub',where:'sd',meta:'868.35MHz · Nice FLO 12bit',size:600});embToast(S.sd?'SD card mounted':'SD card removed','',S.bc,900);renderSim();renderPhone()},
 };
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el)return;ac();const f=A[el.dataset.act];if(f)f(el.dataset.arg,el,e)});

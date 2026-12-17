@@ -44,6 +44,33 @@ final class AppServices: NSObject, PlatformServices {
     func uploadToWigle(csv: Data, fileName: String, token: String) async throws -> String {
         try await WigleUploader.upload(csv: csv, fileName: fileName, encodedToken: token)
     }
+
+    /// v0.14 Update: GitHub API + release downloads (redirects to objects.githubusercontent.com are followed).
+    func fetch(_ url: URL, progress: (@MainActor (Double) -> Void)?) async throws -> Data {
+        var req = URLRequest(url: url, timeoutInterval: 60)
+        req.setValue("EmbedLink", forHTTPHeaderField: "User-Agent")
+        if url.host == "api.github.com" { req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept") }
+        let (bytes, response) = try await URLSession.shared.bytes(for: req)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw LinkError.badReply("HTTP \(http.statusCode) from \(url.host ?? "server")")
+        }
+        let total = response.expectedContentLength
+        var data = Data()
+        if total > 0 { data.reserveCapacity(Int(total)) }
+        var buf = [UInt8]()
+        buf.reserveCapacity(65536)
+        for try await b in bytes {
+            buf.append(b)
+            if buf.count == 65536 {
+                data.append(contentsOf: buf)
+                buf.removeAll(keepingCapacity: true)
+                if total > 0 { progress?(Double(data.count) / Double(total)) }
+            }
+        }
+        data.append(contentsOf: buf)
+        progress?(1)
+        return data
+    }
 }
 
 /// 1 Hz GPS while the device wants it (`gps.want`) or while wardriving.

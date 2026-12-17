@@ -59,6 +59,8 @@ public final class DeviceLink {
     public var onState: ((TransportState) -> Void)?
     public var onLog: ((LogDirection, String) -> Void)?
     public weak var phoneFiles: PhoneFileServer?
+    /// v0.14: `ota.ack` flow control for `sendFirmware` (set while a firmware update is being sent).
+    var otaAckHandler: ((Message) -> Void)?
 
     private var framer = LineFramer(maxLineBytes: EmbedLinkProtocol.maxIncomingLineBytes)
     private var nextID = 1
@@ -72,7 +74,7 @@ public final class DeviceLink {
     static let knownEvents: Set<String> = [
         "status", "cap", "adv", "rssi", "alarm", "leash", "fakecall", "viz", "gps.want", "wd.net", "wd.state",
         "portal.cred", "portal.state", "link.limited", "cfg",
-        "bt.track.stop", "viz.f", "prompt", "scr.f", "scr.d",
+        "bt.track.stop", "viz.f", "prompt", "scr.f", "scr.d", "findme",
     ]
 
     private final class Pending {
@@ -126,7 +128,7 @@ public final class DeviceLink {
             onLog?(.note, "dropped (not connected): \(m.type)")
             return
         }
-        if !(m.id.map(quietIDs.contains) ?? false) { onLog?(.toDevice, m.json) }
+        if m.type != "ota.chunk" && !(m.id.map(quietIDs.contains) ?? false) { onLog?(.toDevice, m.json) }
         transport.write(m.line)
     }
 
@@ -254,6 +256,10 @@ public final class DeviceLink {
         let m: Message
         do { m = try Message.parse(line: line) } catch {
             onLog?(.note, "bad line: \(error)")
+            return
+        }
+        if m.type == "ota.ack" {  // v0.14: firmware update flow control, never logged (thousands per update)
+            otaAckHandler?(m)
             return
         }
         if m.type != "viz.f" && m.type != "scr.f" && m.type != "scr.d" && m.type != "rssi" && !(m.id.map(quietIDs.contains) ?? false) { onLog?(.fromDevice, m.json) }

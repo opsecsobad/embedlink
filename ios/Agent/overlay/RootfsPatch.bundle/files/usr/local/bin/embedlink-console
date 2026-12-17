@@ -1,0 +1,27 @@
+#!/bin/bash
+# What the Agent page's Terminal runs (LinuxKit launch command, one per terminal session).
+# Shows the agent's logs live so you can see what it's doing; Ctrl-C drops to a bash shell.
+# Shipped by the app's rootfs overlay: app updates overwrite local edits.
+export HOME=${EMBEDLINK_AGENT_HOME:-/home/agent} USER=root LOGNAME=root SHELL=/bin/bash LANG=C.UTF-8
+export TERM=xterm-256color COLORTERM=truecolor
+export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# shellcheck disable=SC1091
+[ -f /etc/profile.d/embedlink.sh ] && . /etc/profile.d/embedlink.sh
+A=${EMBEDLINK_FILES:-/mnt/iPhone}/.agent
+mkdir -p "$A" "$HOME/workspace"
+touch "$A/agentd.log" "$A/login.log" "$A/claude.log"
+
+o=$'\e[38;2;255;122;26m' d=$'\e[38;2;154;144;201m' r=$'\e[0m'
+cat <<BANNER
+${o}EmbedLink agent console${r}
+${d}state:${r} $(cat "$A/state.json" 2>/dev/null || echo 'no state yet (the daemon has not started)')
+${d}daemon:${r} $(pgrep -f embedlink-agentd >/dev/null && echo running || echo 'NOT running')
+${d}claude:${r} $(command -v claude || echo 'not installed')
+
+${d}Live logs below (agentd, sign-in, Claude). ${o}Ctrl-C${d} = bash shell, ${o}agent-log${d} = logs again.${r}
+
+BANNER
+
+trap 'echo; echo "${d}-- shell. agent-log shows the logs again, exit closes it --${r}"; cd "$HOME/workspace"; exec bash -l' INT
+tail -n 60 -F "$A/agentd.log" "$A/login.log" "$A/claude.log"
+cd "$HOME/workspace" && exec bash -l

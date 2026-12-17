@@ -34,10 +34,16 @@ public protocol PlatformServices: AnyObject {
 
     /// Uploads a WiGLE CSV with the user's own encoded API token. Returns a status text.
     func uploadToWigle(csv: Data, fileName: String, token: String) async throws -> String
+
+    /// v0.14: HTTPS GET (GitHub releases, downloads for Update). `progress` gets 0…1 when the size is known.
+    func fetch(_ url: URL, progress: (@MainActor (Double) -> Void)?) async throws -> Data
 }
 
 extension PlatformServices {
     public func makeUSBTransport() -> LinkTransport? { nil }
+    public func fetch(_ url: URL, progress: (@MainActor (Double) -> Void)?) async throws -> Data {
+        throw LinkError.badReply("no network on this platform")
+    }
 }
 
 /// No-op services for tests and previews.
@@ -52,8 +58,16 @@ public final class NullServices: PlatformServices {
     public private(set) var micCallback: (@MainActor ([Float], Double) -> Void)?
     public private(set) var locationCallback: (@MainActor (GPSFix) -> Void)?
 
+    /// Tests: answers for `fetch` by URL.
+    public var fetchResponses: [String: Data] = [:]
+
     public init() {}
     public func makeBLETransport() -> LinkTransport? { nil }
+    public func fetch(_ url: URL, progress: (@MainActor (Double) -> Void)?) async throws -> Data {
+        guard let d = fetchResponses[url.absoluteString] else { throw LinkError.badReply("404 \(url.absoluteString)") }
+        progress?(1)
+        return d
+    }
     public func setKeepAlive(_ on: Bool) { keepAlive = on }
     public func startAlarm(_ sound: AlarmSound, custom: URL?) {
         alarmPlaying = sound

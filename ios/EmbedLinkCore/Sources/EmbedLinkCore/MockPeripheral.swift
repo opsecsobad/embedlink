@@ -57,6 +57,11 @@ public final class MockPeripheral: LinkTransport {
     private var bootTime = Date()
     /// Simulate firmware without the `sys` message (v0.3.0 and older): `sys` → err unknown_type.
     public var legacyFirmware = false
+    /// v0.14 OTA: drop this chunk once (tests the nack/resend path); the image the "device" accepted; Find LilyGO.
+    public var otaDropSeq: Int?
+    public private(set) var otaImage: Data?
+    public private(set) var findingMe = false
+    private var ota: (id: Int, size: Int, sha: String, data: Data, next: Int, acked: Int)?
 
     public struct SimDevice: Sendable {
         public var mac: String
@@ -282,7 +287,7 @@ public final class MockPeripheral: LinkTransport {
             ok(id, [
                 "fw": "Bruce 1.x+embedlink 0.1 (simulated)", "board": "T-Embed CC1101", "proto": 1,
                 "caps": .array((["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ctrl"]
-                    + (legacyFirmware ? [] : ["radioshare", "wifiscan", "portal"])).map { JSONValue.string($0) }),
+                    + (legacyFirmware ? [] : ["radioshare", "wifiscan", "portal", "ota", "findme"])).map { JSONValue.string($0) }),
                 "fs": ["littlefs": [.int(used), .int(4_194_304)], "sd": .null],
             ])
 
@@ -395,6 +400,48 @@ public final class MockPeripheral: LinkTransport {
                 }
             }
             ok(id, ["files": .array(out.values.sorted { $0.name < $1.name }.map(\.json))])
+
+        case "ota.begin":
+            guard !legacyFirmware else { return err(id, "unknown_type", m.type) }
+            guard let id, let size = m.int("size"), let sha = m.string("sha256") else { return err(id, "bad_args") }
+            ota = (id, size, sha, Data(), 0, 0)
+            ok(id, ["chunk": 512, "window": 16, "ack": 4, "slot": "ota_1"])
+
+        case "ota.chunk":
+            guard var o = ota, m.id == o.id, let seq = m.int("seq"), let d = m.string("b64").flatMap({ Data(base64Encoded: $0) }) else { return }
+            if seq == otaDropSeq {
+                otaDropSeq = nil
+                return
+            }
+            if seq < o.next { return }
+            if seq > o.next {
+                emit(Message("ota.ack", id: o.id, ["seq": .int(o.next), "nack": .bool(true)]))
+                ota = o
+                return
+            }
+            o.data.append(d)
+            o.next += 1
+            if o.next - o.acked >= 4 || o.data.count >= o.size {
+                o.acked = o.next
+                emit(Message("ota.ack", id: o.id, ["seq": .int(o.next), "got": .int(o.data.count)]))
+            }
+            ota = o
+
+        case "ota.end":
+            guard let o = ota, m.id == o.id else { return err(id, "bad_args", "no update") }
+            ota = nil
+            guard o.data.count == o.size else { return err(id, "bad_args", "short") }
+            guard SHA256.hex(o.data) == o.sha else { return err(id, "sha") }
+            otaImage = o.data
+            ok(id, ["slot": "ota_1", "reboot": .bool(true)])
+
+        case "ota.abort":
+            ota = nil
+            if id != nil { ok(id) }
+
+        case "findme":
+            findingMe = m.bool("on") ?? false
+            if id != nil { ok(id) }
 
         case "fs.put":
             guard let id, let path = m.string("path") else { return err(id, "bad_args") }

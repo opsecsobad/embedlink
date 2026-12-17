@@ -9,3 +9,5 @@ export BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=3600000
 export API_TIMEOUT_MS=900000
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
 alias nmap='nmap --unprivileged'
+# Agent page Terminal: the agent's logs again (Ctrl-C to stop).
+agent-log() { local a=${EMBEDLINK_FILES:-/mnt/iPhone}/.agent; tail -n 60 -F "$a/agentd.log" "$a/login.log" "$a/claude.log"; }

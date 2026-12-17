@@ -34,6 +34,8 @@ struct AgentView: View {
     @State private var code = ""
     @State private var showRules = false
     @State private var copied = false
+    @State private var showTerminal = false
+    @State private var showLog = false
     @FocusState private var codeFocused: Bool
 
     var body: some View {
@@ -63,6 +65,18 @@ struct AgentView: View {
 
                 actions
 
+                HStack(spacing: 12) {
+                    Button("Terminal") { showTerminal = true }
+                        .buttonStyle(PixelButtonStyle(kind: .quiet))
+                        .disabled(!agent.terminalReady)
+                    Button("Log") { showLog = true }
+                        .buttonStyle(PixelButtonStyle(kind: .quiet))
+                }
+                if !agent.terminalReady {
+                    Text("The terminal opens once Debian is running. Log works any time.")
+                        .font(Pix.font(13)).foregroundStyle(Pix.haze)
+                }
+
                 deviceLog
                     .padding(.top, 10)
 
@@ -86,6 +100,8 @@ struct AgentView: View {
         .background(Pix.night.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showRules) { ClaudeMDEditor() }
+        .sheet(isPresented: $showLog) { AgentLogSheet() }
+        .fullScreenCover(isPresented: $showTerminal) { AgentTerminalScreen() }
         .preferredColorScheme(.dark)
     }
 
@@ -670,5 +686,101 @@ struct AgentProgressView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Waking up, \(Int(p.percent)) percent")
         }
+    }
+}
+
+
+// MARK: Terminal + log (v0.14): see what the agent is doing
+
+/// LinuxKit's xterm.js terminal, full screen. It runs embedlink-console: live agent logs, Ctrl-C for bash.
+struct AgentTerminalScreen: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Pix.night.ignoresSafeArea()
+            if LKHost.shared.state == .running {
+                LinuxTerminal().ignoresSafeArea(.container, edges: .bottom)
+            } else {
+                Text("Debian isn't running yet. Wake the agent up first.")
+                    .font(Pix.font(17)).foregroundStyle(Pix.cream).padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Button("Close") { dismiss() }
+                .buttonStyle(PixelButtonStyle(kind: .quiet))
+                .fixedSize()
+                .padding(.trailing, 12)
+                .padding(.top, 4)
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct LinuxTerminal: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        let holder = UIViewController()
+        let vc = LKHost.shared.terminalViewController()
+        vc.willMove(toParent: nil)
+        vc.view.removeFromSuperview()
+        vc.removeFromParent()
+        holder.addChild(vc)
+        vc.view.frame = holder.view.bounds
+        vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.view.addSubview(vc.view)
+        vc.didMove(toParent: holder)
+        return holder
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ uiViewController: UIViewController, coordinator: ()) {
+        // Keep LinuxKit's terminal (and its session) for next time: only detach it.
+        for child in uiViewController.children {
+            child.willMove(toParent: nil)
+            child.view.removeFromSuperview()
+            child.removeFromParent()
+        }
+    }
+}
+
+/// Plain-text agent report: Debian state + the daemon's files. Refreshes every second; Copy/Share for help.
+struct AgentLogSheet: View {
+    @Environment(AgentController.self) private var agent
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var follow = true
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(text)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Pix.cream)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .background(Pix.night)
+                .onChange(of: text) { _, _ in if follow { proxy.scrollTo("end", anchor: .bottom) } }
+            }
+            .navigationTitle("Agent log")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(follow ? "Pause" : "Follow") { follow.toggle() }
+                    ShareLink(item: text) { Image(systemName: "square.and.arrow.up") }
+                }
+            }
+            .task {
+                while !Task.isCancelled {
+                    if follow { text = agent.logReport() }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }

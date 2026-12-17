@@ -410,3 +410,32 @@ shows "update the firmware".
   (indexes into the previous list). `k:1` = keyframe without copies. A failed send forces a keyframe; an app that
   can't apply a frame re-subscribes with `reset`. The device sends at most every `ms` and at most half the time
   (slow links get fewer frames). Caps gain `scrdelta`. Without `delta` the cable-only `scr.f` stays.
+
+### 2026-12-17 · both · firmware update over the link, Find LilyGO (v0.14, backward compatible)
+
+New `hello` caps: `ota`, `findme`. Older firmware answers `err unknown_type`; the app then says "flash this
+release over USB once" (the v0.13 partition table has a single app slot) and hides Find LilyGO.
+
+1. **Partition table** `custom_16Mb_embedlink.csv`: `otadata` 0xE000, `ota_0` 0x10000 (5 MB), `ota_1` 0x510000
+   (5 MB), LittleFS 0xA10000 (5.9 MB). The update goes into the slot that isn't running. Anything that writes the
+   app at 0x10000 (web flasher, esptool app-only) also writes a blank otadata (`otadata-blank-0xE000.bin`) so ota_0
+   boots.
+2. **Messages** (P→D unless noted, one id for the whole transfer):
+   - `{"t":"ota.info","id":N}` → `ok {slot, canUpdate, max, pending, ver}`.
+   - `{"t":"ota.begin","id":N,"size":4718592,"sha256":"<64 hex>","ver":"0.14.0"}` → `ok {chunk:1024, window:24,
+     ack:8, slot:"ota_1"}`, or `err no_slot` (one-slot layout), `too_big`, `busy`.
+   - `{"t":"ota.chunk","id":N,"seq":k,"b64":"…"}`, `chunk` raw bytes each, in order. No reply per chunk.
+   - D→P `{"t":"ota.ack","id":N,"seq":next,"got":bytes}` every `ack` chunks and after the last one.
+     Out of order (a chunk was lost): D→P `{"t":"ota.ack","id":N,"seq":expected,"nack":true}` once; the phone
+     resends from `seq` (go-back-N). The phone keeps at most `window` chunks unacknowledged and resends from
+     the last ack after 4 s of silence. The device drops a transfer after 30 s without chunks.
+   - `{"t":"ota.end","id":N}` → `ok {slot, reboot:true}` and the device restarts ~1 s later, or `err sha`
+     (SHA-256 of what arrived ≠ `sha256`), `err image` (ESP-IDF rejected the image), `bad_args` (short).
+   - `{"t":"ota.abort","id":N}` → `ok`.
+   - Chunk lines are ~1.4 KB (base64 of 1024 bytes): within the 4096-byte line limit. The 1 MB file limit (§12)
+     doesn't apply to OTA.
+3. **Rollback:** the bootloader has app rollback on. The new firmware stays "pending" until the phone says
+   `hello` to it or it has run for 3 minutes; a crash or reset before that boots the previous slot again.
+4. **Find LilyGO:** `{"t":"findme","id":N,"on":true|false}` → `ok`. The device plays a siren at full speaker
+   volume (not saved), flashes the LED ring red/white and shows "HERE I AM!" over the menu. The knob stops it;
+   the device then sends D→P `{"t":"findme","on":false}`. Allowed while the link is restricted (Evil Portal).

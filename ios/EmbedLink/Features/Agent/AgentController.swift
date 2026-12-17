@@ -80,6 +80,57 @@ final class AgentController {
 
     /// PID 1 of Debian (rootfs overlay, see ios/Agent/overlay): starts embedlink-agentd, then the real init.
     static let bootCommand = ["/usr/local/bin/embedlink-init"]
+    /// What the Agent page's Terminal runs: the agent's logs live, Ctrl-C for a shell (rootfs overlay).
+    static let terminalCommand = ["/usr/local/bin/embedlink-console"]
+
+    /// Debian is up, so the terminal can be opened.
+    var terminalReady: Bool { LKHost.shared.state == .running }
+
+    /// Everything the Log sheet shows: works even when Debian never booted.
+    func logReport() -> String {
+        let host: String = {
+            switch LKHost.shared.state {
+            case .idle: return "not started"
+            case .preparing: return LKHost.shared.rootInstalled ? "booting" : "unpacking Debian (first start)"
+            case .running: return "running"
+            case .failed: return "failed: \(LKHost.shared.errorMessage ?? "unknown error")"
+            @unknown default: return "unknown"
+            }
+        }()
+        var out = "EmbedLink agent log · \(Date().formatted(date: .abbreviated, time: .standard))\n"
+        out += "Debian: \(host)\n"
+        out += "Image in app: \(LKHost.shared.bundleHasRoot ? "yes" : "NO") · unpacked: \(LKHost.shared.rootInstalled ? "yes" : "no")\n"
+        out += "App phase: \(phase)\n"
+        out += "T-Embed bridge port: \(bridgePort == 0 ? "not started" : String(bridgePort))\n"
+        let dir = docs.appendingPathComponent(".agent", isDirectory: true)
+        for name in ["state.json", "agentd.log", "login.log", "claude.log"] {
+            let url = dir.appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: url) else {
+                out += "\n── \(name): (none yet)\n"
+                continue
+            }
+            let text = String(decoding: data.suffix(24 * 1024), as: UTF8.self)
+            out += "\n── \(name)\n" + AgentController.stripANSI(text) + "\n"
+        }
+        return out
+    }
+
+    /// claude.log comes from a pseudo-terminal: drop colour/cursor escapes and carriage returns for plain text.
+    nonisolated static func stripANSI(_ s: String) -> String {
+        var out = ""
+        var it = s.unicodeScalars.makeIterator()
+        while let c = it.next() {
+            if c == "\u{1B}" {
+                guard let n = it.next() else { break }
+                if n == "[" { while let x = it.next(), !(x.value >= 0x40 && x.value <= 0x7E) {} }
+                else if n == "]" { while let x = it.next(), x != "\u{07}" && x != "\u{1B}" {} }
+                continue
+            }
+            if c == "\r" { continue }
+            out.unicodeScalars.append(c)
+        }
+        return out
+    }
     /// Name of the session in the Claude app (embedlink-agentd passes it to `claude remote-control --name`).
     static let sessionName = "T-Embed agent"
 
@@ -118,6 +169,7 @@ final class AgentController {
                 self.fail("The T-Embed bridge couldn't start: \(error.localizedDescription)")
             case .success(let port):
                 self.bridgePort = port
+                LKHost.shared.terminalCommand = Self.terminalCommand
                 LKHost.shared.start(withBootCommand: Self.bootCommand) { error in
                     if let error { return self.fail(error) }
                     model.logActivity("Agent woke up")

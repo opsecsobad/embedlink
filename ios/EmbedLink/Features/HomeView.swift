@@ -5,6 +5,7 @@ enum HomeRoute: Hashable {
     case settings, findPhone, subGhz, nfc, viz, knob, call, system, files, evilPortal
     case bruce(String), appStore
     case keyboard, payloads, wheel, lockLook, screen
+    case update // v0.14
 }
 
 /// Home tab (emulator `pgHome`).
@@ -31,7 +32,11 @@ struct HomeView: View {
                 deviceRows
             } else {
                 notConnectedCard
-                Rows { settingsRow }
+                Rows {
+                    updateRow
+                    RowDivider()
+                    settingsRow
+                }
             }
             versionFooter
         }
@@ -59,6 +64,7 @@ struct HomeView: View {
             case .wheel: ScrollWheelView()
             case .lockLook: LockLookView()
             case .screen: DeviceScreenPage()
+            case .update: UpdateView()
             }
         }
     }
@@ -287,6 +293,10 @@ struct HomeView: View {
             }
             listRow(.lockLook, "Lock and look", "Safe code and the T-Embed's look", "#ff7a1a", "lock.fill")
             RowDivider()
+            findRow
+            RowDivider()
+            updateRow
+            RowDivider()
             settingsRow
         }
     }
@@ -303,6 +313,29 @@ struct HomeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(Color.elCard, in: PixelFrame(step: 3))
+    }
+
+    // v0.14 Find LilyGO: siren + flashing LED ring on the T-Embed; the knob or this row stops it.
+    private var findRow: some View {
+        Button { model.findDevice(!model.findingDevice) } label: {
+            PixListRowLabel(title: model.findingDevice ? "Stop ringing" : "Find T-Embed",
+                            subtitle: model.findingDevice ? "Ringing at full volume · press its knob or tap here" : "Siren at full volume + flashing lights",
+                            symbol: model.findingDevice ? "speaker.wave.3.fill" : "dot.radiowaves.left.and.right",
+                            color: model.findingDevice ? Color.elRed : Color(hex: "#ff375f"))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var updateRow: some View {
+        NavigationLink(value: HomeRoute.update) {
+            PixListRowLabel(title: "Update", subtitle: updateSubtitle, symbol: "arrow.down.circle.fill", color: Color(hex: "#30d158"))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var updateSubtitle: String {
+        if case .available(let p) = model.update { return "\(p.release.tag) is out · tap to install" }
+        return "App + T-Embed firmware from GitHub"
     }
 
     private var settingsRow: some View {

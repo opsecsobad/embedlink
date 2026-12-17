@@ -1,10 +1,13 @@
-// EmbedLink ⇄ LinuxKit glue. Reuses LinuxKit's own boot (AppDelegate -boot) from libiSHApp, without LinuxKit's
-// app/scene delegates or its terminal: the Agent runs headless (Remote Control).
+// EmbedLink ⇄ LinuxKit glue. Reuses LinuxKit's own boot (AppDelegate -boot) and terminal
+// (Terminal.storyboard / TerminalViewController) from libiSHApp, without LinuxKit's app/scene delegates.
+// The agent itself runs headless (Remote Control); the terminal only shows what it's doing.
 #import "LKHost.h"
 #import "AppDelegate.h"
 #import "AppGroup.h"
 #import "Roots.h"
 #import "SceneDelegate.h"
+#import "Theme.h"
+#import "TerminalViewController.h"
 #import "UserPreferences.h"
 
 // Private methods of LinuxKit's AppDelegate (app/AppDelegate.m).
@@ -24,6 +27,7 @@ void debug_server_start(int port) {
 @property (readwrite) LKHostState state;
 @property (readwrite, nullable) NSString *errorMessage;
 @property (nonatomic, nullable) AppDelegate *linuxKit;
+@property (nonatomic, nullable) TerminalViewController *terminal;
 @property (nonatomic) NSMutableArray<void (^)(NSString *_Nullable)> *waiting;
 @end
 
@@ -50,6 +54,18 @@ void debug_server_start(int port) {
     NSURL *roots = [ContainerURL() URLByAppendingPathComponent:@"roots"];
     NSArray *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:roots.path error:nil];
     return names.count > 0;
+}
+
+/// Terminal colours matching EmbedLink's pixel look (night background, ember cursor).
++ (Theme *)embedLinkTheme {
+    Palette *p = [[Palette alloc] initWithForegroundColor:@"#ffe9c9"
+                                          backgroundColor:@"#1a1433"
+                                              cursorColor:@"#ff7a1a"
+                                    colorPaletteOverrides:@[
+        @"#120d24", @"#ff8aa8", @"#74f0b8", @"#ffd479", @"#5ac8fa", @"#c79bff", @"#7fe7e7", @"#ffe9c9",
+        @"#4b4370", @"#ffa8bd", @"#a5f5d0", @"#ffe3a3", @"#8fdcff", @"#dcc2ff", @"#a8f3f3", @"#ffffff",
+    ]];
+    return [[Theme alloc] initWithName:@"embedlink" palette:p appearance:ThemeAppearance.alwaysDark];
 }
 
 - (void)finish:(NSString *_Nullable)error {
@@ -80,6 +96,10 @@ void debug_server_start(int port) {
 
     UserPreferences *prefs = UserPreferences.shared;
     prefs.bootCommand = bootCommand;
+    if (self.terminalCommand.count > 0)
+        prefs.launchCommand = self.terminalCommand;
+    prefs.theme = [LKHost embedLinkTheme];
+    prefs.colorScheme = ColorSchemeAlwaysDark;
 
     if (!self.rootInstalled && !self.bundleHasRoot) {
         [self finish:@"This build doesn't include the Debian image (root.tar.gz)."];
@@ -112,6 +132,19 @@ void debug_server_start(int port) {
             [self finish:nil];
         });
     });
+}
+
+- (UIViewController *)terminalViewController {
+    NSAssert(self.state == LKHostStateRunning, @"start LinuxKit first");
+    if (self.terminal == nil) {
+        UIStoryboard *storyboard = [UIStoryboard storyboardWithName:@"Terminal" bundle:nil];
+        TerminalViewController *vc = (TerminalViewController *) [storyboard instantiateInitialViewController];
+        currentTerminalViewController = vc;
+        [vc startNewSession];
+        self.terminal = vc;
+    }
+    currentTerminalViewController = self.terminal;
+    return self.terminal;
 }
 
 - (void)refreshNetwork {

@@ -1,7 +1,7 @@
 From 0b8fa0521bfcd7c7beb53a45f3472906855a6546 Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Thu, 17 Dec 2026 22:42:05 +0100
-Subject: [PATCH 38/38] RF > Chat: encrypted, acknowledged text chat between
+Subject: [PATCH 38/39] RF > Chat: encrypted, acknowledged text chat between
  two CC1101 devices; iPhone bridge
 
 - modules/rf/rfchat: standalone module (GFSK 9.6 kbps packets, AES-128-CTR + HMAC tag, PBKDF2 key from a

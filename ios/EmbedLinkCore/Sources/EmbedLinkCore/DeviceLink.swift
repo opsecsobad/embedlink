@@ -74,7 +74,7 @@ public final class DeviceLink {
     static let knownEvents: Set<String> = [
         "status", "cap", "adv", "rssi", "alarm", "leash", "fakecall", "viz", "gps.want", "wd.net", "wd.state",
         "portal.cred", "portal.state", "link.limited", "cfg",
-        "bt.track.stop", "viz.f", "prompt", "scr.f", "scr.d", "findme", "rfchat",
+        "bt.track.stop", "viz.f", "prompt", "scr.f", "scr.d", "findme", "rfchat", "nfcx",
     ]
 
     private final class Pending {
@@ -187,7 +187,8 @@ public final class DeviceLink {
 
     /// Upload (§8): `fs.put` → ok, `fs.chunk`×n, `fs.end` → ok / err crc.
     public func putFile(path: String, data: Data, progress: ((Double) -> Void)? = nil) async throws {
-        guard data.count <= EmbedLinkProtocol.maxFileBytes else { throw LinkError.tooBig }
+        let limit = path.hasPrefix(AppModel.dropDir + "/") ? EmbedLinkProtocol.maxDropBytes : EmbedLinkProtocol.maxFileBytes
+        guard data.count <= limit else { throw LinkError.tooBig }
         let id = makeID()
         let crc = CRC32.hex(data)
         try await request(Outgoing.fsPut(id: id, path: path, size: data.count, crc: crc), timeout: 6)

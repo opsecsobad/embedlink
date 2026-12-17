@@ -6,6 +6,7 @@ enum HomeRoute: Hashable {
     case bruce(String), appStore
     case keyboard, payloads, wheel, lockLook, screen
     case update, rfChat // v0.14
+    case look, nfcCard, usbDrop, plugins // v0.15
 }
 
 /// Home tab (emulator `pgHome`).
@@ -66,6 +67,10 @@ struct HomeView: View {
             case .screen: DeviceScreenPage()
             case .update: UpdateView()
             case .rfChat: RFChatView()
+            case .look: LookView()
+            case .nfcCard: NFCShareView()
+            case .usbDrop: USBDropView()
+            case .plugins: PluginStoreView()
             }
         }
     }
@@ -298,6 +303,16 @@ struct HomeView: View {
             RowDivider()
             if model.rfChatSupported {
                 listRow(.rfChat, "RF Chat", model.rfChat.open ? "Open · \(model.rfChat.peers.count) online" : "Text a friend's T-Embed over Sub-GHz", "#bf5af2", "bubble.left.and.bubble.right.fill")
+                RowDivider()
+            }
+            if model.v15Supported {
+                listRow(.nfcCard, "NFC Card", "Share a link or contact by tapping the T-Embed", "#30d158", "wave.3.right")
+                RowDivider()
+                listRow(.usbDrop, "USB Drop", "Send files to a computer through the T-Embed", "#0a84ff", "externaldrive.fill")
+                RowDivider()
+                listRow(.plugins, "Plugin store", "Bruce JS scripts from GitHub", "#ffd60a", "puzzlepiece.extension.fill")
+                RowDivider()
+                listRow(.look, "Themes and boot screen", "Colours and the picture at startup", "#ff2d55", "paintpalette.fill")
                 RowDivider()
             }
             updateRow

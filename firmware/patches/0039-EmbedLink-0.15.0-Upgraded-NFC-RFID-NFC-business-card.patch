@@ -1,0 +1,1818 @@
+From 0cd08f934f75aab3b378ffd220f18feda8a0dd57 Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Thu, 17 Dec 2026 23:26:12 +0100
+Subject: [PATCH 39/39] EmbedLink 0.15.0: Upgraded NFC/RFID, NFC business card,
+ USB Drop, themes
+
+- el_nfcx.cpp: RFID > Upgraded NFC/RFID: Card analyzer (14443A/B, FeliCa, Jewel, type + advice), Flipper-style
+  reader (per-sector MIFARE dictionary, UL/NTAG pages + signature, .nfc v4 file), NFC Card (own T4T responder,
+  on screen or in the background from menuTick via the PN532 IRQ pin; nfc jobs share a mutex)
+- el_drop.cpp: iPhone > USB Drop: virtual read-only FAT16 over /embedlink/drop as TinyUSB MSC; fs.put 4 MB there
+- el_look.cpp: themeable pixel palette (cfg theme); caps theme, nfccard, nfcx, drop
+- RFIDMenu.cpp: one entry before Config (// EmbedLink:); IPhoneMenu: USB Drop
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/menu_items/IPhoneMenu.cpp |    1 +
+ src/core/menu_items/RFIDMenu.cpp   |    9 +
+ src/modules/iphone/el_drop.cpp     |  397 +++++++++++
+ src/modules/iphone/el_hooks.cpp    |    6 +-
+ src/modules/iphone/el_internal.h   |   11 +
+ src/modules/iphone/el_link.cpp     |    4 +
+ src/modules/iphone/el_look.cpp     |   78 ++-
+ src/modules/iphone/el_misc.cpp     |    1 +
+ src/modules/iphone/el_nfcx.cpp     | 1046 ++++++++++++++++++++++++++++
+ src/modules/iphone/el_proto.cpp    |   19 +-
+ src/modules/iphone/embedlink.h     |    7 +-
+ 11 files changed, 1563 insertions(+), 16 deletions(-)
+ create mode 100644 src/modules/iphone/el_drop.cpp
+ create mode 100644 src/modules/iphone/el_nfcx.cpp
+
+diff --git a/src/core/menu_items/IPhoneMenu.cpp b/src/core/menu_items/IPhoneMenu.cpp
+index 3d303231..ff624cd0 100644
+--- a/src/core/menu_items/IPhoneMenu.cpp
++++ b/src/core/menu_items/IPhoneMenu.cpp
+@@ -26,6 +26,7 @@ void IPhoneMenu::optionsMenu() {
+         ipOption("Scroll Wheel", []() { EL::appScrollWheel(); }),
+         ipOption("Phone Link", []() { EL::appPhoneLink(); }),
+         ipOption("Lock & Look", []() { EL::appLockLook(); }),
++        ipOption("USB Drop", []() { EL::appUsbDrop(); }), // v0.15
+     };
+     addOptionToMainMenu();
+ 
+diff --git a/src/core/menu_items/RFIDMenu.cpp b/src/core/menu_items/RFIDMenu.cpp
+index 0df64786..1b22db91 100644
+--- a/src/core/menu_items/RFIDMenu.cpp
++++ b/src/core/menu_items/RFIDMenu.cpp
+@@ -9,6 +9,9 @@
+ #include "modules/rfid/rfid125.h"
+ #include "modules/rfid/srix_tool.h" //added for srix Tool
+ #include "modules/rfid/tag_o_matic.h"
++#ifdef EMBEDLINK
++#include "modules/iphone/embedlink.h" // EmbedLink: Upgraded NFC/RFID
++#endif
+ 
+ #ifndef LITE_VERSION
+ #include "modules/rfid/emv_reader.hpp"
+@@ -49,6 +52,12 @@ void RFIDMenu::optionsMenu() {
+ #if !defined(REMOVE_RFID_HW_INTERFACE) // Remove Hardware interface menu due to lack of external GPIO
+     options.push_back({"PN532 UART", [=]() { PN532KillerTools(); }});
+ #endif
++#endif
++#ifdef EMBEDLINK
++    // EmbedLink: card analyzer, Flipper-style reader, NFC business card (user-approved addition)
++    options.push_back({"Upgraded NFC/RFID", [=]() { EL::nfcUpgradedMenu(); }});
++    options.back().hasColor = true;
++    options.back().color = EL_COLOR;
+ #endif
+     options.push_back({"Config", [this]() { configMenu(); }});
+ 
+diff --git a/src/modules/iphone/el_drop.cpp b/src/modules/iphone/el_drop.cpp
+new file mode 100644
+index 00000000..94d1a39d
+--- /dev/null
++++ b/src/modules/iphone/el_drop.cpp
+@@ -0,0 +1,397 @@
++// EmbedLink v0.15: iPhone > USB Drop. The T-Embed becomes a USB flash drive on any computer; files sent from the
++// iPhone (fs.put to /littlefs/embedlink/drop/) show up on it. No app or driver on the computer.
++//
++// The drive is a virtual, read-only FAT16 volume (16 MB, 2 KB clusters) generated on the fly: boot sector, FAT
++// and root directory (long file names) are computed from the folder listing, and data sectors are read straight
++// from LittleFS. When the folder changes, the media is "ejected" for a moment so the computer reads it again.
++//
++// USB port: same rules as Phone Keyboard / BadUSB (one USB device feature per boot, not with the cable link).
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os")
++#include "el_internal.h"
++#include "core/display.h"
++#include <LittleFS.h>
++#include <globals.h>
++#include <time.h>
++#include <vector>
++
++#if defined(SOC_USB_OTG_SUPPORTED) && CONFIG_TINYUSB_MSC_ENABLED && defined(USB_as_HID)
++#include "esp32-hal-tinyusb.h"
++#include <USB.h>
++#include <USBMSC.h>
++#define EL_DROP_USB 1
++#endif
++
++namespace EL {
++
++static const char *DIR = "/embedlink/drop";
++static const uint32_t SECT = 512, TOTAL = 32768, SPC = 4, RESERVED = 1, FATS = 2, FATSZ = 32, ROOTENT = 512;
++static const uint32_t ROOTSECT = ROOTENT * 32 / SECT;                     // 32
++static const uint32_t FAT0 = RESERVED, ROOT0 = FAT0 + FATS * FATSZ;        // 1, 65
++static const uint32_t DATA0 = ROOT0 + ROOTSECT;                           // 97
++static const uint32_t CLUSTERS = (TOTAL - DATA0) / SPC;                   // 8167 (FAT16)
++static const size_t MAX_FILES = 60;
++
++struct DFile {
++    String name; // as on LittleFS (UTF-8)
++    uint32_t size, start, clusters;
++};
++static std::vector<DFile> s_files;
++static std::vector<uint8_t> s_root; // ROOTSECT * 512 bytes
++static uint16_t s_fdate = 0, s_ftime = 0;
++static SemaphoreHandle_t s_mx = nullptr;
++static String s_sig;
++static bool s_on = false, s_ready = false;
++static String s_err;
++static File s_open;
++static int s_openIdx = -1;
++
++static void ensureDir() {
++    if (!LittleFS.exists("/embedlink")) LittleFS.mkdir("/embedlink");
++    if (!LittleFS.exists(DIR)) LittleFS.mkdir(DIR);
++}
++
++static String listSig(std::vector<std::pair<String, uint32_t>> *out = nullptr) {
++    ensureDir();
++    String sig;
++    File d = LittleFS.open(DIR);
++    if (!d) return sig;
++    for (File f = d.openNextFile(); f; f = d.openNextFile()) {
++        if (f.isDirectory()) continue;
++        String n = f.name();
++        int sl = n.lastIndexOf('/');
++        if (sl >= 0) n = n.substring(sl + 1);
++        sig += n + ":" + String((uint32_t)f.size()) + ";";
++        if (out && out->size() < MAX_FILES) out->push_back({n, (uint32_t)f.size()});
++    }
++    return sig;
++}
++
++// UTF-8 -> UCS-2 (BMP; anything else becomes '_')
++static std::vector<uint16_t> ucs2(const String &s) {
++    std::vector<uint16_t> u;
++    const uint8_t *p = (const uint8_t *)s.c_str();
++    while (*p) {
++        uint32_t c = *p++;
++        if (c >= 0xC0 && c < 0xE0 && *p) c = ((c & 0x1F) << 6) | (*p++ & 0x3F);
++        else if (c >= 0xE0 && c < 0xF0 && p[0] && p[1]) c = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F), p += 2;
++        else if (c >= 0x80) {
++            while ((*p & 0xC0) == 0x80) p++;
++            c = '_';
++        }
++        u.push_back((uint16_t)c);
++    }
++    return u;
++}
++
++static void put16(uint8_t *b, uint16_t v) { b[0] = v, b[1] = v >> 8; }
++static void put32(uint8_t *b, uint32_t v) { b[0] = v, b[1] = v >> 8, b[2] = v >> 16, b[3] = v >> 24; }
++
++static void rebuild() {
++    std::vector<std::pair<String, uint32_t>> list;
++    s_sig = listSig(&list);
++    time_t now = time(nullptr);
++    struct tm t;
++    localtime_r(&now, &t);
++    if (t.tm_year + 1900 < 2024) t.tm_year = 126, t.tm_mon = 0, t.tm_mday = 1, t.tm_hour = 12, t.tm_min = 0, t.tm_sec = 0;
++    s_fdate = ((t.tm_year + 1900 - 1980) << 9) | ((t.tm_mon + 1) << 5) | t.tm_mday;
++    s_ftime = (t.tm_hour << 11) | (t.tm_min << 5) | (t.tm_sec / 2);
++
++    s_files.clear();
++    s_root.assign(ROOTSECT * SECT, 0);
++    uint8_t *e = s_root.data();
++    size_t ent = 0;
++    memcpy(e, "EMBEDLINK  ", 11); // volume label
++    e[11] = 0x08;
++    ent = 1;
++    uint32_t next = 2;
++    for (auto &f : list) {
++        std::vector<uint16_t> u = ucs2(f.first);
++        if (u.size() > 120) u.resize(120);
++        size_t lfn = (u.size() + 12) / 13;
++        uint32_t cl = (f.second + SPC * SECT - 1) / (SPC * SECT);
++        if (ent + lfn + 1 > ROOTENT || next + cl > CLUSTERS + 2) break;
++        // short name ELnnnnnn.EXT
++        char sn[12];
++        int dot = f.first.lastIndexOf('.');
++        String ext = dot > 0 ? f.first.substring(dot + 1) : "";
++        ext.toUpperCase();
++        snprintf(sn, sizeof(sn), "EL%06u   ", (unsigned)(s_files.size() + 1));
++        for (int i = 0; i < 3 && i < (int)ext.length(); i++) sn[8 + i] = isalnum((uint8_t)ext[i]) ? ext[i] : '_';
++        uint8_t sum = 0;
++        for (int i = 0; i < 11; i++) sum = ((sum & 1) << 7) + (sum >> 1) + (uint8_t)sn[i];
++        // long name entries, last part first
++        for (size_t k = lfn; k >= 1; k--) {
++            uint8_t *d = e + 32 * ent++;
++            d[0] = k | (k == lfn ? 0x40 : 0);
++            d[11] = 0x0F;
++            d[13] = sum;
++            static const uint8_t pos[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
++            for (int i = 0; i < 13; i++) {
++                size_t ci = (k - 1) * 13 + i;
++                uint16_t c = ci < u.size() ? u[ci] : ci == u.size() ? 0x0000 : 0xFFFF;
++                put16(d + pos[i], c);
++            }
++        }
++        uint8_t *d = e + 32 * ent++;
++        memcpy(d, sn, 11);
++        d[11] = 0x21; // read-only, archive
++        put16(d + 14, s_ftime);
++        put16(d + 16, s_fdate);
++        put16(d + 18, s_fdate);
++        put16(d + 22, s_ftime);
++        put16(d + 24, s_fdate);
++        put16(d + 26, cl ? next : 0);
++        put32(d + 28, f.second);
++        s_files.push_back({f.first, f.second, cl ? next : 0, cl});
++        next += cl;
++    }
++}
++
++// one 512-byte sector of the virtual volume
++static void sector(uint32_t lba, uint8_t *b) {
++    memset(b, 0, SECT);
++    if (lba == 0) {
++        static const uint8_t jmp[] = {0xEB, 0x3C, 0x90, 'M', 'S', 'D', 'O', 'S', '5', '.', '0'};
++        memcpy(b, jmp, sizeof(jmp));
++        put16(b + 11, SECT);
++        b[13] = SPC;
++        put16(b + 14, RESERVED);
++        b[16] = FATS;
++        put16(b + 17, ROOTENT);
++        put16(b + 19, TOTAL);
++        b[21] = 0xF8;
++        put16(b + 22, FATSZ);
++        put16(b + 24, 32);
++        put16(b + 26, 64);
++        b[36] = 0x80;
++        b[38] = 0x29;
++        put32(b + 39, 0xE1D20015);
++        memcpy(b + 43, "EMBEDLINK  FAT16   ", 19);
++        b[510] = 0x55, b[511] = 0xAA;
++        return;
++    }
++    if (lba >= FAT0 && lba < ROOT0) {
++        uint32_t first = ((lba - FAT0) % FATSZ) * (SECT / 2); // first FAT entry in this sector
++        for (uint32_t i = 0; i < SECT / 2; i++) {
++            uint32_t c = first + i;
++            uint16_t v = 0;
++            if (c == 0) v = 0xFFF8;
++            else if (c == 1) v = 0xFFFF;
++            else
++                for (auto &f : s_files)
++                    if (f.clusters && c >= f.start && c < f.start + f.clusters) {
++                        v = c == f.start + f.clusters - 1 ? 0xFFFF : c + 1;
++                        break;
++                    }
++            put16(b + 2 * i, v);
++        }
++        return;
++    }
++    if (lba >= ROOT0 && lba < DATA0) {
++        memcpy(b, s_root.data() + (lba - ROOT0) * SECT, SECT);
++        return;
++    }
++    uint32_t c = 2 + (lba - DATA0) / SPC, inCl = (lba - DATA0) % SPC;
++    for (size_t i = 0; i < s_files.size(); i++) {
++        DFile &f = s_files[i];
++        if (!f.clusters || c < f.start || c >= f.start + f.clusters) continue;
++        uint32_t off = ((c - f.start) * SPC + inCl) * SECT;
++        if (off >= f.size) return;
++        if (s_openIdx != (int)i) {
++            if (s_open) s_open.close();
++            s_open = LittleFS.open(String(DIR) + "/" + f.name, "r");
++            s_openIdx = i;
++        }
++        if (s_open && s_open.seek(off)) s_open.read(b, min<uint32_t>(SECT, f.size - off));
++        return;
++    }
++}
++
++#ifdef EL_DROP_USB
++static USBMSC *s_msc = nullptr;
++
++static int32_t onRead(uint32_t lba, uint32_t offset, void *buf, uint32_t size) {
++    uint8_t tmp[SECT];
++    uint8_t *out = (uint8_t *)buf;
++    uint32_t done = 0;
++    xSemaphoreTake(s_mx, portMAX_DELAY);
++    while (done < size) {
++        uint32_t pos = offset + done;
++        sector(lba + pos / SECT, tmp);
++        uint32_t in = pos % SECT, n = min<uint32_t>(SECT - in, size - done);
++        memcpy(out + done, tmp + in, n);
++        done += n;
++    }
++    xSemaphoreGive(s_mx);
++    return size;
++}
++static int32_t onWrite(uint32_t, uint32_t, uint8_t *, uint32_t) { return -1; } // read-only
++static bool onStartStop(uint8_t, bool, bool) { return true; }
++
++// re-read the folder; the computer sees the media go away and come back
++static void refresh() {
++    s_msc->mediaPresent(false);
++    vTaskDelay(pdMS_TO_TICKS(1200));
++    xSemaphoreTake(s_mx, portMAX_DELAY);
++    if (s_open) s_open.close();
++    s_openIdx = -1;
++    rebuild();
++    xSemaphoreGive(s_mx);
++    s_msc->mediaPresent(true);
++}
++
++static volatile bool s_nudge = false;
++static void watchTask(void *) {
++    String pending;
++    for (;;) {
++        vTaskDelay(pdMS_TO_TICKS(s_nudge ? 100 : 2000));
++        String sig = listSig();
++        if (sig == s_sig) {
++            pending = "";
++            s_nudge = false;
++            continue;
++        }
++        // wait until the folder stopped changing (an upload in progress keeps growing)
++        if (sig != pending && !s_nudge) {
++            pending = sig;
++            continue;
++        }
++        s_nudge = false;
++        pending = "";
++        refresh();
++    }
++}
++
++static bool dropStart() {
++    if (s_on) return true;
++    s_err = "";
++    if (usbStarted() && !hostOn()) return s_err = "USB is the iPhone cable link: restart first", false;
++    if (!usbClaim()) return s_err = usbClaimError(), false;
++    if (usbDeviceOn()) return s_err = "USB is used by another feature: restart first", false;
++    if (!s_mx) s_mx = xSemaphoreCreateMutex();
++    rebuild();
++    s_msc = new USBMSC();
++    s_msc->vendorID("EmbedLnk");
++    s_msc->productID("iPhone Drop");
++    s_msc->productRevision("1.0");
++    s_msc->onRead(onRead);
++    s_msc->onWrite(onWrite);
++    s_msc->onStartStop(onStartStop);
++    s_msc->isWritable(false);
++    s_msc->mediaPresent(true);
++    s_msc->begin(TOTAL, SECT);
++    USB.productName("EmbedLink Drop");
++    if (!USB.begin()) return s_err = "USB didn't start", false;
++    s_on = true;
++    xTaskCreatePinnedToCore(watchTask, "elDrop", 4096, nullptr, 1, nullptr, 0);
++    return true;
++}
++static bool computerMounted() { return s_on && tud_mounted(); }
++#else
++static bool dropStart() { return s_err = "No USB device support in this build", false; }
++static bool computerMounted() { return false; }
++static volatile bool s_nudge = false;
++#endif
++
++static String human(uint32_t b) {
++    if (b < 1024) return String(b) + " B";
++    if (b < 1024 * 1024) return String(b / 1024.0, 1) + " KB";
++    return String(b / 1048576.0, 1) + " MB";
++}
++
++// iPhone > USB Drop (UI thread)
++void appUsbDrop() {
++    ensureDir();
++    if (!dropStart()) {
++        displayError(s_err, true);
++        return;
++    }
++    String shown = "?";
++    bool wasMounted = !computerMounted();
++    uint32_t last = 0;
++    while (!check(EscPress) && !returnToMenu) {
++        if (millis() - last > 1000) {
++            last = millis();
++            std::vector<std::pair<String, uint32_t>> list;
++            String sig = listSig(&list);
++            bool m = computerMounted();
++            if (sig != shown || m != wasMounted) {
++                shown = sig;
++                wasMounted = m;
++                drawMainBorderWithTitle("USB Drop", true);
++                tft.setTextSize(1);
++                tft.setTextColor(m ? TFT_GREEN : bruceConfig.priColor, bruceConfig.bgColor);
++                tft.drawString(m ? "Connected to a computer: open the EMBEDLINK drive" : "Plug the T-Embed into a computer (USB-C)", 10, 30);
++                tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
++                tft.drawString("Send files from the iPhone: Home > USB Drop", 10, 42);
++                uint32_t total = 0;
++                int y = 58;
++                for (auto &f : list) {
++                    total += f.second;
++                    if (y > tftHeight - 24) continue;
++                    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
++                    tft.drawString(f.first.substring(0, (tftWidth - 90) / 6), 10, y);
++                    tft.drawRightString(human(f.second), tftWidth - 10, y, 1);
++                    y += 11;
++                }
++                if (list.empty()) {
++                    tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
++                    tft.drawString("No files yet", 10, y);
++                }
++                tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
++                tft.drawString(String(list.size()) + " files, " + human(total) + "   [Back] leave (drive stays)", 10, tftHeight - 14);
++            }
++        }
++        delay(30);
++    }
++}
++
++// P→D drop.state -> ok {on, mounted, files:[{name,size}], free}; drop.clear; drop.refresh; drop.open (menus)
++bool dropDispatch(const String &t, uint32_t id, JsonDocument &d) {
++    ensureDir();
++    if (t == "drop.state" || t == "drop.refresh") {
++        if (t == "drop.refresh") s_nudge = true;
++        std::vector<std::pair<String, uint32_t>> list;
++        listSig(&list);
++        Doc r;
++        r["on"] = s_on;
++        r["mounted"] = computerMounted();
++        if (s_err.length()) r["error"] = s_err;
++        JsonArray a = r["files"].to<JsonArray>();
++        for (auto &f : list) {
++            JsonObject o = a.add<JsonObject>();
++            o["name"] = f.first;
++            o["size"] = f.second;
++        }
++        r["free"] = (uint32_t)(LittleFS.totalBytes() - LittleFS.usedBytes());
++        r["dir"] = String("/littlefs") + DIR;
++        replyOk(id, r);
++        return true;
++    }
++    if (t == "drop.clear") {
++        std::vector<std::pair<String, uint32_t>> list;
++        listSig(&list);
++        for (auto &f : list) LittleFS.remove(String(DIR) + "/" + f.first);
++        s_nudge = true;
++        replyOk(id);
++        return true;
++    }
++    if (t == "drop.open") {
++        String line;
++        serializeJson(d, line);
++        queueJob(line);
++        return true;
++    }
++    return false;
++}
++
++void dropOpenJob(uint32_t id) {
++    static const String path[] = {"iPhone", "USB Drop"};
++    String err;
++    if (menuRun(path, 2, err)) replyErr(id, "busy", err);
++    else replyOk(id);
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_hooks.cpp b/src/modules/iphone/el_hooks.cpp
+index ddd4cccb..8f5e8153 100644
+--- a/src/modules/iphone/el_hooks.cpp
++++ b/src/modules/iphone/el_hooks.cpp
+@@ -10,7 +10,10 @@ namespace EL {
+ 
+ // v0.5: no menu pauses the link any more. Wi-Fi runs beside it (a low-RAM guard in the link worker pauses it
+ // if memory gets tight); BLE features share the stack or pause the link when they start it (el_link.cpp).
+-void onMenuEnter(const String &name) { setScreenName(name); }
++void onMenuEnter(const String &name) {
++    setScreenName(name);
++    nfcMenuEnter(name); // v0.15: background NFC card pauses inside RFID / Others / JS
++}
+ 
+ // Bring a paused link back once there is room for Bluetooth again. A Wi-Fi network the user joined is
+ // kept (the link waits); idle Wi-Fi is switched off by Bruce's own helper when `mayFreeWifi`.
+@@ -46,6 +49,7 @@ void tryResume(bool mayFreeWifi) {
+ }
+ 
+ void onMenuExit(const String &name) {
++    nfcMenuExit(name);
+     setScreenName("Main Menu");
+     clearHoldForStock();
+     if (paused()) {
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index fc1ee2c7..ea8ea4f6 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -112,6 +112,17 @@ void setFindMe(bool on, bool fromPhone);
+ bool findMeActive();
+ void requestRedraw(); // el_cable.cpp: the live menu redraws itself on its next pass
+ 
++// el_nfcx.cpp (v0.15): Upgraded NFC/RFID, NFC business card
++bool nfcxDispatch(const String &t, uint32_t id, JsonDocument &d);
++void cardTick();
++void nfcMenuEnter(const String &name);
++void nfcMenuExit(const String &name);
++bool nfcJobBegin(); // false: an NFC screen holds the reader
++void nfcJobEnd();
++// el_drop.cpp (v0.15): USB Drop
++bool dropDispatch(const String &t, uint32_t id, JsonDocument &d);
++void dropOpenJob(uint32_t id);
++
+ // el_rfchat.cpp (v0.14): RF Chat from the iPhone
+ bool rfchatDispatch(const String &t, uint32_t id, JsonDocument &d);
+ void rfchatOpenJob(uint32_t id);
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index b9093ad8..dcaf31f4 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -273,6 +273,8 @@ void loadCfg() {
+         s_cfg.cableStop = d["cableStop"] | s_cfg.cableStop;
+         s_cfg.look = d["look2"] | s_cfg.look.c_str(); // "look2": pixel became the default after v0.11.0
+         s_cfg.lookSet = d["lookSet"] | s_cfg.lookSet;
++        s_cfg.cardMode = d["cardMode"] | s_cfg.cardMode;
++        s_cfg.theme = d["theme"] | s_cfg.theme.c_str();
+         s_cfg.lockOn = d["lockOn"] | s_cfg.lockOn;
+         s_cfg.lockCode = d["lockCode"] | s_cfg.lockCode.c_str();
+         if (s_cfg.lockCode.length() != 4) s_cfg.lockOn = false;
+@@ -295,6 +297,8 @@ void saveCfg() {
+     d["cableStop"] = s_cfg.cableStop;
+     d["look2"] = s_cfg.look;
+     d["lookSet"] = s_cfg.lookSet;
++    d["cardMode"] = s_cfg.cardMode;
++    d["theme"] = s_cfg.theme;
+     d["lockOn"] = s_cfg.lockOn;
+     d["lockCode"] = s_cfg.lockCode;
+     File f = LittleFS.open(EL_CFG_PATH, FILE_WRITE);
+diff --git a/src/modules/iphone/el_look.cpp b/src/modules/iphone/el_look.cpp
+index 8c92190b..ee641c6e 100644
+--- a/src/modules/iphone/el_look.cpp
++++ b/src/modules/iphone/el_look.cpp
+@@ -20,19 +20,64 @@ extern CRGB leds[LED_COUNT];
+ 
+ namespace EL {
+ 
+-// Claude-page palette in RGB565
+-static const uint16_t P_NIGHT = 0x18A6; // #1a1433
+-static const uint16_t P_DUSK = 0x292B;  // #2d2459
+-static const uint16_t P_EMBER = 0xFBC3; // #ff7a1a
+-static const uint16_t P_CREAM = 0xFF59; // #ffe9c9
+-static const uint16_t P_MINT = 0x7797;  // #74f0b8
+-static const uint16_t P_ROSE = 0xFC55;  // #ff8aa8
+-static const uint16_t P_HAZE = 0x9C99;  // #9a90c9
+-static const uint16_t P_INK = 0x1064;   // #120d24
+-static const uint16_t P_SHELL = 0x398A; // #3a3355
+-static const uint16_t P_EDGE = 0x4A0E;  // #4b4370
++// Pixel-look palette in RGB565. v0.15: themes from the app replace bg/card/text/accent/mute ("Night" is the default);
++// ink, shell and edge are derived from them.
++static uint16_t P_NIGHT = 0x18A6; // #1a1433 background
++static uint16_t P_DUSK = 0x292B;  // #2d2459 cards / selection fill
++static uint16_t P_EMBER = 0xFBC3; // #ff7a1a accent
++static uint16_t P_CREAM = 0xFF59; // #ffe9c9 text
++static const uint16_t P_MINT = 0x7797; // #74f0b8 good
++static const uint16_t P_ROSE = 0xFC55; // #ff8aa8 bad
++static uint16_t P_HAZE = 0x9C99;  // #9a90c9 muted text
++static uint16_t P_INK = 0x1064;   // #120d24
++static uint16_t P_SHELL = 0x398A; // #3a3355
++static uint16_t P_EDGE = 0x4A0E;  // #4b4370
++static bool s_palOk = false;
+ 
+-static bool pixel() { return cfg().look == "pixel"; }
++static uint32_t hexRGB(const String &h, uint32_t def) {
++    String t = h;
++    t.trim();
++    if (t.startsWith("#")) t = t.substring(1);
++    if (t.length() != 6) return def;
++    char *end = nullptr;
++    uint32_t v = strtoul(t.c_str(), &end, 16);
++    return end && *end == 0 ? v : def;
++}
++static uint16_t to565(uint32_t c) { return ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F); }
++static uint32_t mix(uint32_t a, uint32_t b, int pctB) {
++    uint32_t r = 0;
++    for (int sh = 0; sh <= 16; sh += 8) {
++        int ca = (a >> sh) & 0xFF, cb = (b >> sh) & 0xFF;
++        r |= (uint32_t)((ca * (100 - pctB) + cb * pctB) / 100) << sh;
++    }
++    return r;
++}
++// "bg,card,text,accent,mute" (any may be empty = Night's colour)
++static void loadPalette() {
++    s_palOk = true;
++    String parts[5];
++    String t = cfg().theme;
++    for (int i = 0; i < 5; i++) {
++        int c = t.indexOf(',');
++        parts[i] = c < 0 ? t : t.substring(0, c);
++        t = c < 0 ? "" : t.substring(c + 1);
++    }
++    uint32_t bg = hexRGB(parts[0], 0x1a1433), card = hexRGB(parts[1], 0x2d2459), text = hexRGB(parts[2], 0xffe9c9),
++             acc = hexRGB(parts[3], 0xff7a1a), mute = hexRGB(parts[4], 0x9a90c9);
++    P_NIGHT = to565(bg);
++    P_DUSK = to565(card);
++    P_CREAM = to565(text);
++    P_EMBER = to565(acc);
++    P_HAZE = to565(mute);
++    P_INK = to565(mix(bg, 0x000000, 30));
++    P_SHELL = to565(mix(card, mute, 20));
++    P_EDGE = to565(mix(card, mute, 40));
++}
++
++static bool pixel() {
++    if (!s_palOk) loadPalette();
++    return cfg().look == "pixel";
++}
+ static bool charging() { return isCharging && isCharging(); }
+ // 5 x 8 pixel lightning bolt, top-left at (x, y)
+ static void drawBolt(int x, int y, uint16_t c) {
+@@ -70,7 +115,16 @@ static void pfill(int x, int y, int w, int h, uint16_t c, int s = 2) {
+ }
+ 
+ // ------------------------------------------------------------------ look
++// v0.15 `look.theme`: a palette from the app (switches to the pixel look, which uses it).
++void setTheme(const String &theme) {
++    cfg().theme = theme.substring(0, 60);
++    s_palOk = false;
++    applyLook("pixel");
++    requestRedraw();
++}
++
+ void applyLook(const String &look) {
++    if (!s_palOk) loadPalette();
+     cfg().look = look == "pixel" ? "pixel" : "stock";
+     cfg().lookSet = true;
+     saveCfg();
+diff --git a/src/modules/iphone/el_misc.cpp b/src/modules/iphone/el_misc.cpp
+index 2bcf08e8..67e93821 100644
+--- a/src/modules/iphone/el_misc.cpp
++++ b/src/modules/iphone/el_misc.cpp
+@@ -121,6 +121,7 @@ static String snapshot(std::vector<Option> &opts, uint8_t type, const char *titl
+ void menuTick(std::vector<Option> &opts, uint8_t type, const char *title, int index) {
+     s_menuTick = millis();
+     overlayTick(); // v0.14: Find LilyGO / firmware update over the menu
++    cardTick();    // v0.15: NFC business card in the background (Card mode)
+     if (s_runState == 1) runStep(opts, type, title);
+     if (!s_menuReq || !s_menuMx || xSemaphoreTake(s_menuMx, 0) != pdTRUE) return;
+     if (s_menuReq == 1) {
+diff --git a/src/modules/iphone/el_nfcx.cpp b/src/modules/iphone/el_nfcx.cpp
+new file mode 100644
+index 00000000..a3fe43ef
+--- /dev/null
++++ b/src/modules/iphone/el_nfcx.cpp
+@@ -0,0 +1,1046 @@
++// EmbedLink v0.15: RFID > Upgraded NFC/RFID (user-approved addition to the RFID menu).
++//   - Card analyzer: what is this card, which radio standard, and how to read it.
++//   - Read card (Flipper style): MIFARE Classic dictionary check per sector (keeps going past locked sectors),
++//     Ultralight/NTAG pages with version/signature, ISO 14443-4 / FeliCa identity; saves a Flipper `.nfc` file
++//     (LittleFS and/or the iPhone through the usual save prompt).
++//   - NFC Card: the T-Embed acts as an NFC tag holding a link, text or contact card (set on the device or in the
++//     app). On this screen, or in the background while you're in Bruce's menus (Card mode).
++// The T-Embed's PN532 works at 13.56 MHz only; there is no 125 kHz reader on the board.
++#ifdef EMBEDLINK
++#pragma GCC optimize("Os")
++#include "el_internal.h"
++#include "core/display.h"
++#include "core/mykeyboard.h"
++#include "core/sd_functions.h"
++#include "core/utils.h"
++#include "modules/others/audio.h"
++#include "modules/rfid/PN532.h"
++#include <LittleFS.h>
++#include <globals.h>
++
++extern byte pn532_packetbuffer[];
++#include "embedlink_hooks.h"
++#ifdef HAS_RGB_LED
++#include <FastLED.h>
++extern CRGB leds[LED_COUNT];
++#endif
++
++namespace EL {
++
++static const char *CARD_PATH = "/embedlink/card.json";
++static const size_t NDEF_MAX = 500;
++static SemaphoreHandle_t s_nfcMx = nullptr;
++
++static SemaphoreHandle_t nfcMx() {
++    if (!s_nfcMx) s_nfcMx = xSemaphoreCreateMutex();
++    return s_nfcMx;
++}
++
++// ------------------------------------------------------------------ reader access
++static bool isPn532() {
++    return bruceConfigPins.rfidModule == PN532_I2C_MODULE || bruceConfigPins.rfidModule == PN532_SPI_MODULE;
++}
++static PN532 *openPn532(bool quiet = false) {
++    if (!isPn532()) {
++        if (!quiet) displayError("Needs the PN532 (RFID > Config)", true);
++        return nullptr;
++    }
++    PN532 *p = new (std::nothrow) PN532(bruceConfigPins.rfidModule == PN532_SPI_MODULE ? PN532::SPI : PN532::I2C);
++    if (!p) return nullptr;
++    if (!p->begin()) {
++        delete p;
++        if (!quiet) displayError("PN532 not found", true);
++        return nullptr;
++    }
++    p->nfc.SAMConfig();
++    p->nfc.setPassiveActivationRetries(1); // InListPassiveTarget returns quickly when nothing is there
++    return p;
++}
++
++// InListPassiveTarget for one card of type `brty` (0 = 14443A, 1 = FeliCa 212, 3 = 14443B, 4 = Jewel).
++// The response is left in pn532_packetbuffer ([7] = targets found, [8] = target number, then type data).
++static bool inList(Adafruit_PN532 &n, uint8_t brty, const uint8_t *init, uint8_t initLen, uint16_t ms = 250) {
++    uint8_t cmd[12] = {0x4A, 1, brty};
++    if (initLen) memcpy(cmd + 3, init, initLen);
++    if (!n.sendCommandCheckAck(cmd, 3 + initLen, 100)) return false;
++    if (!n.waitready(ms)) {
++        n.inRelease(); // a new command aborts the pending one
++        return false;
++    }
++    n.readdata(pn532_packetbuffer, 48);
++    if (pn532_packetbuffer[6] != 0x4B || pn532_packetbuffer[7] < 1) return false;
++    n._inListedTag = pn532_packetbuffer[8];
++    return true;
++}
++static bool listA(Adafruit_PN532 &n) { return inList(n, 0x00, nullptr, 0); }
++
++static bool xchg(Adafruit_PN532 &n, const uint8_t *cmd, uint8_t len, uint8_t *resp, uint8_t &rlen) {
++    uint8_t c[32];
++    memcpy(c, cmd, len);
++    uint8_t cap = rlen;
++    if (!n.inDataExchange(c, len, resp, &cap)) return false;
++    rlen = cap;
++    return true;
++}
++
++static String hx(const uint8_t *b, size_t n, const char *sep = " ") {
++    String s;
++    char t[3];
++    for (size_t i = 0; i < n; i++) {
++        snprintf(t, sizeof(t), "%02X", b[i]);
++        if (i) s += sep;
++        s += t;
++    }
++    return s;
++}
++
++static void ledFlash(uint8_t r, uint8_t g, uint8_t b) {
++#ifdef HAS_RGB_LED
++    for (int i = 0; i < LED_COUNT; i++) leds[i] = CRGB(r, g, b);
++    FastLED.show();
++    delay(120);
++    for (int i = 0; i < LED_COUNT; i++) leds[i] = CRGB(0, 0, 0);
++    FastLED.show();
++#endif
++}
++
++// ------------------------------------------------------------------ what is it
++struct CardId {
++    String std;   // ISO 14443A, ...
++    String type;  // MIFARE Classic 1K, ...
++    String uid, atqa, sak, ats, extra;
++    String rate = "106 kbps";
++    String advice;
++    uint8_t sakB = 0, uidLen = 0, uidB[10] = {0};
++    uint16_t atqaW = 0;
++    int ulPages = 0;     // Ultralight/NTAG page count from GET_VERSION
++    uint8_t version[8] = {0};
++    bool hasVersion = false;
++};
++
++static void ulType(Adafruit_PN532 &n, CardId &c) {
++    uint8_t cmd = 0x60, r[16];
++    uint8_t rl = sizeof(r);
++    if (xchg(n, &cmd, 1, r, rl) && rl >= 8) {
++        memcpy(c.version, r, 8);
++        c.hasVersion = true;
++        uint8_t prod = r[2], size = r[6];
++        if (prod == 0x04) {
++            c.type = size == 0x0F ? "NTAG213" : size == 0x11 ? "NTAG215" : size == 0x13 ? "NTAG216" : "NTAG";
++            c.ulPages = size == 0x0F ? 45 : size == 0x11 ? 135 : size == 0x13 ? 231 : 45;
++        } else if (prod == 0x03) {
++            c.type = size == 0x0B ? "Ultralight EV1 (48 B)" : size == 0x0E ? "Ultralight EV1 (128 B)" : "Ultralight EV1";
++            c.ulPages = size == 0x0E ? 41 : 20;
++        } else {
++            c.type = "Ultralight family";
++            c.ulPages = 16;
++        }
++        return;
++    }
++    // no GET_VERSION: plain Ultralight or Ultralight C. The failed command halted the card: select it again.
++    listA(n);
++    c.type = "Ultralight / Ultralight C";
++    c.ulPages = 16;
++}
++
++static void identifyA(Adafruit_PN532 &n, CardId &c) {
++    uint8_t *p = pn532_packetbuffer;
++    c.std = "ISO 14443A";
++    c.atqaW = (p[9] << 8) | p[10];
++    c.sakB = p[11];
++    c.uidLen = min<uint8_t>(p[12], 10);
++    memcpy(c.uidB, p + 13, c.uidLen);
++    c.atqa = hx(p + 9, 2);
++    c.sak = hx(p + 11, 1);
++    c.uid = hx(c.uidB, c.uidLen);
++    if (c.sakB & 0x20) {
++        uint8_t al = p[13 + c.uidLen];
++        if (al > 1 && al < 30) c.ats = hx(p + 14 + c.uidLen, al - 1);
++    }
++    switch (c.sakB) {
++        case 0x09: c.type = "MIFARE Mini"; break;
++        case 0x08: c.type = "MIFARE Classic 1K"; break;
++        case 0x88: c.type = "MIFARE Classic 1K (Infineon)"; break;
++        case 0x18: c.type = "MIFARE Classic 4K"; break;
++        case 0x19: c.type = "MIFARE Classic 2K"; break;
++        case 0x28: c.type = "Classic 1K emulation (smart card)"; break;
++        case 0x38: c.type = "Classic 4K emulation (smart card)"; break;
++        case 0x10: c.type = "MIFARE Plus 2K (SL2)"; break;
++        case 0x11: c.type = "MIFARE Plus 4K (SL2)"; break;
++        case 0x00: ulType(n, c); break;
++        case 0x20:
++            c.type = c.atqaW == 0x0344 ? "MIFARE DESFire" : c.atqaW == 0x0304 ? "DESFire / Plus (SL3)" : "Smart card (ISO 14443-4)";
++            break;
++        default: c.type = "ISO 14443A tag"; break;
++    }
++    bool classic = c.sakB == 0x08 || c.sakB == 0x88 || c.sakB == 0x18 || c.sakB == 0x09 || c.sakB == 0x19 ||
++                   c.sakB == 0x28 || c.sakB == 0x38;
++    if (classic) c.advice = "Read card: checks known keys per sector, then save .nfc";
++    else if (c.sakB == 0x00) c.advice = "Read card: dumps all pages. NDEF: Emulate NDEF";
++    else if (c.sakB == 0x20 && c.atqaW != 0x0344 && c.atqaW != 0x0304)
++        c.advice = "Bank card / ID / transit: try RFID > Read EMV";
++    else if (c.sakB == 0x20) c.advice = "Data is encrypted: UID only. Read card saves it";
++    else c.advice = "Read card saves the UID and what it can";
++}
++
++// One detection pass. Returns false when nothing answered.
++static bool detect(Adafruit_PN532 &n, CardId &c) {
++    c = CardId();
++    if (listA(n)) {
++        identifyA(n, c);
++        return true;
++    }
++    static const uint8_t pol[] = {0x00, 0xFF, 0xFF, 0x01, 0x00}; // FeliCa polling, system code FFFF
++    if (inList(n, 0x01, pol, sizeof(pol))) {
++        uint8_t *p = pn532_packetbuffer;
++        c.std = "FeliCa (JIS X 6319-4)";
++        c.rate = "212 kbps";
++        c.type = "FeliCa";
++        c.uid = hx(p + 11, 8);
++        memcpy(c.uidB, p + 11, 8);
++        c.uidLen = 8;
++        c.extra = "PMm " + hx(p + 19, 8);
++        if (p[9] >= 20) c.extra += "  Sys " + hx(p + 27, 2, "");
++        c.advice = "Suica / Octopus / FeliCa Lite: RFID > Read tag (FeliCa)";
++        return true;
++    }
++    static const uint8_t afi[] = {0x00};
++    if (inList(n, 0x03, afi, 1)) {
++        uint8_t *p = pn532_packetbuffer;
++        c.std = "ISO 14443B";
++        c.type = "Type B card";
++        c.uid = hx(p + 10, 4); // PUPI inside ATQB
++        c.extra = "ATQB " + hx(p + 9, 12, "");
++        c.advice = "Passports, some IDs and transit cards: UID only here";
++        return true;
++    }
++    if (inList(n, 0x04, nullptr, 0)) {
++        uint8_t *p = pn532_packetbuffer;
++        c.std = "ISO 14443A (Type 1)";
++        c.type = "Topaz / Jewel";
++        c.atqa = hx(p + 9, 2);
++        c.uid = hx(p + 11, 4);
++        c.advice = "NFC Forum Type 1 tag: UID only here";
++        return true;
++    }
++    return false;
++}
++
++static void sendScanEvent(const CardId &c) {
++    if (!linkReady()) return;
++    Doc d;
++    d["t"] = "nfcx";
++    d["ev"] = "scan";
++    d["std"] = c.std;
++    d["type"] = c.type;
++    d["uid"] = c.uid;
++    if (c.atqa.length()) d["atqa"] = c.atqa;
++    if (c.sak.length()) d["sak"] = c.sak;
++    if (c.ats.length()) d["ats"] = c.ats;
++    if (c.extra.length()) d["extra"] = c.extra;
++    d["freq"] = "13.56 MHz";
++    d["rate"] = c.rate;
++    d["advice"] = c.advice;
++    send(d);
++}
++
++// ------------------------------------------------------------------ drawing
++static void line(int y, const String &label, const String &value, uint16_t vc) {
++    tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
++    tft.drawString(label, 10, y);
++    tft.setTextColor(vc, bruceConfig.bgColor);
++    tft.drawString(value.substring(0, (tftWidth - 70) / 6), 64, y);
++}
++static void drawWait(const char *title, const char *hint) {
++    drawMainBorderWithTitle(title, true);
++    tft.setTextSize(1);
++    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
++    tft.drawCentreString("Hold a card to the T-Embed", tftWidth / 2, 50, 1);
++    tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
++    tft.drawCentreString(hint, tftWidth / 2, 66, 1);
++}
++static void drawId(const char *title, const CardId &c) {
++    drawMainBorderWithTitle(title, true);
++    tft.setTextSize(1);
++    int y = 32;
++    line(y, "Freq", "13.56 MHz (HF) " + c.rate, bruceConfig.priColor);
++    line(y += 12, "Standard", c.std, bruceConfig.secColor);
++    line(y += 12, "Type", c.type, bruceConfig.priColor);
++    line(y += 12, "UID", c.uid, bruceConfig.secColor);
++    if (c.atqa.length()) line(y += 12, "ATQA/SAK", c.atqa + " / " + c.sak, bruceConfig.secColor);
++    if (c.ats.length()) line(y += 12, "ATS", c.ats, bruceConfig.secColor);
++    if (c.extra.length()) line(y += 12, "", c.extra, bruceConfig.secColor);
++    tft.setTextColor(EL_COLOR, bruceConfig.bgColor);
++    String a = c.advice;
++    int cols = (tftWidth - 20) / 6;
++    y += 14;
++    for (int i = 0; i < (int)a.length() && y < tftHeight - 10; i += cols, y += 11) tft.drawString(a.substring(i, i + cols), 10, y);
++}
++static void drawNothing() {
++    drawMainBorderWithTitle("Card analyzer", true);
++    tft.setTextSize(1);
++    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
++    tft.drawCentreString("No answer at 13.56 MHz", tftWidth / 2, 40, 1);
++    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
++    const char *l[] = {"If a card is on the T-Embed, it is probably:", "- 125 kHz: EM4100, HID Prox, T5577 (door fobs)",
++                       "- ISO 15693: iCLASS, ski passes, library tags", "Neither can be read by the PN532 (HF only).",
++                       "Bruce's Read 125kHz needs an external reader."};
++    for (int i = 0; i < 5; i++) tft.drawString(l[i], 10, 58 + i * 12);
++}
++
++// ------------------------------------------------------------------ Card analyzer
++static void analyzer() {
++    PN532 *p = openPn532();
++    if (!p) return;
++    xSemaphoreTake(nfcMx(), portMAX_DELAY);
++    drawWait("Card analyzer", "Shows the standard, type and how to read it");
++    String last = "?";
++    uint32_t lastSeen = 0, start = millis();
++    bool nothingShown = false;
++    while (!check(EscPress) && !returnToMenu) {
++        CardId c;
++        if (detect(p->nfc, c)) {
++            lastSeen = millis();
++            if (c.uid != last) {
++                last = c.uid;
++                drawId("Card analyzer", c);
++                nothingShown = false;
++                if (bruceConfig.soundEnabled) _tone(2800, 40);
++                ledFlash(0, 80, 160);
++                sendScanEvent(c);
++            }
++            p->nfc.inRelease();
++        } else if (millis() - lastSeen > 1500 && last != "") {
++            last = "";
++            if (millis() - start > 2500 && !nothingShown) {
++                drawNothing();
++                nothingShown = true;
++            }
++        } else if (!nothingShown && millis() - start > 2500 && lastSeen == 0) {
++            drawNothing();
++            nothingShown = true;
++        }
++        delay(120);
++    }
++    xSemaphoreGive(nfcMx());
++    delete p;
++}
++
++// ------------------------------------------------------------------ Read card (Flipper style)
++struct Dump {
++    CardId id;
++    std::vector<String> blocks; // "XX XX .." or with ?? for unknown bytes
++    int sectors = 0, sectorsRead = 0, keysFound = 0;
++    int pagesRead = 0;
++    String signature;
++    String kind; // classic | ul | other
++};
++
++static String unknown(int n) {
++    String s;
++    for (int i = 0; i < n; i++) s += i ? " ??" : "??";
++    return s;
++}
++
++static bool authBlock(Adafruit_PN532 &n, CardId &c, int block, uint8_t keyType, const uint8_t key[6]) {
++    uint8_t k[6];
++    memcpy(k, key, 6);
++    if (n.mifareclassic_AuthenticateBlock(c.uidB, c.uidLen, block, keyType, k)) return true;
++    listA(n); // a failed auth halts the card
++    return false;
++}
++
++static void progress(const String &what, int done, int total) {
++    tft.fillRect(10, tftHeight - 34, tftWidth - 20, 22, bruceConfig.bgColor);
++    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
++    tft.drawString(what, 10, tftHeight - 34);
++    int w = (tftWidth - 20) * done / max(1, total);
++    tft.drawRect(10, tftHeight - 22, tftWidth - 20, 8, bruceConfig.priColor);
++    tft.fillRect(10, tftHeight - 22, w, 8, bruceConfig.priColor);
++}
++
++static void readClassic(Adafruit_PN532 &n, Dump &d, PN532 &p) {
++    d.kind = "classic";
++    int sectors = d.id.sakB == 0x09 ? 5 : (d.id.sakB == 0x18 || d.id.sakB == 0x38) ? 40 : d.id.sakB == 0x19 ? 32 : 16;
++    d.sectors = sectors;
++    // dictionary: Bruce's 15 defaults + the user's keys (Config > Mifare keys)
++    std::vector<std::array<uint8_t, 6>> keys;
++    for (auto &k : p.keys) {
++        std::array<uint8_t, 6> a;
++        memcpy(a.data(), k, 6);
++        keys.push_back(a);
++    }
++    bruceConfig.ensureMifareKeysLoaded();
++    for (const auto &s : bruceConfig.mifareKeys) {
++        if (s.length() != 12) continue;
++        std::array<uint8_t, 6> a;
++        for (int i = 0; i < 6; i++) a[i] = strtoul(s.substring(i * 2, i * 2 + 2).c_str(), nullptr, 16);
++        keys.push_back(a);
++    }
++    int lastA = 0, lastB = 0;
++    for (int s = 0; s < sectors && !check(EscPress); s++) {
++        int nb = s < 32 ? 4 : 16, first = s < 32 ? s * 4 : 128 + (s - 32) * 16, trailer = first + nb - 1;
++        progress("Sector " + String(s + 1) + "/" + String(sectors) + "  keys " + String(d.keysFound) + "/" + String(sectors * 2), s, sectors);
++        std::vector<String> rows(nb, unknown(16));
++        int ka = -1, kb = -1;
++        for (size_t t = 0; t < keys.size() && ka < 0; t++) {
++            int k = (t + lastA) % keys.size();
++            if (authBlock(n, d.id, first, 0, keys[k].data())) ka = k;
++        }
++        uint8_t buf[16];
++        bool any = false;
++        if (ka >= 0) {
++            lastA = ka;
++            for (int b = 0; b < nb; b++) {
++                if (n.mifareclassic_ReadDataBlock(first + b, buf)) {
++                    rows[b] = hx(buf, 16);
++                    any = true;
++                } else {
++                    listA(n);
++                    authBlock(n, d.id, first, 0, keys[ka].data());
++                }
++            }
++        }
++        for (size_t t = 0; t < keys.size() && kb < 0; t++) {
++            int k = (t + lastB) % keys.size();
++            if (authBlock(n, d.id, first, 1, keys[k].data())) kb = k;
++        }
++        if (kb >= 0) {
++            lastB = kb;
++            for (int b = 0; b < nb; b++) {
++                if (rows[b].indexOf("??") < 0) continue;
++                if (n.mifareclassic_ReadDataBlock(first + b, buf)) {
++                    rows[b] = hx(buf, 16);
++                    any = true;
++                } else {
++                    listA(n);
++                    authBlock(n, d.id, first, 1, keys[kb].data());
++                }
++            }
++        }
++        // trailer: the card hides key A (and key B unless readable): put the keys we found there
++        String tr = rows[nb - 1];
++        String acc = tr.indexOf("??") < 0 ? tr.substring(18, 29) : String("?? ?? ?? ??");
++        String keyB = tr.indexOf("??") < 0 ? tr.substring(30) : unknown(6);
++        rows[nb - 1] = (ka >= 0 ? hx(keys[ka].data(), 6) : unknown(6)) + " " + acc + " " + (kb >= 0 ? hx(keys[kb].data(), 6) : keyB);
++        d.keysFound += (ka >= 0) + (kb >= 0);
++        if (any) d.sectorsRead++;
++        for (auto &r : rows) d.blocks.push_back(r);
++        (void)trailer;
++    }
++    progress("Done", 1, 1);
++}
++
++static void readUl(Adafruit_PN532 &n, Dump &d) {
++    d.kind = "ul";
++    int total = d.id.ulPages ? d.id.ulPages : 16;
++    uint8_t buf[16];
++    int page = 0;
++    for (; page < total; page += 4) {
++        progress("Page " + String(page) + "/" + String(total), page, total);
++        uint8_t cmd[2] = {0x30, (uint8_t)page}, rl = 16;
++        if (!xchg(n, cmd, 2, buf, rl) || rl < 16) break;
++        for (int i = 0; i < 4 && page + i < total; i++) d.blocks.push_back(hx(buf + i * 4, 4));
++    }
++    d.pagesRead = d.blocks.size();
++    while ((int)d.blocks.size() < total) d.blocks.push_back(unknown(4));
++    if (page < total) listA(n);
++    if (d.id.hasVersion) {
++        uint8_t cmd[2] = {0x3C, 0x00}, sig[32], rl = 32;
++        if (xchg(n, cmd, 2, sig, rl) && rl >= 32) d.signature = hx(sig, 32);
++        else listA(n);
++    }
++    progress("Done", 1, 1);
++}
++
++static String flipperFile(const Dump &d) {
++    String f = "Filetype: Flipper NFC device\nVersion: 4\n";
++    f += "# Device type can be ISO14443-3A, ISO14443-3B, ISO14443-4A, NTAG/Ultralight, Mifare Classic, "
++         "Mifare DESFire, FeliCa\n";
++    const CardId &c = d.id;
++    if (d.kind == "classic") f += "Device type: Mifare Classic\n";
++    else if (d.kind == "ul") f += "Device type: NTAG/Ultralight\n";
++    else if (c.std.startsWith("FeliCa")) f += "Device type: FeliCa\n";
++    else if (c.std == "ISO 14443B") f += "Device type: ISO14443-3B\n";
++    else if (c.sakB & 0x20) f += c.atqaW == 0x0344 ? "Device type: Mifare DESFire\n" : "Device type: ISO14443-4A\n";
++    else f += "Device type: ISO14443-3A\n";
++    f += "# UID is common for all formats\nUID: " + c.uid + "\n";
++    if (c.atqa.length()) {
++        // Flipper stores ATQA low byte first
++        f += "# ISO14443-3A specific data\nATQA: " + c.atqa.substring(3, 5) + " " + c.atqa.substring(0, 2) + "\nSAK: " + c.sak + "\n";
++    }
++    if ((c.sakB & 0x20) && c.ats.length()) f += "# ISO14443-4A specific data\nATS: " + c.ats + "\n";
++    if (d.kind == "classic") {
++        String t = d.sectors == 5 ? "MINI" : d.sectors == 40 ? "4K" : d.sectors == 32 ? "2K" : "1K";
++        f += "# Mifare Classic specific data\nMifare Classic type: " + t + "\nData format version: 2\n";
++        f += "# Mifare Classic blocks, '??' means unknown data\n";
++        for (size_t i = 0; i < d.blocks.size(); i++) f += "Block " + String(i) + ": " + d.blocks[i] + "\n";
++    } else if (d.kind == "ul") {
++        String t = c.type.startsWith("NTAG21") ? c.type : c.type.indexOf("EV1") >= 0
++                       ? (c.ulPages == 41 ? String("Mifare Ultralight 21") : String("Mifare Ultralight 11"))
++                       : String("Mifare Ultralight");
++        f += "# NTAG/Ultralight specific data\nData format version: 2\nNTAG/Ultralight type: " + t + "\n";
++        static const uint8_t zero[32] = {0};
++        f += "Signature: " + (d.signature.length() ? d.signature : hx(zero, 32)) + "\n";
++        f += "Mifare version: " + hx(c.version, 8) + "\n";
++        for (int i = 0; i < 3; i++) f += "Counter " + String(i) + ": 0\nTearing " + String(i) + ": 00\n";
++        f += "Pages total: " + String(d.blocks.size()) + "\nPages read: " + String(d.pagesRead) + "\n";
++        for (size_t i = 0; i < d.blocks.size(); i++) f += "Page " + String(i) + ": " + d.blocks[i] + "\n";
++        f += "Failed authentication attempts: 0\n";
++    } else if (c.std.startsWith("FeliCa")) {
++        f += "# FeliCa specific data\nData format version: 1\nManufacture id: " + c.uid + "\nManufacture parameter: " +
++             c.extra.substring(4, 27) + "\n";
++    }
++    return f;
++}
++
++static void saveDump(const Dump &d) {
++    FS *fs = nullptr;
++    if (!getFsStorage(fs) || !fs) return;
++    EMBEDLINK_SAVE_PROMPT(fs);
++    String uid = d.id.uid;
++    uid.replace(" ", "");
++    String name = keyboard(d.id.type.substring(0, 12) + "_" + uid.substring(0, 8), 30, "File name:");
++    if (!name.length()) return;
++    name.replace(" ", "_");
++    name.replace("/", "_");
++    File f = createNewFile(fs, "/nfc", name + ".nfc");
++    if (!f) {
++        displayError("Couldn't save", true);
++        return;
++    }
++    f.print(flipperFile(d));
++    f.close();
++    displaySuccess("Saved " + name + ".nfc", true);
++}
++
++static void showData(const Dump &d) {
++    int top = 0, rows = (tftHeight - 40) / 11;
++    bool redraw = true;
++    while (!check(EscPress) && !returnToMenu) {
++        if (redraw) {
++            drawMainBorderWithTitle("Data", true);
++            tft.setTextSize(1);
++            for (int r = 0; r < rows && top + r < (int)d.blocks.size(); r++) {
++                String s = d.blocks[top + r];
++                tft.setTextColor(s.indexOf("??") >= 0 ? TFT_DARKGREY : bruceConfig.priColor, bruceConfig.bgColor);
++                tft.drawString(String(top + r) + ": " + s.substring(0, (tftWidth - 50) / 6), 10, 30 + r * 11);
++            }
++            redraw = false;
++        }
++        if (check(NextPress) && top + rows < (int)d.blocks.size()) top += rows / 2, redraw = true;
++        if (check(PrevPress) && top > 0) top = max(0, top - rows / 2), redraw = true;
++        if (check(SelPress)) break;
++        delay(20);
++    }
++}
++
++static void readCard() {
++    PN532 *p = openPn532();
++    if (!p) return;
++    while (!returnToMenu) {
++        xSemaphoreTake(nfcMx(), portMAX_DELAY);
++        drawWait("Read card", "Saves a Flipper .nfc file");
++        Dump d;
++        bool got = false;
++        while (!check(EscPress) && !returnToMenu) {
++            if (detect(p->nfc, d.id)) {
++                got = true;
++                break;
++            }
++            delay(150);
++        }
++        if (got) {
++            drawId("Reading...", d.id);
++            if (bruceConfig.soundEnabled) _tone(2800, 40);
++            bool classic = d.id.type.indexOf("Classic") >= 0 || d.id.type == "MIFARE Mini";
++            if (classic) readClassic(p->nfc, d, *p);
++            else if (d.id.sakB == 0x00 && d.id.std == "ISO 14443A") readUl(p->nfc, d);
++            else d.kind = "other";
++            p->nfc.inRelease();
++            sendScanEvent(d.id);
++        }
++        xSemaphoreGive(nfcMx());
++        if (!got) break;
++        // result screen
++        String sum = d.kind == "classic" ? "Sectors " + String(d.sectorsRead) + "/" + String(d.sectors) + "  Keys " +
++                                               String(d.keysFound) + "/" + String(d.sectors * 2)
++                     : d.kind == "ul"    ? "Pages " + String(d.pagesRead) + "/" + String(d.blocks.size())
++                                         : String("UID only (data needs keys)");
++        d.id.extra = sum;
++        bool again = false, done = false;
++        while (!done && !returnToMenu) {
++            drawId(d.id.type.c_str(), d.id);
++            std::vector<Option> o = {
++                {"Save (.nfc)", [&]() { saveDump(d); }},
++                {"Read another", [&]() { again = true, done = true; }},
++                {"Back", [&]() { done = true; }},
++            };
++            if (!d.blocks.empty()) o.insert(o.begin() + 1, Option("Show data", [&]() { showData(d); }));
++            if (loopOptions(o, MENU_TYPE_SUBMENU, "Card") < 0) done = true;
++        }
++        if (!again) break;
++    }
++    delete p;
++}
++
++// ------------------------------------------------------------------ NFC Card (tag emulation)
++struct Card {
++    String kind = "url"; // url | text | vcard
++    String url = "https://github.com/BruceDevices/firmware";
++    String text, name, phone, email, org, site;
++};
++static Card s_card;
++static bool s_cardLoaded = false;
++static uint32_t s_cardReads = 0;
++
++static void loadCard() {
++    if (s_cardLoaded) return;
++    s_cardLoaded = true;
++    File f = LittleFS.open(CARD_PATH, "r");
++    if (!f) return;
++    JsonDocument d;
++    if (!deserializeJson(d, f)) {
++        s_card.kind = d["kind"] | "url";
++        s_card.url = d["url"] | s_card.url.c_str();
++        s_card.text = d["text"] | "";
++        s_card.name = d["name"] | "";
++        s_card.phone = d["phone"] | "";
++        s_card.email = d["email"] | "";
++        s_card.org = d["org"] | "";
++        s_card.site = d["site"] | "";
++    }
++    f.close();
++}
++static void saveCard() {
++    if (!LittleFS.exists("/embedlink")) LittleFS.mkdir("/embedlink");
++    File f = LittleFS.open(CARD_PATH, "w");
++    if (!f) return;
++    JsonDocument d;
++    d["kind"] = s_card.kind;
++    d["url"] = s_card.url;
++    d["text"] = s_card.text;
++    d["name"] = s_card.name;
++    d["phone"] = s_card.phone;
++    d["email"] = s_card.email;
++    d["org"] = s_card.org;
++    d["site"] = s_card.site;
++    serializeJson(d, f);
++    f.close();
++}
++
++static String vcardText(const Card &c) {
++    String v = "BEGIN:VCARD\nVERSION:3.0\n";
++    v += "FN:" + c.name + "\n";
++    if (c.org.length()) v += "ORG:" + c.org + "\n";
++    if (c.phone.length()) v += "TEL:" + c.phone + "\n";
++    if (c.email.length()) v += "EMAIL:" + c.email + "\n";
++    if (c.site.length()) v += "URL:" + c.site + "\n";
++    return v + "END:VCARD";
++}
++
++// One NDEF record (MB+ME) for the card.
++static std::vector<uint8_t> cardNdef(const Card &c) {
++    std::vector<uint8_t> payload, type;
++    uint8_t tnf = 0x01;
++    if (c.kind == "text") {
++        type = {'T'};
++        payload = {0x02, 'e', 'n'};
++        payload.insert(payload.end(), c.text.begin(), c.text.end());
++    } else if (c.kind == "vcard") {
++        tnf = 0x02;
++        const char *t = "text/vcard";
++        type.assign(t, t + strlen(t));
++        String v = vcardText(c);
++        payload.assign(v.begin(), v.end());
++    } else {
++        static const char *pre[] = {"https://www.", "http://www.", "https://", "http://", "tel:", "mailto:"};
++        static const uint8_t code[] = {0x02, 0x01, 0x04, 0x03, 0x05, 0x06};
++        uint8_t id = 0;
++        String rest = c.url;
++        for (int i = 0; i < 6; i++)
++            if (rest.startsWith(pre[i])) {
++                id = code[i];
++                rest = rest.substring(strlen(pre[i]));
++                break;
++            }
++        type = {'U'};
++        payload = {id};
++        payload.insert(payload.end(), rest.begin(), rest.end());
++    }
++    std::vector<uint8_t> r;
++    bool sr = payload.size() < 256;
++    r.push_back(0xC0 | (sr ? 0x10 : 0) | tnf); // MB | ME | (SR) | TNF
++    r.push_back(type.size());
++    if (sr) r.push_back(payload.size());
++    else {
++        uint32_t n = payload.size();
++        r.push_back(n >> 24), r.push_back(n >> 16), r.push_back(n >> 8), r.push_back(n);
++    }
++    r.insert(r.end(), type.begin(), type.end());
++    r.insert(r.end(), payload.begin(), payload.end());
++    return r;
++}
++static String cardSummary(const Card &c) {
++    if (c.kind == "text") return "Text: " + c.text;
++    if (c.kind == "vcard") return "Contact: " + c.name;
++    return "Link: " + c.url;
++}
++
++// --- PN532 target mode, step by step (so the background mode never blocks the menus)
++static const uint8_t TG_INIT[] = {
++    0x8C, 0x04,                                                 // TgInitAsTarget, PICC only (T4T)
++    0x08, 0x00, 0xDC, 0x44, 0x20, 0x20,                         // SENS_RES, NFCID1t, SEL_RES (ISO 14443-4)
++    0x01, 0xFE, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7,             // FeliCa params (unused)
++    0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xFF, 0xFF, //
++    0xAA, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, // NFCID3t
++    0x00, 0x00                                                  // no general bytes, no historical bytes
++};
++
++static bool cmdAck(Adafruit_PN532 &n, const uint8_t *c, uint8_t len, uint16_t ms) {
++    uint8_t b[64];
++    memcpy(b, c, len);
++    return n.sendCommandCheckAck(b, len, ms);
++}
++static bool respond(Adafruit_PN532 &n, uint16_t ms, uint8_t *frame, uint8_t len) {
++    if (!n.waitready(ms)) return false;
++    n.readdata(frame, len);
++    return true;
++}
++static bool prepTarget(Adafruit_PN532 &n) {
++    n.reset();
++    delay(10);
++    n.wakeup();
++    n.SAMConfig();
++    static const uint8_t par[] = {0x12, 0x20}; // SetParameters: fISO14443-4_PICC (chip answers RATS)
++    uint8_t f[10];
++    return cmdAck(n, par, sizeof(par), 300) && respond(n, 300, f, sizeof(f));
++}
++static bool tgGet(Adafruit_PN532 &n, uint8_t *apdu, uint8_t &len) {
++    static const uint8_t c[] = {0x86};
++    uint8_t f[64] = {0};
++    if (!cmdAck(n, c, 1, 1000) || !respond(n, 1000, f, sizeof(f))) return false;
++    if (f[6] != 0x87 || f[7] != 0x00) return false; // 0x29: the reader released us
++    len = f[3] > 3 ? min<uint8_t>((uint8_t)(f[3] - 3), 56) : 0;
++    memcpy(apdu, f + 8, len);
++    return true;
++}
++static bool tgSet(Adafruit_PN532 &n, const uint8_t *data, uint8_t len) {
++    uint8_t c[64] = {0x8E};
++    memcpy(c + 1, data, len);
++    uint8_t f[10];
++    return cmdAck(n, c, len + 1, 1000) && respond(n, 1000, f, sizeof(f));
++}
++
++// Serves the NDEF Type 4 tag until the reader leaves. Returns true if the NDEF file was read.
++static bool serveT4T(Adafruit_PN532 &n, const std::vector<uint8_t> &ndef) {
++    // CC: max NDEF file size 0x01F6 (= 2 + 500), read access free, write denied
++    const uint8_t cc[15] = {0x00, 0x0F, 0x20, 0x00, 0x3B, 0x00, 0x34, 0x04, 0x06, 0xE1, 0x04, 0x01, 0xF6, 0x00, 0xFF};
++    std::vector<uint8_t> file(2 + ndef.size());
++    file[0] = ndef.size() >> 8;
++    file[1] = ndef.size() & 0xFF;
++    memcpy(file.data() + 2, ndef.data(), ndef.size());
++    int sel = 0; // 1 = CC, 2 = NDEF
++    bool appSel = false, readNdef = false;
++    uint32_t t0 = millis();
++    while (millis() - t0 < 4000) {
++        uint8_t a[56], len = 0;
++        if (!tgGet(n, a, len) || len < 4) break;
++        uint8_t r[60];
++        uint8_t rl = 0;
++        auto sw = [&](uint8_t s1, uint8_t s2) { r[rl++] = s1, r[rl++] = s2; };
++        if (a[1] == 0xA4 && a[2] == 0x04) { // SELECT by name
++            appSel = len >= 12 && a[5] == 0xD2 && a[6] == 0x76 && a[11] == 0x01;
++            appSel ? sw(0x90, 0x00) : sw(0x6A, 0x82);
++        } else if (a[1] == 0xA4 && a[2] == 0x00 && len >= 7) { // SELECT file id
++            uint16_t fid = (a[5] << 8) | a[6];
++            sel = !appSel ? 0 : fid == 0xE103 ? 1 : fid == 0xE104 ? 2 : 0;
++            sel ? sw(0x90, 0x00) : sw(0x6A, 0x82);
++        } else if (a[1] == 0xB0) { // READ BINARY
++            uint16_t off = (a[2] << 8) | a[3];
++            uint8_t le = len >= 5 ? a[4] : 0;
++            if (le == 0 || le > 52) le = 52;
++            const uint8_t *src = sel == 1 ? cc : sel == 2 ? file.data() : nullptr;
++            size_t sz = sel == 1 ? sizeof(cc) : sel == 2 ? file.size() : 0;
++            if (!src || off > sz) sw(0x6A, 0x82);
++            else {
++                size_t n2 = min<size_t>(le, sz - off);
++                memcpy(r, src + off, n2);
++                rl = n2;
++                sw(0x90, 0x00);
++                if (sel == 2 && off + n2 >= sz) readNdef = true;
++            }
++        } else if (a[1] == 0xD6) sw(0x69, 0x82); // UPDATE BINARY: read-only card
++        else sw(0x6D, 0x00);
++        if (!tgSet(n, r, rl)) break;
++    }
++    return readNdef;
++}
++
++static void cardRead() {
++    s_cardReads++;
++    if (bruceConfig.soundEnabled) _tone(3200, 60);
++    ledFlash(0, 160, 60);
++    if (linkReady()) {
++        Doc d;
++        d["t"] = "nfcx";
++        d["ev"] = "card.read";
++        d["n"] = s_cardReads;
++        send(d);
++    }
++}
++
++// On this screen: arm, wait for a phone, serve, repeat.
++static void cardScreen() {
++    loadCard();
++    std::vector<uint8_t> nd = cardNdef(s_card);
++    if (nd.size() > NDEF_MAX) return displayError("Card content too long", true);
++    PN532 *p = openPn532();
++    if (!p) return;
++    xSemaphoreTake(nfcMx(), portMAX_DELAY);
++    auto draw = [&]() {
++        drawMainBorderWithTitle("NFC Card", true);
++        tft.setTextSize(1);
++        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
++        tft.drawCentreString("Tap a phone on the T-Embed", tftWidth / 2, 46, 1);
++        tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
++        tft.drawCentreString(cardSummary(s_card).substring(0, (tftWidth - 20) / 6), tftWidth / 2, 66, 1);
++        tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
++        tft.drawCentreString("Shared " + String(s_cardReads) + "x   [Back] stop", tftWidth / 2, 90, 1);
++    };
++    draw();
++    while (!returnToMenu) {
++        if (!prepTarget(p->nfc)) {
++            delay(200);
++            if (check(EscPress)) break;
++            continue;
++        }
++        uint8_t f[16];
++        if (!cmdAck(p->nfc, TG_INIT, sizeof(TG_INIT), 300)) {
++            if (check(EscPress)) break;
++            delay(100);
++            continue;
++        }
++        bool activated = false;
++        while (!activated) {
++            if (check(EscPress) || returnToMenu) break;
++            if (p->nfc._irq >= 0 ? digitalRead(p->nfc._irq) == LOW : p->nfc.isready()) activated = true;
++            else delay(15);
++        }
++        if (!activated) break;
++        p->nfc.readdata(f, sizeof(f));
++        if (f[6] == 0x8D && serveT4T(p->nfc, nd)) {
++            cardRead();
++            draw();
++        }
++    }
++    xSemaphoreGive(nfcMx());
++    delete p;
++}
++
++// --- Background mode: driven from Bruce's menu heartbeat (UI thread), never blocks it while waiting.
++static PN532 *s_bg = nullptr;
++static uint8_t s_bgState = 0; // 0 = need arm, 1 = armed (waiting for a reader)
++static uint32_t s_bgLast = 0, s_bgNext = 0;
++static bool s_bgSuspended = false; // inside RFID / Others / JS: another feature may own the PN532
++static bool s_bgBroken = false;    // no PN532 / no IRQ pin: don't keep trying
++
++static void bgStop() {
++    if (!s_bg) return;
++    s_bg->nfc.inRelease();
++    delete s_bg;
++    s_bg = nullptr;
++    s_bgState = 0;
++}
++
++void nfcMenuEnter(const String &name) {
++    s_bgSuspended = name == "RFID" || name == "Others" || name == "JS Interpreter";
++    if (s_bgSuspended) bgStop();
++}
++void nfcMenuExit(const String &) { s_bgSuspended = false; }
++
++void cardTick() {
++    if (cfg().cardMode != 1 || s_bgSuspended || s_bgBroken) {
++        if (s_bg && !s_bgSuspended) bgStop();
++        return;
++    }
++    uint32_t now = millis();
++    if (now < s_bgNext) return;
++    if (!xSemaphoreTake(nfcMx(), 0)) return; // the phone's NFC job or a screen owns the reader
++    if (now - s_bgLast > 1500) s_bgState = 0; // the UI was away (a feature ran): re-arm from scratch
++    s_bgLast = now;
++    if (!s_bg) {
++        s_bg = openPn532(true);
++        if (!s_bg || s_bg->nfc._irq < 0) {
++            bgStop();
++            s_bgBroken = true; // needs the PN532 IRQ pin (the T-Embed has it)
++            xSemaphoreGive(nfcMx());
++            return;
++        }
++        loadCard();
++    }
++    Adafruit_PN532 &n = s_bg->nfc;
++    if (s_bgState == 0) {
++        if (prepTarget(n) && cmdAck(n, TG_INIT, sizeof(TG_INIT), 300)) s_bgState = 1;
++        else s_bgNext = now + 2000;
++    } else if (digitalRead(n._irq) == LOW) { // a reader activated us
++        uint8_t f[16];
++        n.readdata(f, sizeof(f));
++        std::vector<uint8_t> nd = cardNdef(s_card);
++        if (f[6] == 0x8D && nd.size() <= NDEF_MAX && serveT4T(n, nd)) {
++            cardRead();
++            displaySuccess("NFC card shared");
++            delay(500);
++            requestRedraw();
++        }
++        s_bgState = 0;
++        s_bgNext = millis() + 800;
++    }
++    xSemaphoreGive(nfcMx());
++}
++
++// The phone's nfc.read / nfc.write jobs and `sh rfid ...` take the reader first.
++bool nfcJobBegin() {
++    if (!xSemaphoreTake(nfcMx(), pdMS_TO_TICKS(3000))) return false; // an NFC screen is open on the T-Embed
++    s_bgState = 0; // the job resets the chip: re-arm afterwards
++    return true;
++}
++void nfcJobEnd() { xSemaphoreGive(nfcMx()); }
++
++static void editCard() {
++    loadCard();
++    int idx = 0;
++    while (!returnToMenu) {
++        bool back = false;
++        std::vector<Option> o = {
++            {"Kind: " + s_card.kind,
++             [&]() {
++                 std::vector<Option> k = {
++                     {"Link", [&]() { s_card.kind = "url"; }},
++                     {"Text", [&]() { s_card.kind = "text"; }},
++                     {"Contact card", [&]() { s_card.kind = "vcard"; }},
++                 };
++                 loopOptions(k, MENU_TYPE_SUBMENU, "Kind");
++                 saveCard();
++             }},
++        };
++        if (s_card.kind == "url")
++            o.push_back({"Link: " + s_card.url, [&]() {
++                             String v = keyboard(s_card.url, 120, "Link:");
++                             if (v.length()) s_card.url = v, saveCard();
++                         }});
++        else if (s_card.kind == "text")
++            o.push_back({"Text: " + s_card.text, [&]() {
++                             String v = keyboard(s_card.text, 120, "Text:");
++                             if (v.length()) s_card.text = v, saveCard();
++                         }});
++        else {
++            struct Fld {
++                const char *label;
++                String *v;
++            } fs[] = {{"Name", &s_card.name}, {"Phone", &s_card.phone}, {"Email", &s_card.email}, {"Company", &s_card.org}, {"Website", &s_card.site}};
++            for (auto f : fs)
++                o.push_back({String(f.label) + ": " + *f.v, [f]() {
++                                 String v = keyboard(*f.v, 60, String(f.label) + ":");
++                                 *f.v = v;
++                                 saveCard();
++                             }});
++        }
++        o.push_back({"Back", [&]() { back = true; }});
++        idx = loopOptions(o, MENU_TYPE_SUBMENU, "Card content", idx);
++        if (back || idx < 0) break;
++    }
++}
++
++static void cardMenu() {
++    int idx = 0;
++    while (!returnToMenu) {
++        loadCard();
++        bool back = false;
++        std::vector<Option> o = {
++            {"Show card", [&]() { cardScreen(); }},
++            {cardSummary(s_card), [&]() { editCard(); }},
++            {String("Card mode: ") + (cfg().cardMode == 1 ? "Background" : "This screen"),
++             [&]() {
++                 cfg().cardMode = cfg().cardMode == 1 ? 0 : 1;
++                 s_bgBroken = false;
++                 saveCfg();
++                 if (cfg().cardMode == 1) displayInfo("Phones can read it while you're in the menus", true);
++             }},
++            {"Back", [&]() { back = true; }},
++        };
++        idx = loopOptions(o, MENU_TYPE_SUBMENU, "NFC Card", idx);
++        if (back || idx < 0) break;
++    }
++}
++
++// RFID > Upgraded NFC/RFID
++void nfcUpgradedMenu() {
++    int idx = 0;
++    while (!returnToMenu) {
++        bool back = false;
++        std::vector<Option> o = {
++            {"Card analyzer", [&]() { analyzer(); }},
++            {"Read card", [&]() { readCard(); }},
++            {"NFC Card", [&]() { cardMenu(); }},
++            {"Back", [&]() { back = true; }},
++        };
++        for (auto &x : o) x.hasColor = true, x.color = EL_COLOR;
++        idx = loopOptions(o, MENU_TYPE_SUBMENU, "Upgraded NFC/RFID", idx);
++        if (back || idx < 0) break;
++    }
++}
++
++// ------------------------------------------------------------------ phone
++//   P→D nfc.card.get                 -> ok {card:{kind,url,text,name,phone,email,org,site}, mode, bytes, reads}
++//   P→D nfc.card.set {card, mode?}   -> ok {bytes} | err too_big
++//   D→P nfcx {ev:"scan", std, type, uid, atqa?, sak?, ats?, extra?, freq, rate, advice}
++//   D→P nfcx {ev:"card.read", n}
++bool nfcxDispatch(const String &t, uint32_t id, JsonDocument &d) {
++    if (t != "nfc.card.get" && t != "nfc.card.set") return false;
++    loadCard();
++    if (t == "nfc.card.set") {
++        JsonObjectConst c = d["card"];
++        Card n = s_card;
++        if (!c.isNull()) {
++            n.kind = c["kind"] | n.kind.c_str();
++            n.url = c["url"] | n.url.c_str();
++            n.text = c["text"] | n.text.c_str();
++            n.name = c["name"] | n.name.c_str();
++            n.phone = c["phone"] | n.phone.c_str();
++            n.email = c["email"] | n.email.c_str();
++            n.org = c["org"] | n.org.c_str();
++            n.site = c["site"] | n.site.c_str();
++        }
++        size_t sz = cardNdef(n).size();
++        if (sz > NDEF_MAX) return replyErr(id, "too_big", String(sz) + " of " + String(NDEF_MAX) + " bytes"), true;
++        s_card = n;
++        saveCard();
++        if (!d["mode"].isNull()) {
++            cfg().cardMode = (d["mode"] | 0) == 1 ? 1 : 0;
++            s_bgBroken = false;
++            saveCfg();
++        }
++        s_bgState = 0;
++    }
++    Doc r;
++    JsonObject c = r["card"].to<JsonObject>();
++    c["kind"] = s_card.kind;
++    c["url"] = s_card.url;
++    c["text"] = s_card.text;
++    c["name"] = s_card.name;
++    c["phone"] = s_card.phone;
++    c["email"] = s_card.email;
++    c["org"] = s_card.org;
++    c["site"] = s_card.site;
++    r["mode"] = cfg().cardMode;
++    r["bytes"] = cardNdef(s_card).size();
++    r["max"] = NDEF_MAX;
++    r["reads"] = s_cardReads;
++    r["armed"] = s_bg != nullptr && s_bgState == 1;
++    replyOk(id, r);
++    return true;
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/el_proto.cpp b/src/modules/iphone/el_proto.cpp
+index a317542f..ddbc3445 100644
+--- a/src/modules/iphone/el_proto.cpp
++++ b/src/modules/iphone/el_proto.cpp
+@@ -67,7 +67,9 @@ static void uploadStart(JsonDocument &d) {
+     uint32_t id = d["id"] | 0u;
+     String path = d["path"] | "";
+     uint32_t size = d["size"] | 0u;
+-    if (size > 4u * 1024 * 1024 || (!path.startsWith("psram:") && size > 1024u * 1024)) {
++    // v0.15: USB Drop files may be up to 4 MB (they stream to LittleFS); other files 1 MB
++    bool big = path.startsWith("psram:") || path.startsWith("/littlefs/embedlink/drop/");
++    if (size > 4u * 1024 * 1024 || (!big && size > 1024u * 1024)) {
+         replyErr(id, "too_big");
+         return;
+     }
+@@ -152,6 +154,8 @@ static void cfgToJson(JsonObject o) {
+     o["portal.template"] = c.portalTemplate; // v0.6
+     o["beacon.listPresent"] = LittleFS.exists("/embedlink_ssids.txt"); // v0.6
+     o["look"] = c.look; // v0.11
++    o["theme"] = c.theme; // v0.15
++    o["card.mode"] = c.cardMode;
+     o["lock.on"] = c.lockOn;
+     o["wheel.via"] = wheelVia();
+     o["cable.power"] = cfg().cablePower ? "bank" : "low";
+@@ -242,6 +246,10 @@ static void cfgSet(JsonDocument &d) {
+         applyLook(v | "stock");
+         if (id) replyOk(id);
+         return;
++    } else if (k == "theme") { // v0.15: pixel palette "bg,card,text,accent,mute"
++        setTheme(v | "");
++        if (id) replyOk(id);
++        return;
+     } else if (k == "lock.code") { // v0.11: 4 digits, turns the code lock on
+         String s = v | "";
+         if (s.length() != 4 || s.toInt() < 0 || !isDigit(s[0]) || !isDigit(s[1]) || !isDigit(s[2]) || !isDigit(s[3]))
+@@ -288,7 +296,7 @@ static void hello(JsonDocument &d) {
+     r["proto"] = EMBEDLINK_PROTO;
+     JsonArray caps = r["caps"].to<JsonArray>();
+     for (const char *c :
+-         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb", "kbd", "scr", "lock", "look", "scrtext", "antenna", "prompt", "scrpush", "usbclaim", "scrdelta", "ota", "findme", "rfchat"})
++         {"ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "sys", "radioshare", "ctrl", "wifiscan", "portal", "usb", "kbd", "scr", "lock", "look", "scrtext", "antenna", "prompt", "scrpush", "usbclaim", "scrdelta", "ota", "findme", "rfchat", "theme", "nfccard", "nfcx", "drop"})
+         caps.add(c);
+     JsonObject fs = r["fs"].to<JsonObject>();
+     JsonArray lf = fs["littlefs"].to<JsonArray>();
+@@ -328,6 +336,8 @@ void dispatch(JsonDocument &d, const String &line) {
+     if (t == "hello") return hello(d);
+     if ((t.startsWith("ota.") || t == "findme") && otaDispatch(t, id, d)) return; // v0.14
+     if (t.startsWith("rfchat.") && rfchatDispatch(t, id, d)) return;              // v0.14
++    if (t.startsWith("nfc.card.") && nfcxDispatch(t, id, d)) return;              // v0.15
++    if (t.startsWith("drop.") && dropDispatch(t, id, d)) return;                  // v0.15
+     if (t == "reboot") { // killswitch fallback (the forced form never gets here: el_link restarts at once)
+         replyOk(id);
+         vTaskDelay(pdMS_TO_TICKS(150));
+@@ -572,7 +582,9 @@ static String field(const String &txt, const char *key) {
+ static void jobNfcRead(JsonDocument &d, uint32_t id) {
+     int code;
+     uint32_t timeout = d["timeout"] | 10000u;
++    if (!nfcJobBegin()) return (void)replyErr(id, "busy", "an NFC screen is open on the T-Embed"); // v0.15
+     String out = capture("rfid read " + String(timeout), &code);
++    nfcJobEnd();
+     if (code != 0) return (void)replyErr(id, "timeout", out);
+     String uid = field(out, "UID:"), type = field(out, "Type:"), sak = field(out, "SAK:"), atqa = field(out, "ATQA:");
+     String pages = field(out, "Pages:");
+@@ -604,7 +616,9 @@ static void jobNfcWrite(JsonDocument &d, uint32_t id) {
+     else if (!d["ndef"]["text"].isNull()) cmd = "rfid ndef text " + String((const char *)d["ndef"]["text"]);
+     else return (void)replyErr(id, "bad_args", "ndef.uri or ndef.text");
+     int code;
++    if (!nfcJobBegin()) return (void)replyErr(id, "busy", "an NFC screen is open on the T-Embed");
+     String out = capture(cmd, &code);
++    nfcJobEnd();
+     if (code == 0) replyOk(id);
+     else replyErr(id, "timeout", out);
+ }
+@@ -739,6 +753,7 @@ void runJob(JsonDocument &d) {
+         return;
+     }
+     if (t == "rfchat.open") return rfchatOpenJob(id); // v0.14
++    if (t == "drop.open") return dropOpenJob(id);     // v0.15
+     if (t == "ir.rx") return jobIrRx(d, id);
+     if (t == "sub.rx") return jobSubRx(d, id);
+     if (t == "sub.tx") return jobSubTx(d, id);
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index ce879e07..084962be 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -10,7 +10,7 @@
+ #include <functional>
+ #include <vector>
+ 
+-#define EMBEDLINK_VERSION "0.14.0"
++#define EMBEDLINK_VERSION "0.15.0"
+ #define EMBEDLINK_PROTO 1
+ 
+ // iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
+@@ -38,6 +38,8 @@ struct Config {
+     bool lookSet = false;            // the look was applied once (later colour changes in Bruce are kept)
+     bool lockOn = false;             // v0.11: 4-digit safe code at boot / on the lock screen
+     String lockCode = "";
++    uint8_t cardMode = 0;            // v0.15: NFC business card 0 = off, 1 = in the background (menus)
++    String theme = "";               // v0.15: pixel-look palette "bg,card,text,accent,mute" (hex), "" = Night
+ };
+ Config &cfg();
+ void saveCfg();
+@@ -205,6 +207,9 @@ bool wantsRedraw();
+ bool phonePrompt(const String &text, int max, const String &title, bool mask, int kind, String &out); // v0.13: loopOptions should redraw (screen given back after antenna mode)
+ bool battText(int bat, bool charging, int rightX, int y); // status bar battery text in the pixel look (bolt when charging)           // main-menu hook: boot lock + Back = lock screen
+ void applyLook(const String &look);
++void setTheme(const String &theme); // v0.15 palette from the app
++void nfcUpgradedMenu();             // v0.15 RFID > Upgraded NFC/RFID
++void appUsbDrop();                  // v0.15 iPhone > USB Drop
+ 
+ void setScreenName(const String &name);
+ 
+-- 
+2.56.1
+

@@ -455,3 +455,24 @@ with the display, so it lives on the UI thread).
 | D→P | `{"t":"rfchat","ev","mid"?,"from"?,"text"?,"rssi"?}` | `ev`: `rx` message received, `tx` own message queued (also when typed on the device), `ok` delivered (acked by the other device), `fail` not acked after ~30 s, `peer` someone online, `open` / `close` |
 
 Older apps ignore the `rfchat` event; older firmware lacks the cap and the app hides RF Chat.
+
+### 2026-12-17 · both · v0.15: themes, NFC card + analyzer, USB Drop (backward compatible, caps `theme`, `nfccard`, `nfcx`, `drop`)
+
+- **Theme:** `cfg.set` key `theme`, value `"bg,card,text,accent,mute"` (hex without `#`, `""` = Night). Switches the
+  device to the pixel look and recolours Bruce's UI. `cfg.get` returns `theme` and `card.mode`.
+- **Boot screen:** no new message. Bruce already shows `/boot.jpg` (or `/boot.gif`) from LittleFS at startup; the
+  app uploads a 320 × 170 baseline JPEG with `fs.put` to `/littlefs/boot.jpg` and removes it with `fs.rm`.
+- **NFC card** (RFID › Upgraded NFC/RFID › NFC Card):
+  - P→D `{"t":"nfc.card.get","id"}` → `ok {card:{kind:"url"|"text"|"vcard",url,text,name,phone,email,org,site}, mode, bytes, max, reads, armed}`
+  - P→D `{"t":"nfc.card.set","id","card":{…},"mode"?:0|1}` → same reply, or `err too_big` (NDEF message over 500 bytes).
+    `mode` 1 = background (served while the device is in Bruce's menus; pauses inside RFID / Others / JS).
+  - D→P `{"t":"nfcx","ev":"card.read","n"}` when a phone read the card.
+  - D→P `{"t":"nfcx","ev":"scan","std","type","uid","atqa"?,"sak"?,"ats"?,"extra"?,"freq","rate","advice"}` from the
+    Card analyzer / Read card screens.
+  - The phone's `nfc.read` / `nfc.write` jobs now wait for the reader if the background card holds it.
+- **USB Drop** (iPhone › USB Drop): the T-Embed is a read-only USB flash drive whose files are
+  `/littlefs/embedlink/drop/*`.
+  - `fs.put` accepts files up to **4 MB** under `/littlefs/embedlink/drop/` (1 MB elsewhere, as before).
+  - P→D `{"t":"drop.state","id"}` → `ok {on, mounted, files:[{name,size}], free, dir, error?}` (also creates the folder)
+  - P→D `drop.refresh` (same reply; the drive re-reads the folder now), `drop.clear` → `ok`,
+    `drop.open` → opens iPhone › USB Drop on the device through the menus (`ok` / `err busy`).

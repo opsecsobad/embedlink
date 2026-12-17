@@ -52,6 +52,12 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
 - Agent Terminal + Log sheet (LKHost terminal VC with `embedlink-console`); overlay manifest 102.
 - Core tests: 145 pass on Linux. **Unverified:** app build (CI), everything on the iPhone.
 
+## Done (2026-12-17, v0.15.0)
+- `AppModel+V15` (core): device themes (presets + wire format), NFC share card (NDEF size = firmware), nfcx events,
+  USB Drop (4 MB uploads, names), plugin store (GitHub contents API, sources in UserDefaults, install/run/remove).
+- `ExtrasViews.swift`: Look (themes + boot screen crop to 320×170 JPEG), NFC Card, USB Drop, Plugin store.
+- Core tests: 151 pass on Linux. **Unverified:** app build (CI) and all of it on the iPhone.
+
 ## In progress
 - Nothing half-written.
 

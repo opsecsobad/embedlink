@@ -206,6 +206,18 @@ User request: "make the wifi and ble work without disconnecting it from the phon
   image rolls back; findme volume/LEDs/knob stop; RF Chat between two devices (range, acks, keyboard while a
   message arrives, 433/868/915 antenna switch), RF Chat from the phone.
 
+## Session 9b (2026-12-17): v0.15.0
+- `el_nfcx.cpp`: RFID › **Upgraded NFC/RFID** (Card analyzer: InListPassiveTarget A / FeliCa / B / Jewel + GET_VERSION;
+  Read card: own MIFARE Classic dictionary loop per sector, UL/NTAG pages + READ_SIG, Flipper `.nfc` v4 writer;
+  **NFC Card**: own T4T responder (CC + NDEF ≤ 500 B), on screen or in the background from `menuTick` with the
+  PN532 IRQ pin, paused inside RFID/Others/JS and while the phone's nfc jobs run (`nfcJobBegin/End` mutex)).
+- `el_drop.cpp`: iPhone › **USB Drop**: virtual read-only FAT16 (16 MB, LFN) over `/embedlink/drop`, TinyUSB MSC,
+  watcher task re-presents the media when the folder changes. `fs.put` allows 4 MB in that folder.
+- `el_look.cpp`: palette variables + `cfg.set theme`. Boot screen = Bruce's own `/boot.jpg` (app-side only).
+- **Verify on hardware:** analyzer on Classic/NTAG/bank card/FeliCa/125 kHz fob; Read card dump loads on a Flipper;
+  NFC Card read by an iPhone and an Android (on screen and background; menus stay smooth; battery cost);
+  USB Drop on Windows/macOS/Linux (names, sizes, refresh after a new file); themes; boot.jpg.
+
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
 - Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.
@@ -239,6 +251,7 @@ None.
 - `src/modules/badusb_ble/ducky_typer.cpp` (iPhone source + materialize), `src/modules/bjs_interpreter/interpreter.cpp` (iPhone source)
 - `custom_16Mb_embedlink.csv` (new file, Bruce root; v0.14: two OTA slots)
 - `src/core/menu_items/RFMenu.cpp` (v0.14: RF › Chat entry before Config, user-approved addition)
+- `src/core/menu_items/RFIDMenu.cpp` (v0.15: Upgraded NFC/RFID entry before Config, user-approved addition)
 
 ## Build status
 - **Baseline (stock Bruce 2b6ba4d):** firmware.bin 4,577,456 B (98.4 % of stock 0x470000 factory). RAM 129,760 B.

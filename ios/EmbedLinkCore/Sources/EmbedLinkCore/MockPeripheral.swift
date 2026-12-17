@@ -65,6 +65,10 @@ public final class MockPeripheral: LinkTransport {
     /// v0.14 RF Chat simulation: a friend ("Sam") who acks and answers.
     public private(set) var rfChatOpen = false
     private var rfChatName = "Me", rfChatKey = "", rfChatMid = 0
+    /// v0.15 simulation: NFC card, USB Drop.
+    private var nfcCardJSON: [String: JSONValue] = ["kind": "url", "url": "https://github.com/BruceDevices/firmware"]
+    private var nfcCardMode = 0, nfcCardReads = 0
+    public private(set) var dropOpen = false
 
     public struct SimDevice: Sendable {
         public var mac: String
@@ -290,7 +294,7 @@ public final class MockPeripheral: LinkTransport {
             ok(id, [
                 "fw": "Bruce 1.x+embedlink 0.1 (simulated)", "board": "T-Embed CC1101", "proto": 1,
                 "caps": .array((["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ctrl"]
-                    + (legacyFirmware ? [] : ["radioshare", "wifiscan", "portal", "ota", "findme", "rfchat"])).map { JSONValue.string($0) }),
+                    + (legacyFirmware ? [] : ["radioshare", "wifiscan", "portal", "ota", "findme", "rfchat", "theme", "nfccard", "nfcx", "drop"])).map { JSONValue.string($0) }),
                 "fs": ["littlefs": [.int(used), .int(4_194_304)], "sd": .null],
             ])
 
@@ -469,6 +473,33 @@ public final class MockPeripheral: LinkTransport {
                 self?.emit(Message("rfchat", id: nil, ["ev": "rx", "from": "Sam", "text": .string("got it: \(text)"), "rssi": -63]))
             }
 
+        case "nfc.card.get", "nfc.card.set":
+            if m.type == "nfc.card.set" {
+                if let c = m["card"]?.objectValue { nfcCardJSON = c }
+                if let mode = m.int("mode") { nfcCardMode = mode }
+                if nfcCardMode == 1 {
+                    after(1.5, key: "nfccard") { [weak self] in
+                        guard let self else { return }
+                        self.nfcCardReads += 1
+                        self.emit(Message("nfcx", id: nil, ["ev": "card.read", "n": .int(self.nfcCardReads)]))
+                    }
+                }
+            }
+            ok(id, ["card": .object(nfcCardJSON), "mode": .int(nfcCardMode), "bytes": 40, "max": 500, "reads": .int(nfcCardReads), "armed": .bool(nfcCardMode == 1)])
+
+        case "drop.state", "drop.refresh":
+            let dropFiles = files.filter { $0.key.hasPrefix(AppModel.dropDir + "/") }
+                .map { JSONValue.object(["name": .string(String($0.key.dropFirst(AppModel.dropDir.count + 1))), "size": .int($0.value.count)]) }
+            ok(id, ["on": .bool(dropOpen), "mounted": .bool(dropOpen), "files": .array(dropFiles), "free": 5_000_000])
+
+        case "drop.clear":
+            for k in files.keys where k.hasPrefix(AppModel.dropDir + "/") { files[k] = nil }
+            ok(id)
+
+        case "drop.open":
+            dropOpen = true
+            ok(id)
+
         case "findme":
             findingMe = m.bool("on") ?? false
             if id != nil { ok(id) }
@@ -476,7 +507,7 @@ public final class MockPeripheral: LinkTransport {
         case "fs.put":
             guard let id, let path = m.string("path") else { return err(id, "bad_args") }
             let size = m.int("size") ?? 0
-            if size > EmbedLinkProtocol.maxFileBytes { return err(id, "too_big") }
+            if size > (path.hasPrefix(AppModel.dropDir + "/") ? EmbedLinkProtocol.maxDropBytes : EmbedLinkProtocol.maxFileBytes) { return err(id, "too_big") }
             uploads[id] = (path, size, CRC32.parse(m["crc32"]), Data())
             ok(id)
 

@@ -1,7 +1,7 @@
 From 3eade7bc119196a78e42ad8aac522860ed60eb7a Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Sun, 13 Dec 2026 01:40:00 +0100
-Subject: [PATCH 30/38] EmbedLink (dev): usbmux data segments with plain ACK
+Subject: [PATCH 30/39] EmbedLink (dev): usbmux data segments with plain ACK
  (PSH made the iPhone reset), atomic seq
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

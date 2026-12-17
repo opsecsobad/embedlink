@@ -130,6 +130,15 @@ public final class AppModel {
     public internal(set) var findingDevice = false
     /// v0.14 RF Chat (history lives here while the app runs).
     public internal(set) var rfChat = RFChatState()
+    /// v0.15 NFC business card, last card analyzer result, USB Drop, plugin store, device theme.
+    public internal(set) var nfcCard = NFCCardState()
+    public internal(set) var lastCardScan: NFCScan?
+    public internal(set) var usbDrop = USBDropState()
+    public internal(set) var installedScripts: [String] = []
+    public internal(set) var deviceTheme = ""
+    public var pluginSources: [PluginSource] = [] {
+        didSet { defaults.set(try? JSONEncoder().encode(pluginSources), forKey: K.plugins) }
+    }
     public internal(set) var activity: [ActivityItem] = []
     public internal(set) var linkLog: [LogLine] = []
     public internal(set) var mock: MockPeripheral?
@@ -251,6 +260,7 @@ public final class AppModel {
         static let gps = "el.gpsPhone", wigle = "el.wigleToken", callName = "el.callName", nfcURL = "el.nfcURL", vizMode = "el.vizMode"
         static let vizIR = "el.vizIR", sim = "el.simulator", seeded = "el.seeded", xp = "el.wdXP", ach = "el.wdAch"
         static let auto = "el.auto"
+        static let plugins = "el.pluginSources"
     }
 
     public init(services: PlatformServices, storeRoot: URL, defaults: UserDefaults = .standard, seedSamples: Bool = true) {
@@ -272,6 +282,8 @@ public final class AppModel {
         useSimulator = defaults.bool(forKey: K.sim)
         wardrive.xp = defaults.integer(forKey: K.xp)
         wardrive.achievements = (defaults.stringArray(forKey: K.ach) ?? []).compactMap(Achievement.init(rawValue:))
+        pluginSources = (defaults.data(forKey: K.plugins)).flatMap { try? JSONDecoder().decode([PluginSource].self, from: $0) }
+            ?? [PluginSource.bruceOfficial]
 
         if seedSamples && !defaults.bool(forKey: K.seeded) {
             for s in IRDatabase.sampleFiles() where s.location.hasPhoneCopy {
@@ -670,6 +682,7 @@ public final class AppModel {
         case .other(let m):
             if m.type == "findme" { handleFindMeEvent(m) }
             else if m.type == "rfchat" { handleRFChatEvent(m) }
+            else if m.type == "nfcx" { handleNFCXEvent(m) }
             else if m.type == "prompt" { handlePromptEvent(m.fields) }
             else if m.type == "scr.f" { handleScreenPush(m) }
             else if m.type == "scr.d" { handleScreenDelta(m) }

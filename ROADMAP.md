@@ -54,6 +54,8 @@ Design:
 - a patch file against upstream Bruce for one-command install.
 The EmbedLink build pulls the same source, so both friends run identical radio code.
 
+**Status 2026-12-17:** 1–3 and 10 shipped in v0.14.0; 4–9 shipped in v0.15.0 (verify on hardware).
+
 ## 4. RFID › Upgraded NFC/RFID
 
 New entry **Upgraded NFC/RFID** in the RFID menu, containing:

@@ -62,6 +62,9 @@ public final class MockPeripheral: LinkTransport {
     public private(set) var otaImage: Data?
     public private(set) var findingMe = false
     private var ota: (id: Int, size: Int, sha: String, data: Data, next: Int, acked: Int)?
+    /// v0.14 RF Chat simulation: a friend ("Sam") who acks and answers.
+    public private(set) var rfChatOpen = false
+    private var rfChatName = "Me", rfChatKey = "", rfChatMid = 0
 
     public struct SimDevice: Sendable {
         public var mac: String
@@ -287,7 +290,7 @@ public final class MockPeripheral: LinkTransport {
             ok(id, [
                 "fw": "Bruce 1.x+embedlink 0.1 (simulated)", "board": "T-Embed CC1101", "proto": 1,
                 "caps": .array((["ir", "sub", "nfc", "bt", "gps", "fs", "sh", "viz", "hid", "ctrl"]
-                    + (legacyFirmware ? [] : ["radioshare", "wifiscan", "portal", "ota", "findme"])).map { JSONValue.string($0) }),
+                    + (legacyFirmware ? [] : ["radioshare", "wifiscan", "portal", "ota", "findme", "rfchat"])).map { JSONValue.string($0) }),
                 "fs": ["littlefs": [.int(used), .int(4_194_304)], "sd": .null],
             ])
 
@@ -438,6 +441,33 @@ public final class MockPeripheral: LinkTransport {
         case "ota.abort":
             ota = nil
             if id != nil { ok(id) }
+
+        case "rfchat.state":
+            ok(id, ["open": .bool(rfChatOpen), "name": .string(rfChatName), "freq": .double(433.92), "key": .bool(!rfChatKey.isEmpty),
+                    "peers": .array(rfChatOpen ? [["name": "Sam", "rssi": -61]] : [])])
+
+        case "rfchat.cfg":
+            if let n = m.string("name"), !n.isEmpty { rfChatName = n }
+            if let k = m.string("key"), !k.isEmpty { rfChatKey = k }
+            ok(id)
+
+        case "rfchat.open":
+            guard !rfChatKey.isEmpty else { return err(id, "busy", "Set an encryption key first") }
+            rfChatOpen = true
+            emit(Message("rfchat", id: nil, ["ev": "open", "from": .string(rfChatName)]))
+            ok(id)
+            after(1.0, key: "rfchat-peer") { [weak self] in self?.emit(Message("rfchat", id: nil, ["ev": "peer", "from": "Sam", "rssi": -61])) }
+
+        case "rfchat.send":
+            guard rfChatOpen else { return err(id, "closed", "open RF > Chat on the T-Embed") }
+            rfChatMid += 1
+            let mid = rfChatMid, text = m.string("text") ?? ""
+            ok(id, ["mid": .int(mid)])
+            emit(Message("rfchat", id: nil, ["ev": "tx", "mid": .int(mid), "from": .string(rfChatName), "text": .string(text)]))
+            after(0.6, key: "rfchat-ok\(mid)") { [weak self] in self?.emit(Message("rfchat", id: nil, ["ev": "ok", "mid": .int(mid)])) }
+            after(2.0, key: "rfchat-rx\(mid)") { [weak self] in
+                self?.emit(Message("rfchat", id: nil, ["ev": "rx", "from": "Sam", "text": .string("got it: \(text)"), "rssi": -63]))
+            }
 
         case "findme":
             findingMe = m.bool("on") ?? false

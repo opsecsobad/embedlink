@@ -5,7 +5,7 @@ enum HomeRoute: Hashable {
     case settings, findPhone, subGhz, nfc, viz, knob, call, system, files, evilPortal
     case bruce(String), appStore
     case keyboard, payloads, wheel, lockLook, screen
-    case update // v0.14
+    case update, rfChat // v0.14
 }
 
 /// Home tab (emulator `pgHome`).
@@ -65,6 +65,7 @@ struct HomeView: View {
             case .lockLook: LockLookView()
             case .screen: DeviceScreenPage()
             case .update: UpdateView()
+            case .rfChat: RFChatView()
             }
         }
     }
@@ -295,6 +296,10 @@ struct HomeView: View {
             RowDivider()
             findRow
             RowDivider()
+            if model.rfChatSupported {
+                listRow(.rfChat, "RF Chat", model.rfChat.open ? "Open · \(model.rfChat.peers.count) online" : "Text a friend's T-Embed over Sub-GHz", "#bf5af2", "bubble.left.and.bubble.right.fill")
+                RowDivider()
+            }
             updateRow
             RowDivider()
             settingsRow

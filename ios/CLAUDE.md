@@ -52,8 +52,10 @@ The machine is Linux with no Xcode. Route: **GitHub Actions `macos-latest`** in 
 
 - LinuxKit (`opsecsobad/ios-linuxkit`, branch `debian-edition`, iSH-derived, GPL-3.0) is linked as static libs
   (`libish`, `libish_emu`, `libfakefs`, `libiSHApp`, `libarchive`), built by `Agent/scripts/build-linuxkit.sh` in CI.
-  The kernel boots once per process (first Wake up). **No terminal**: PID 1 is `embedlink-init`, which starts
-  `embedlink-agentd` and execs busybox init.
+  The kernel boots once per process (first Wake up). PID 1 is `embedlink-init`, which starts
+  `embedlink-agentd` and execs busybox init. Since v0.14 the Agent page has a **Terminal** (LinuxKit's xterm view,
+  `LKHost.terminalViewController`, launch command `/usr/local/bin/embedlink-console` = live agent logs, Ctrl-C = bash)
+  and a **Log** sheet (`AgentController.logReport()`).
 - `embedlink-agentd` runs Claude Code as **Remote Control** (`claude remote-control --name "T-Embed agent"`, in a
   pty via `script`); the user drives it from the Claude app while EmbedLink stays alive in the background
   (`AppModel.setAgentAwake` → silent-audio keep-alive). Sign-in: `claude auth login` with its stdin on a FIFO; the

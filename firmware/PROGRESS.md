@@ -191,6 +191,21 @@ User request: "make the wifi and ble work without disconnecting it from the phon
 1. Check that the link resumes after Evil Portal (new "link waits for RAM" log says why if not).
 2. Commit on `embedlink-dev`, `test/build.sh --export`, push `dev`; release v0.5.0 when the user asks.
 
+## Session 9 (2026-12-17, local, no hardware attached): v0.14.0
+- **New flash layout** `custom_16Mb_embedlink.csv`: nvs, otadata 0xE000, ota_0 0x10000 (5 MB), ota_1 0x510000 (5 MB),
+  LittleFS 0xA10000 (5.9 MB), coredump. One USB flash of the merged bin is needed (wipes LittleFS + bonds).
+- `el_ota.cpp`: firmware update over the link (`ota.*`, windowed acks + nack, SHA-256, rollback via
+  `verifyRollbackLater()`: confirmed on the phone's hello or after 3 min uptime) and **Find LilyGO** (`findme`:
+  siren at full volume + LED ring, overlay drawn from `menuTick`, knob stops it, volume restored).
+- **RF › Chat** (`src/modules/rf/rfchat/`, standalone, copy in `../rfchat/` with README + patch): CC1101 packet mode,
+  AES-128-CTR + 4-byte HMAC tag, PBKDF2 key, per-fragment ack/resend, presence pings. Everything on the UI thread
+  (CC1101 shares the TFT SPI bus). Phone bridge `el_rfchat.cpp` (`rfchat.*`, cap `rfchat`).
+- `build.sh`: size check against ota_0; also writes `otadata-blank-0xE000.bin` for app-only flashes.
+- Build: SUCCESS, app **4,783,088 B of 5,242,880 (91 %)**.
+- **Verify on hardware:** USB flash of the merged bin → boots ota_0; app Update sends to ota_1 and reboots; a bad
+  image rolls back; findme volume/LEDs/knob stop; RF Chat between two devices (range, acks, keyboard while a
+  message arrives, 433/868/915 antenna switch), RF Chat from the phone.
+
 ## Untested on hardware (check after flashing)
 - Boot, stock menus unchanged, **iPhone** entry before Config; LittleFS formats on first boot after erase.
 - Pairing (encrypted TX subscribe), app hello/cfg/fs.ls, Terminal `sh`.
@@ -222,7 +237,8 @@ None.
 - `src/modules/rf/rf_scan.cpp`, `src/modules/rf/save.cpp` (save prompt), `src/modules/rf/rf_send.cpp` (iPhone source)
 - `src/modules/rfid/PN532.cpp` (save prompt + load source prompt)
 - `src/modules/badusb_ble/ducky_typer.cpp` (iPhone source + materialize), `src/modules/bjs_interpreter/interpreter.cpp` (iPhone source)
-- `custom_16Mb_embedlink.csv` (new file, Bruce root)
+- `custom_16Mb_embedlink.csv` (new file, Bruce root; v0.14: two OTA slots)
+- `src/core/menu_items/RFMenu.cpp` (v0.14: RF › Chat entry before Config, user-approved addition)
 
 ## Build status
 - **Baseline (stock Bruce 2b6ba4d):** firmware.bin 4,577,456 B (98.4 % of stock 0x470000 factory). RAM 129,760 B.

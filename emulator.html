@@ -522,6 +522,7 @@ const TREE=L('Main Menu',[
  L('RF',[X('Scan/copy','rfscan'),RUN('ProtoPirate','Decoding protocols','sigs',{rate:.2}),X('Record RAW','rfscan',{raw:1}),X('Custom SubGhz','fs',{t:'sub'}),
   SPEC('Spectrum','#ffd60a','433.92 MHz'),SPEC('RSSI Spectrum','#ffd60a','300 – 928 MHz'),SPEC('SquareWave Spec','#ffd60a','433.92 MHz'),SPEC('Spectogram','#ffd60a','waterfall'),
   RUN('Listen','AM demod','s'),RUN('Bruteforce','Sending codes','codes',{rate:6}),RUN('Jammer','CC1101 TX','s'),
+  L('Chat',[RUN('Open chat','RF Chat 433.92 MHz · Sam online','msgs ok',{rate:.15}),INFO('Username','Username: Bruce','[keyboard input]'),INFO('Encryption key','Shared key (same on both):','[keyboard input, masked]','Key saved'),PICK('Channel','rfchatfreq',['433.92','433.42','434.42','315.00','868.35','915.00']),BK],{ip:1}), /* v0.14 RF Chat, also from the iPhone (Home › RF Chat) */
   L('Config',[INFO('RF TX Pin','CC1101 GDO0'),INFO('RF RX Pin','CC1101 GDO0'),PICK('RF Module','rfmod',['M5 RF433T/R','CC1101 (SPI)']),PICK('RF Frequency','freq',['315.00','433.92','868.35','915.00']),BK]),MM]),
  L('NRF24',[NOHW('Information','NRF24'),NOHW('Spectrum','NRF24'),NOHW('MouseJack','NRF24'),NOHW('NRF Jammer','NRF24'),MM]),
  L('LoRa',[NOHW('Chat','LoRa'),INFO('Change username','Username: bruce','[keyboard input]'),PICK('Change Frequency','lorafreq',['433','868','915']),MM]),

@@ -439,3 +439,19 @@ release over USB once" (the v0.13 partition table has a single app slot) and hid
 4. **Find LilyGO:** `{"t":"findme","id":N,"on":true|false}` → `ok`. The device plays a siren at full speaker
    volume (not saved), flashes the LED ring red/white and shows "HERE I AM!" over the menu. The knob stops it;
    the device then sends D→P `{"t":"findme","on":false}`. Allowed while the link is restricted (Evil Portal).
+
+### 2026-12-17 · both · RF Chat from the phone (v0.14, backward compatible, cap `rfchat`)
+
+The T-Embed's RF › Chat (CC1101 text chat, module `modules/rf/rfchat`, radio protocol in `rfchat/README.md`) can be
+used from the app. The radio only runs while the chat screen is open on the device (the CC1101 shares the SPI bus
+with the display, so it lives on the UI thread).
+
+| Dir | Message | Reply / meaning |
+|---|---|---|
+| P→D | `{"t":"rfchat.state","id"}` | `ok {open, name, freq, key:bool, peers:[{name,rssi}]}` (the key itself is never sent back) |
+| P→D | `{"t":"rfchat.cfg","id","name"?,"key"?,"freq"?}` | `ok`; empty/missing fields are kept |
+| P→D | `{"t":"rfchat.open","id"}` | opens RF › Chat › Open chat through the menus; `ok` or `err busy` |
+| P→D | `{"t":"rfchat.send","id","text"}` | `ok {mid}` (queued) or `err closed` (chat screen not open) |
+| D→P | `{"t":"rfchat","ev","mid"?,"from"?,"text"?,"rssi"?}` | `ev`: `rx` message received, `tx` own message queued (also when typed on the device), `ok` delivered (acked by the other device), `fail` not acked after ~30 s, `peer` someone online, `open` / `close` |
+
+Older apps ignore the `rfchat` event; older firmware lacks the cap and the app hides RF Chat.

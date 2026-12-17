@@ -1,7 +1,7 @@
 From bc41a64633ed9069cb6389c267c5d49ae223a1ec Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Thu, 17 Dec 2026 22:33:34 +0100
-Subject: [PATCH 37/37] EmbedLink 0.14.0: firmware update over the link (two
+Subject: [PATCH 37/38] EmbedLink 0.14.0: firmware update over the link (two
  app slots, rollback), Find LilyGO
 
 - custom_16Mb_embedlink.csv: otadata + ota_0/ota_1 (5 MB each), LittleFS 5.9 MB

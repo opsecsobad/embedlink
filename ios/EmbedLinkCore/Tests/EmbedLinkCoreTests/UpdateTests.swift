@@ -105,3 +105,29 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(url.scheme, "sidestore")
     }
 }
+
+final class RFChatTests: XCTestCase {
+    @MainActor
+    func testChatRoundTripWithTheSimulatedFriend() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rfc-\(UUID().uuidString)")
+        let defaults = UserDefaults(suiteName: "rfc-\(UUID().uuidString)")!
+        defaults.set(true, forKey: "el.simulator")
+        let model = AppModel(services: NullServices(), storeRoot: dir, defaults: defaults)
+        model.timeScale = 0.01
+        model.connect()
+        await waitUntil(5) { model.isConnected }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertTrue(model.rfChatSupported)
+        await model.configureRFChat(name: "Ali", key: "correct horse", freq: nil)
+        XCTAssertTrue(model.rfChat.keySet)
+        let early = await model.sendRFChat("too early")
+        XCTAssertFalse(early)  // chat not open yet
+        await model.openRFChat()
+        XCTAssertTrue(model.rfChat.open)
+        let sent = await model.sendRFChat("hi from class")
+        XCTAssertTrue(sent)
+        await waitUntil(5) { model.rfChat.messages.contains { $0.mine && $0.status == RFChatMessage.Status.delivered } }
+        await waitUntil(8) { model.rfChat.messages.contains { !$0.mine && $0.from == "Sam" } }
+        XCTAssertEqual(model.rfChat.messages.filter { $0.mine }.count, 1)  // tx event + ok reply didn't double it
+    }
+}

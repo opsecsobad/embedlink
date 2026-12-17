@@ -1,7 +1,7 @@
 From 61fff4cdb3905c77f2f6efc8f9be53131bc5aad1 Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Sun, 13 Dec 2026 04:33:51 +0100
-Subject: [PATCH 35/37] EmbedLink 0.13.3: USB port ownership (USB.begin claim,
+Subject: [PATCH 35/38] EmbedLink 0.13.3: USB port ownership (USB.begin claim,
  clean host stop, reboot into cable), pushed screen over the cable
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

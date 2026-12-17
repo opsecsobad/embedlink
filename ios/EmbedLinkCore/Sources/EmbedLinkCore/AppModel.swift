@@ -128,6 +128,8 @@ public final class AppModel {
     public var appVersion: SemVer?
     /// v0.14 Find LilyGO: the T-Embed is ringing.
     public internal(set) var findingDevice = false
+    /// v0.14 RF Chat (history lives here while the app runs).
+    public internal(set) var rfChat = RFChatState()
     public internal(set) var activity: [ActivityItem] = []
     public internal(set) var linkLog: [LogLine] = []
     public internal(set) var mock: MockPeripheral?
@@ -667,6 +669,7 @@ public final class AppModel {
             }
         case .other(let m):
             if m.type == "findme" { handleFindMeEvent(m) }
+            else if m.type == "rfchat" { handleRFChatEvent(m) }
             else if m.type == "prompt" { handlePromptEvent(m.fields) }
             else if m.type == "scr.f" { handleScreenPush(m) }
             else if m.type == "scr.d" { handleScreenDelta(m) }

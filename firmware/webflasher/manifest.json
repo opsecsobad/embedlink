@@ -1,6 +1,6 @@
 {
   "name": "Bruce + EmbedLink (T-Embed CC1101)",
-  "version": "1.17-19-g62bb4d78+embedlink-62bb4d78",
+  "version": "1.17-37-gbc41a646+embedlink-bc41a646",
   "new_install_prompt_erase": true,
   "builds": [
     {
@@ -8,6 +8,7 @@
       "parts": [
         { "path": "firmware/bootloader.bin", "offset": 0 },
         { "path": "firmware/partitions.bin", "offset": 32768 },
+        { "path": "firmware/otadata-blank-0xE000.bin", "offset": 57344 },
         { "path": "firmware/Bruce-EmbedLink-lilygo-t-embed-cc1101-app-0x10000.bin", "offset": 65536 }
       ]
     }

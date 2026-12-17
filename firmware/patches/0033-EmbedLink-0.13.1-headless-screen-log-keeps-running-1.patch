@@ -1,7 +1,7 @@
 From de72f138121738e9256e3e065abeb0f597147863 Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Sun, 13 Dec 2026 03:07:18 +0100
-Subject: [PATCH 33/37] EmbedLink 0.13.1: headless screen log keeps running,
+Subject: [PATCH 33/38] EmbedLink 0.13.1: headless screen log keeps running,
  192-entry log, Bruce keyboard prompts answered on the iPhone
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

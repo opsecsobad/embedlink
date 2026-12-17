@@ -1,0 +1,20 @@
+diff --git a/src/core/menu_items/RFMenu.cpp b/src/core/menu_items/RFMenu.cpp
+index 5812d0d6..202eaa40 100644
+--- a/src/core/menu_items/RFMenu.cpp
++++ b/src/core/menu_items/RFMenu.cpp
+@@ -12,6 +12,7 @@
+ #include "modules/rf/rf_utils.h"
+ #include "modules/rf/rf_waterfall.h"
+ #include "modules/rf/rf_protopirate.h"
++#include "modules/rf/rfchat/rfchat.h" // EmbedLink: RF Chat (standalone module, see rfchat/README.md)
+ 
+ void RFMenu::optionsMenu() {
+     options = {
+@@ -31,6 +32,7 @@ void RFMenu::optionsMenu() {
+ #endif
+         {"Bruteforce",      rf_bruteforce             }, // dev_eclipse
+         {"Jammer",          [=]() { RFJammer(true); } },
++        {"Chat",            rfChatMenu                }, // EmbedLink: RF Chat between two devices
+ #endif
+         {"Config",          [this]() { configMenu(); }},
+     };

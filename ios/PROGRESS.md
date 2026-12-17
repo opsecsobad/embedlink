@@ -44,6 +44,14 @@ _Last update: stopped on SAVE_AND_STOP. All work is committed. Resume at "Exact 
   warnings expected). `AppModel.linkMedium`, Home shows "Connected · USB cable".
 - **Unverified:** not compiled with Xcode yet (CI), not tested with the device.
 
+## Done (2026-12-17, v0.14.0)
+- Update page (`UpdateView`, `AppModel+Updates`, `Updates.swift`, `SHA256.swift`): newest GitHub release, firmware
+  over the link (`DeviceLink.sendFirmware`, go-back-N), wait for the device to come back on the new version, then
+  SideStore install link for the app.
+- Find T-Embed row (`findme`), RF Chat (`RFChatView`, `AppModel+RFChat`, mock friend "Sam" in `MockPeripheral`).
+- Agent Terminal + Log sheet (LKHost terminal VC with `embedlink-console`); overlay manifest 102.
+- Core tests: 145 pass on Linux. **Unverified:** app build (CI), everything on the iPhone.
+
 ## In progress
 - Nothing half-written.
 

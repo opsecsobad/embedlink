@@ -1,7 +1,7 @@
 From a2e66c73d47399acc92fbf53516e44b80f5be63d Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Sun, 13 Dec 2026 02:24:19 +0100
-Subject: [PATCH 32/37] EmbedLink 0.13.0: antenna mode over the cable (headless
+Subject: [PATCH 32/38] EmbedLink 0.13.0: antenna mode over the cable (headless
  Bruce + pixel scene, screen handed back on unplug), scr.text, portal keeps
  the cable link
 

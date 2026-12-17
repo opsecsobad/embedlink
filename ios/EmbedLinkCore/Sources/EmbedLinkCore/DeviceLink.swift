@@ -74,7 +74,7 @@ public final class DeviceLink {
     static let knownEvents: Set<String> = [
         "status", "cap", "adv", "rssi", "alarm", "leash", "fakecall", "viz", "gps.want", "wd.net", "wd.state",
         "portal.cred", "portal.state", "link.limited", "cfg",
-        "bt.track.stop", "viz.f", "prompt", "scr.f", "scr.d", "findme",
+        "bt.track.stop", "viz.f", "prompt", "scr.f", "scr.d", "findme", "rfchat",
     ]
 
     private final class Pending {

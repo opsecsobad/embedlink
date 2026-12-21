@@ -1,7 +1,7 @@
 From 0cd08f934f75aab3b378ffd220f18feda8a0dd57 Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Thu, 17 Dec 2026 23:26:12 +0100
-Subject: [PATCH 39/39] EmbedLink 0.15.0: Upgraded NFC/RFID, NFC business card,
+Subject: [PATCH 39/40] EmbedLink 0.15.0: Upgraded NFC/RFID, NFC business card,
  USB Drop, themes
 
 - el_nfcx.cpp: RFID > Upgraded NFC/RFID: Card analyzer (14443A/B, FeliCa, Jewel, type + advice), Flipper-style

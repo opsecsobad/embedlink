@@ -1,7 +1,7 @@
 From ef006aad372547c4bd45b35cc7c792e081fc8952 Mon Sep 17 00:00:00 2001
 From: EmbedLink <embedlink@localhost>
 Date: Sun, 13 Dec 2026 04:53:14 +0100
-Subject: [PATCH 36/39] EmbedLink 0.13.4: delta screen push (scr.d) over cable
+Subject: [PATCH 36/40] EmbedLink 0.13.4: delta screen push (scr.d) over cable
  and Bluetooth, adaptive frame rate
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

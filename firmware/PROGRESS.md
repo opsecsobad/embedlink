@@ -447,3 +447,65 @@ Done (on `embedlink-dev`, then promoted to `embedlink` for the v0.11.0 release):
 - Touched upstream files added: `include/tftLogger.h` (192 entries), `src/core/tftLogger/tftLogger.cpp` (re-arm
   logging + cursor while sleeping), `src/core/mykeyboard.cpp` (keyboard hook), `src/core/display.cpp` (redraw hook),
   board ini (`--wrap=_ZN6ESPUSB5beginEv`).
+
+## Session 16 (2026-12-21, local, hardware): v0.15.0 flashed
+
+- Full `erase-flash` + `write-flash 0x0` of the merged v0.15.0 image (fork `0cd08f93`, sha256 `09b52c73…`), hash
+  verified. First time the two-slot layout (v0.14+) is on the device.
+- Checked over serial: boots from flash without a crash; first boot formats the blank LittleFS (one "Corrupted dir
+  pair" / "mount failed" error is expected), later boots mount it; mkdir / list / rmdir OK; link advertises.
+- The iPhone connected and dropped in a loop (reason 0x213) on the first boot. Probably its old bond: Forget the
+  T-Embed on the iPhone and pair again. Not confirmed yet.
+- **Flashing gotcha:** after knob + reset (forced download mode), esptool's normal reset leaves the chip in
+  "waiting for download". Boot it with `esptool.py ... --after watchdog-reset read-mac`, or tap reset.
+- Stock Bruce's serial `storage free littlefs` prints garbage sizes (same number three times); file is unmodified
+  upstream code.
+- **Still to verify on hardware:** everything listed under Sessions 9 and 9b (Bluetooth update, Find T-Embed, RF Chat,
+  NFC analyzer / card, USB Drop, themes, boot screen).
+
+## Session 17 (2026-12-21/22, local, hardware): v0.16.0 EmbedLink look on the panel + optimization pass
+
+**Look** (`el_canvas.h` drawing code without Arduino, `el_ui.cpp` glue, `el_font.h` Pixelify Sans, `el_icons.h`)
+- Frames are composed in PSRAM (2 x 109 KB) and pushed whole: tile main menu (Carousel), rows with icons (List), lists,
+  status bar, messages, progress, 1 s boot splash. Pixel look + landscape only; Grid and the stock look are Bruce's.
+- `tools/ui_preview.cpp` renders every screen on a PC from the same code. Look at those images before flashing.
+- The phone mirror reads Bruce's draw log, not pixels, so each finished frame also logs a few rects and strings with
+  the panel muted (`tft.getSleepMode()` is new in `tftLogger.h`). The log stays paused after a bare `fillScreen()`, so
+  `LogArm` re-arms it first; without that the mirror went blank after leaving a submenu.
+- One-time switch: `uiRev` in `/embedlink.json` moves existing pixel-look installs from List to Carousel once.
+
+**Optimization**
+- `heap_caps_malloc_extmem_enable(1024)` right after `psramInit()`: plain mallocs above 1 KB go to PSRAM. 256 B gave
+  1 KB more free RAM but doubled file times (LittleFS's 512 B caches moved too).
+- Static buffers out of internal RAM: NetCut device table, RF stream allocation table, OTA chunk buffer.
+- SD: after one failed full mount, later tries first send CMD0 (~2 ms). `ToggleSDCard()` always does the full try. No
+  SD card here, so **finding a real card after a failed first try is untested**.
+- Link: 15 ms interval is requested after encryption instead of inside `onConnect` (collided with iOS, status 554).
+- Bug fixed: serial `display dump` needed >= 12 KB of an 8 KB stack since the log grew to 192 entries.
+- `flto_prep.py`: link-time optimization on up to 3 cores (build 6:44 -> 4:48).
+- Radios checked, nothing to gain in software: CC1101 at max power with the right antenna path per band, Wi-Fi at the
+  20 dBm default. BLE left at 9 dBm.
+
+| | v0.15.0 | v0.16.0 |
+|---|---|---|
+| Reset to main menu | 8.59 s | 2.68 s |
+| Free internal RAM at the main menu | 59,767 B | 70,091 B |
+| Largest internal block | 29,684 B | 31,732 B |
+| Saving a setting (no SD card) | 681 ms | 61 ms |
+| Listing / copying files | 23 to 79 ms / ~120 to 140 ms | same (drifts with LittleFS's journal, not with the build) |
+| Main menu slide | (redrawn in place) | ~52 fps (6 frames in 115 ms) |
+| App size | 4,823,440 B | 4,838,528 B (92 % of the slot) |
+
+**New hooks in upstream files:** `include/tftLogger.h`, `src/main.cpp`, `src/core/display.cpp` (displayRedStripe,
+loopOptions, progressHandler, drawStatusBar), `src/core/main_menu.cpp`, `src/core/sd_functions.cpp`,
+`src/core/serial_commands/util_commands.cpp`, `src/modules/wifi/netcut.cpp`,
+`src/modules/rf/protocols/rf_stream_memory.c`.
+
+**Test notes:** serial `storage md5` / `read` on a file over 4 KB shows "File is too big" on the screen and waits for a
+knob press, so the console looks dead until then (stock Bruce). Don't mistake it for a hang. `serialDevice->printf` over
+USB prints garbage numbers (`storage free`, `display dump`): `USBSerial::vprintf` passes its `va_list` to `printf`. Stock
+bug, left alone; the phone link has its own class.
+
+**Verified on the T-Embed:** boots clean, 11 submenus open and close, error box, mirror log of main menu / list / box,
+laptop pairing (encrypted after 0.75 s, 15 ms interval granted on the first request). **Not verified:** how it looks to
+the eye on the panel, knob feel, the iPhone link and its live screen, themes, Bluetooth update, a real SD card.

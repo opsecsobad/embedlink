@@ -288,3 +288,9 @@ version in System Monitor.
   (`scr.sub` / `scr.f`), decoding + drawing off the main thread, text lines from the same log
   (`ScreenMirror.textLines`), screen panels ref-counted (`watchScreen`), faster `LineFramer`, 128 KB incoming lines,
   quiet polling requests. 135 core tests pass. **Untested on the iPhone.**
+
+## v0.16 (2026-12-22)
+
+- `BLETransport`: `CBError.peerRemovedPairingInformation`, or encryption refused three times in a row, now shows "Forget
+  This Device" steps on Home (`.unavailable`, multi-line) and retries every 6 s, so it connects by itself afterwards.
+  A single declined pairing prompt still just retries. **Untested on the iPhone.**

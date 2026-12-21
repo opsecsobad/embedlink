@@ -31,6 +31,13 @@ final class BLETransport: NSObject, LinkTransport {
     private var wanted = false
     private var queue = WritePacker()
     private var rssiTimer: Timer?
+    /// The T-Embed no longer knows this iPhone (its flash was erased): iOS keeps the old pairing and refuses to talk
+    /// until the user removes it in Settings. Retried slowly, so the app connects by itself once that is done.
+    private var stalePairing = false
+    /// Encryption refused this many times in a row. Once is just a declined pairing prompt; again and again looks
+    /// like an old pairing that iOS did not name as such.
+    private var refusals = 0
+    private var retryTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -49,6 +56,9 @@ final class BLETransport: NSObject, LinkTransport {
 
     func stop() {
         wanted = false
+        stalePairing = false
+        refusals = 0
+        retryTask?.cancel()
         central.stopScan()
         stopRSSI()
         if let p = peripheral { central.cancelPeripheralConnection(p) }
@@ -101,7 +111,7 @@ final class BLETransport: NSObject, LinkTransport {
     private func connect(_ p: CBPeripheral) {
         peripheral = p
         p.delegate = self
-        state = .connecting
+        if !stalePairing { state = .connecting }
         central.connect(p, options: nil)
     }
 
@@ -121,12 +131,38 @@ final class BLETransport: NSObject, LinkTransport {
         linkRSSI = nil
     }
 
+    /// Looks for the T-Embed again without hiding the "Forget This Device" message.
+    private func retryAfterForget() {
+        guard peripheral == nil else { return }
+        central.scanForPeripherals(withServices: [serviceUUID], options: nil)
+    }
+
+    private func noteFailure(_ error: Error?) {
+        if let e = error as? CBError, e.code == .peerRemovedPairingInformation { stalePairing = true }
+        if let e = error as? CBATTError, e.code == .insufficientEncryption || e.code == .insufficientAuthentication {
+            refusals += 1
+            if refusals >= 3 { stalePairing = true }
+        }
+    }
+
     private func linkLost() {
         rx = nil
         tx = nil
         queue.removeAll()
         stopRSSI()
-        if wanted, let p = peripheral {
+        if wanted, stalePairing {
+            let name = peripheral?.name ?? "the T-Embed"
+            state = .unavailable("Bluetooth pairing doesn’t match any more (this happens after the T-Embed is erased). In "
+                + "Settings › Bluetooth, tap ⓘ next to “\(name)” › Forget This Device, then come back here.")
+            peripheral = nil
+            central.stopScan()
+            retryTask?.cancel()
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                guard !Task.isCancelled, let self, self.wanted, self.central.state == .poweredOn else { return }
+                self.retryAfterForget()
+            }
+        } else if wanted, let p = peripheral {
             state = .connecting
             central.connect(p, options: nil)  // reconnects when back in range
             central.scanForPeripherals(withServices: [serviceUUID], options: nil)
@@ -182,7 +218,10 @@ extension BLETransport: CBCentralManagerDelegate {
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        MainActor.assumeIsolated { linkLost() }
+        MainActor.assumeIsolated {
+            noteFailure(error)
+            linkLost()
+        }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
@@ -190,6 +229,7 @@ extension BLETransport: CBCentralManagerDelegate {
             guard self.peripheral == nil || self.peripheral?.identifier == peripheral.identifier else { return }
             if let e = error as? CBError { lastDropReason = "\(e.localizedDescription) [\(e.code.rawValue)]" }
             else { lastDropReason = error?.localizedDescription }
+            noteFailure(error)
             linkLost()
         }
     }
@@ -228,9 +268,12 @@ extension BLETransport: CBPeripheralDelegate {
             guard characteristic.uuid == txUUID else { return }
             if error != nil || !characteristic.isNotifying {
                 // Pairing declined or failed: drop and retry later.
+                noteFailure(error)
                 central.cancelPeripheralConnection(peripheral)
                 return
             }
+            stalePairing = false
+            refusals = 0
             startRSSI()
             peripheral.readRSSI()
             state = .ready

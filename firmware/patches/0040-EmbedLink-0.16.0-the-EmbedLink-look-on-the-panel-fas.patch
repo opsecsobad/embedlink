@@ -1,0 +1,1406 @@
+From 2b3ef0ee7484038ea2f8b46f4093632826c74382 Mon Sep 17 00:00:00 2001
+From: EmbedLink <embedlink@localhost>
+Date: Tue, 22 Dec 2026 00:37:44 +0100
+Subject: [PATCH 40/40] EmbedLink 0.16.0: the EmbedLink look on the panel,
+ faster boot and saves, more free RAM
+
+- el_canvas/el_ui/el_font/el_icons: whole frames composed in PSRAM (tile main menu, lists, status bar, messages,
+  progress, 1 s splash); pixel look only, the stock look is untouched
+- mallocs above 1 KB go to PSRAM; NetCut, RF stream and OTA buffers out of internal RAM
+- SD: quick CMD0 probe after a failed mount, so settings saves no longer wait 0.6 s without a card
+- link: 15 ms interval requested after encryption
+- fix: serial "display dump" overflowed the console task's stack; mirror log re-armed before each frame
+- LTO link on up to 3 cores
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ flto_prep.py                                |   5 +
+ include/tftLogger.h                         |   1 +
+ src/core/display.cpp                        |  13 +-
+ src/core/main_menu.cpp                      |   5 +
+ src/core/sd_functions.cpp                   |  40 ++
+ src/core/serial_commands/util_commands.cpp  |   8 +
+ src/main.cpp                                |   3 +-
+ src/modules/iphone/el_canvas.h              | 405 ++++++++++++++++++++
+ src/modules/iphone/el_font.h                | 102 +++++
+ src/modules/iphone/el_icons.h               |  27 ++
+ src/modules/iphone/el_internal.h            |   4 +
+ src/modules/iphone/el_link.cpp              |  18 +-
+ src/modules/iphone/el_look.cpp              |  10 +-
+ src/modules/iphone/el_mem.cpp               |   8 +
+ src/modules/iphone/el_ota.cpp               |   5 +-
+ src/modules/iphone/el_ui.cpp                | 305 +++++++++++++++
+ src/modules/iphone/embedlink.h              |  14 +-
+ src/modules/iphone/embedlink_hooks.h        |  20 +
+ src/modules/rf/protocols/rf_stream_memory.c |   9 +
+ src/modules/wifi/netcut.cpp                 |   4 +
+ 20 files changed, 994 insertions(+), 12 deletions(-)
+ create mode 100644 src/modules/iphone/el_canvas.h
+ create mode 100644 src/modules/iphone/el_font.h
+ create mode 100644 src/modules/iphone/el_icons.h
+ create mode 100644 src/modules/iphone/el_ui.cpp
+
+diff --git a/flto_prep.py b/flto_prep.py
+index f8f89895..72c73e23 100644
+--- a/flto_prep.py
++++ b/flto_prep.py
+@@ -8,3 +8,8 @@ Import("env")
+ flags = env.get("LINKFLAGS", [])
+ if "-fno-lto" in flags:
+     env.Replace(LINKFLAGS=[f for f in flags if f != "-fno-lto"])
++
++# EmbedLink: link-time optimization ran on one core (~3 min). Same code, up to 3 jobs (each needs a few 100 MB).
++import os
++
++env.Append(LINKFLAGS=["-flto=%d" % max(1, min(3, os.cpu_count() or 1))])
+diff --git a/include/tftLogger.h b/include/tftLogger.h
+index 561211b3..b5e267a3 100644
+--- a/include/tftLogger.h
++++ b/include/tftLogger.h
+@@ -79,6 +79,7 @@ public:
+     // Commands wont be passed to the display if isSleeping==true
+     // display will still be logged, in order to keep WebUI Navigator working
+     void inline setSleepMode(bool mode) { isSleeping = mode; }
++    bool inline getSleepMode() const { return isSleeping; } // EmbedLink
+ 
+     void getBinLog(uint8_t *outBuffer, size_t &outSize);
+     bool removeLogEntriesInsideRect(int rx, int ry, int rw, int rh);
+diff --git a/src/core/display.cpp b/src/core/display.cpp
+index 02ac6a99..ac0e8f50 100644
+--- a/src/core/display.cpp
++++ b/src/core/display.cpp
+@@ -200,6 +200,7 @@ void displayRedStripe(const String &text, uint16_t fgcolor, uint16_t bgcolor) {
+ 
+     int size;
+     if (fgcolor == bgcolor && fgcolor == TFT_WHITE) fgcolor = TFT_BLACK;
++    if (EMBEDLINK_UI_MESSAGE(text, bgcolor)) return; // EmbedLink: pixel look
+ 
+     // Calculate max chars per line based on font size
+     int maxCharsFM = (tftWidth - 2 * BORDER_PAD_X) / (LW * FM);
+@@ -592,7 +593,8 @@ int loopOptions(
+     int devModeCounter = 0;
+     static unsigned long _clock_bat_timer = millis();
+     if (options.size() > MAX_MENU_SIZE) { menuSize = MAX_MENU_SIZE; }
+-    if (index > 0 && !compact) {
++    const bool elUi = EMBEDLINK_UI_BEGIN() && !compact; // EmbedLink: pixel look draws whole frames, nothing to clear
++    if (index > 0 && !compact && !elUi) {
+         if (border)
+             tft.fillRoundRect(
+                 tftWidth * 0.10,
+@@ -623,7 +625,7 @@ int loopOptions(
+     const int escX = tftWidth - BORDER_OFFSET_FROM_SCREEN_EDGE - 2 - escW;
+     const int escY = BORDER_OFFSET_FROM_SCREEN_EDGE + 2;
+ #endif
+-    if (!compact) drawMainBorder();
++    if (!compact && (!elUi || (menuType == MENU_TYPE_MAIN && mainMenuGridColumns))) drawMainBorder();
+     while (1) {
+         EMBEDLINK_MENU_TICK(options, menuType, subText, index); // EmbedLink: "a menu is on screen" heartbeat for the phone remote
+         // Check for shutdown before drawing menu to avoid drawing a black bar on the screen
+@@ -655,7 +657,9 @@ int loopOptions(
+             if (options[index].hover)
+                 renderedByLambda = options[index].hover(options[index].hoverPointer, true);
+ 
+-            if (!renderedByLambda) {
++            if (!renderedByLambda && EMBEDLINK_UI_MENU(index, options, subText, firstRender, compact)) {
++                coord.size = 0xFFFF; // EmbedLink: it scrolls long names itself
++            } else if (!renderedByLambda) {
+                 if (menuType == MENU_TYPE_SUBMENU) drawSubmenu(index, options, subText);
+                 else
+                     coord = drawOptions(
+@@ -761,6 +765,7 @@ int loopOptions(
+             }
+         }
+ 
++        EMBEDLINK_UI_TICK(options, index); // EmbedLink: pixel look
+         if (menuType == MENU_TYPE_REGULAR) {
+             String txt = options[index].label;
+             displayScrollingText(txt, coord, true);
+@@ -922,6 +927,7 @@ int loopOptions(
+ ** Dependencia: prog_handler =>>    0 - Flash, 1 - LittleFS
+ ***************************************************************************************/
+ void progressHandler(int progress, size_t total, const String &message) {
++    if (EMBEDLINK_UI_PROGRESS(progress, total, message)) return; // EmbedLink: pixel look
+     int barHeight = LH * FP + 5;
+     int barY = tftHeight - barHeight - BORDER_PAD_Y;
+     int barWidth = map(progress, 0, total, 0, tftWidth - 4 * BORDER_PAD_X);
+@@ -1283,6 +1289,7 @@ void drawSubmenu(int index, std::vector<Option> &options, const char *title) {
+ }
+ 
+ void drawStatusBar() {
++    if (EMBEDLINK_UI_STATUS()) return; // EmbedLink: pixel look
+     uint8_t bat = getBattery();
+     if (bat > 0) drawBatteryStatus(bat);
+ 
+diff --git a/src/core/main_menu.cpp b/src/core/main_menu.cpp
+index 6322c19a..724356d6 100644
+--- a/src/core/main_menu.cpp
++++ b/src/core/main_menu.cpp
+@@ -78,6 +78,11 @@ void MainMenu::begin(void) {
+             EMBEDLINK_MAIN_LIST(mainMenu.gridIndexOf(static_cast<MenuItemInterface *>(menuItem)));
+             return true;
+         };
++    } else if (bruceConfig.mainMenuStyle == MAIN_MENU_CAROUSEL && EMBEDLINK_UI_ON()) { // EmbedLink: tile
++        renderItem = [](void *menuItem, bool shouldRender) {
++            if (!shouldRender) return false;
++            return EL::uiMainMenu(mainMenu.gridIndexOf(static_cast<MenuItemInterface *>(menuItem)));
++        };
+     }
+ #endif
+     if (gridStyle) {
+diff --git a/src/core/sd_functions.cpp b/src/core/sd_functions.cpp
+index 054b6298..8cf65e22 100644
+--- a/src/core/sd_functions.cpp
++++ b/src/core/sd_functions.cpp
+@@ -44,6 +44,30 @@ void closeLittleFS() {
+     Serial.println("LittleFS Unmounted...");
+ }
+ 
++#if defined(EMBEDLINK) && !defined(USE_SD_MMC)
++// EmbedLink: without a card SD.begin() blocks for ~0.6 s, and every settings save tries it. Once it has failed, ask
++// the slot first: any card answers CMD0 with 0x01 within a few bytes, an empty slot takes ~2 ms to rule out.
++static bool s_sdSlotEmpty = false;
++static bool sdCardAnswers(SPIClass &bus, int cs) {
++    static const uint8_t cmd0[6] = {0x40, 0, 0, 0, 0, 0x95};
++    bool found = false;
++    pinMode(cs, OUTPUT);
++    digitalWrite(cs, HIGH);
++    bus.beginTransaction(SPISettings(400000, MSBFIRST, SPI_MODE0));
++    for (int t = 0; t < 3 && !found; t++) {
++        for (int i = 0; i < 12; i++) bus.transfer(0xFF); // >= 74 clocks with CS high
++        digitalWrite(cs, LOW);
++        bus.transfer(0xFF);
++        for (uint8_t b : cmd0) bus.transfer(b);
++        for (int i = 0; i < 10 && !found; i++) found = bus.transfer(0xFF) == 0x01;
++        digitalWrite(cs, HIGH);
++        bus.transfer(0xFF);
++    }
++    bus.endTransaction();
++    return found;
++}
++#endif
++
+ /***************************************************************************************
+ ** Function name: setupSdCard
+ ** Description:   Start SD Card
+@@ -74,6 +98,13 @@ bool setupSdCard(uint8_t maxFiles) {
+         SPIClass *bus = acquireSPIBus(
+             bruceConfigPins.SDCARD_bus.sck, bruceConfigPins.SDCARD_bus.miso, bruceConfigPins.SDCARD_bus.mosi
+         );
++#ifdef EMBEDLINK
++        if (s_sdSlotEmpty && bus != nullptr && bus != &sdcardSPI &&
++            !sdCardAnswers(*bus, bruceConfigPins.SDCARD_bus.cs)) {
++            sdcardMounted = false;
++            return false;
++        }
++#endif
+         if (bus != nullptr && bus != &sdcardSPI) {
+             Serial.println("SDCard in the same Bus as TFT, using TFT SPI instance");
+             if (!SD.begin(bruceConfigPins.SDCARD_bus.cs, *bus, 4000000UL, "/sd", maxFiles)) {
+@@ -115,8 +146,14 @@ bool setupSdCard(uint8_t maxFiles) {
+             bruceConfigPins.SDCARD_bus.cs
+         );
+         sdcardMounted = false;
++#if defined(EMBEDLINK) && !defined(USE_SD_MMC)
++        s_sdSlotEmpty = true; // EmbedLink: probe before the next try
++#endif
+         return false;
+     } else {
++#if defined(EMBEDLINK) && !defined(USE_SD_MMC)
++        s_sdSlotEmpty = false;
++#endif
+         Serial.println("SDCARD mounted successfully");
+         sdcardMounted = true;
+         return true;
+@@ -143,6 +180,9 @@ bool ToggleSDCard() {
+         sdcardMounted = false;
+         return false;
+     } else {
++#if defined(EMBEDLINK) && !defined(USE_SD_MMC)
++        s_sdSlotEmpty = false; // EmbedLink: asked for by hand, so do the full try
++#endif
+         sdcardMounted = setupSdCard();
+         return sdcardMounted;
+     }
+diff --git a/src/core/serial_commands/util_commands.cpp b/src/core/serial_commands/util_commands.cpp
+index a5ba447b..a642f5a4 100644
+--- a/src/core/serial_commands/util_commands.cpp
++++ b/src/core/serial_commands/util_commands.cpp
+@@ -329,7 +329,12 @@ uint32_t displayCallback(cmd *c) {
+         if (tft.getLogging()) serialDevice->println("Display: Logging tft is ACTIVATED");
+         else serialDevice->println("Display: Logging tft is DEACTIVATED");
+     } else if (opt == "dump") {
++#ifdef EMBEDLINK // EmbedLink: our log has 192 entries, too big for this task's 8 KB stack
++        uint8_t *binData = (uint8_t *)ps_malloc(MAX_LOG_ENTRIES * MAX_LOG_SIZE);
++        if (!binData) return false;
++#else
+         uint8_t binData[MAX_LOG_ENTRIES * MAX_LOG_SIZE];
++#endif
+         size_t binSize = 0;
+         tft.getBinLog(binData, binSize);
+ 
+@@ -340,6 +345,9 @@ uint32_t displayCallback(cmd *c) {
+             serialDevice->printf("%02X ", binData[i]);
+         }
+         serialDevice->println("\n[End of Dump]");
++#ifdef EMBEDLINK
++        free(binData);
++#endif
+     } else if (opt == "info") {
+         serialDevice->println(
+             TFT_WIDTH + String("x") + TFT_HEIGHT + String("x") + bruceConfigPins.rotation
+diff --git a/src/main.cpp b/src/main.cpp
+index 14057720..1878168f 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -463,6 +463,7 @@ void setup() {
+     log_d("Total heap: %d", ESP.getHeapSize());
+     log_d("Free heap: %d", ESP.getFreeHeap());
+     bool psramStarted = psramInit();
++    EMBEDLINK_TUNE_MEMORY(); // EmbedLink: keep internal RAM for the radios
+     // Printed unconditionally (boards force CORE_DEBUG_LEVEL=1, so log_d is invisible).
+     // If PSRAM fails to init, a PSRAM board effectively becomes a no-PSRAM board and
+     // Wi-Fi + BLE cannot coexist. This one boot line makes that failure mode observable.
+@@ -548,7 +549,7 @@ void setup() {
+ #if !defined(USE_DUMMY_TFT)
+     bruceConfig.openThemeFile(bruceConfig.themeFS(), bruceConfig.themePath, false);
+     if (!bruceConfig.instantBoot) {
+-        boot_screen_anim();
++        if (!EMBEDLINK_UI_SPLASH()) boot_screen_anim(); // EmbedLink: 1 s splash in the pixel look
+         startup_sound();
+     }
+     if (bruceConfig.wifiAtStartup) {
+diff --git a/src/modules/iphone/el_canvas.h b/src/modules/iphone/el_canvas.h
+new file mode 100644
+index 00000000..fa9d8552
+--- /dev/null
++++ b/src/modules/iphone/el_canvas.h
+@@ -0,0 +1,405 @@
++// EmbedLink v0.16: the EmbedLink look as plain drawing code on a 320 x 170 RGB565 buffer. No Arduino in here, so
++// the same file also compiles on a PC (firmware/tools/ui_preview.cpp renders every screen to an image).
++// The design is emulator.html's "EmbedLink" UI theme. Glue to Bruce and the panel: el_ui.cpp.
++#pragma once
++#include "el_font.h"
++#include "el_icons.h"
++#include <math.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++namespace ELC {
++static const int W = 320, H = 170;
++static const int BAR_H = 23;            // status bar incl. its 2 px line
++static const int LIST_TOP = BAR_H + 2;  // first row of a list
++
++struct Pal {
++    uint16_t night, dusk, ember, cream, mint, rose, haze, ink, shell, edge, phone;
++};
++
++// What the phone's live mirror gets instead of pixels: a handful of rectangles and strings.
++struct Sink {
++    void (*rect)(int x, int y, int w, int h, uint16_t c);
++    void (*text)(const char *s, int x, int y, int size, uint16_t fg, uint16_t bg);
++};
++
++struct Status {
++    const char *title = "";
++    const char *clock = "";
++    int battery = 0; // 0 = unknown
++    bool charging = false, phone = false, wifi = false, sd = false, gps = false;
++};
++
++struct Item {
++    const char *label = "";
++    uint16_t color = 0; // 0 = default
++    bool enabled = true, current = false;
++};
++typedef void (*ItemFn)(void *ctx, int i, Item &out);
++
++static inline uint16_t mix(uint16_t a, uint16_t b, int pctB) {
++    int r = ((a >> 11) * (100 - pctB) + (b >> 11) * pctB) / 100;
++    int g = (((a >> 5) & 63) * (100 - pctB) + ((b >> 5) & 63) * pctB) / 100;
++    int l = ((a & 31) * (100 - pctB) + (b & 31) * pctB) / 100;
++    return (r << 11) | (g << 5) | l;
++}
++
++class Canvas {
++public:
++    uint16_t *px = nullptr, *bg = nullptr;
++    Pal p = {};
++    const Sink *log = nullptr;
++
++    void clip(int x0 = 0, int y0 = 0, int x1 = W, int y1 = H) {
++        cx0 = x0 < 0 ? 0 : x0, cy0 = y0 < 0 ? 0 : y0, cx1 = x1 > W ? W : x1, cy1 = y1 > H ? H : y1;
++    }
++
++    // Night gradient, an ember glow in the lower right corner and faint scanlines, dithered to RGB565.
++    void makeBackground() {
++        static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
++        float n[3], e[3];
++        split(p.night, n);
++        split(p.ember, e);
++        bool light = n[0] + n[1] + n[2] > 380;
++        for (int y = 0; y < H; y++) {
++            float t = (float)y / H, k = light ? 1.0f - 0.05f * t : (t < 0.45f ? 1.12f - 0.27f * t : 1.0f - 0.42f * (t - 0.45f));
++            if (y & 1) k *= light ? 0.985f : 0.90f;
++            for (int x = 0; x < W; x++) {
++                float dx = (x - 0.82f * W) / 150.0f, dy = (y - 1.08f * H) / 78.0f;
++                float g = 1.0f - sqrtf(dx * dx + dy * dy);
++                g = g > 0 ? g * 0.30f : 0;
++                float d = (bayer[y & 3][x & 3] + 0.5f) / 16.0f;
++                int c[3];
++                static const int lv[3] = {31, 63, 31};
++                for (int i = 0; i < 3; i++) {
++                    float v = n[i] * k * (1 - g) + e[i] * g;
++                    int q = (int)((v > 255 ? 255 : v) * lv[i] / 255.0f + d);
++                    c[i] = q > lv[i] ? lv[i] : q;
++                }
++                bg[y * W + x] = (c[0] << 11) | (c[1] << 5) | c[2];
++            }
++        }
++    }
++    void background(int y0 = 0, int y1 = H) { memcpy(px + y0 * W, bg + y0 * W, (size_t)(y1 - y0) * W * 2); }
++
++    void rect(int x, int y, int w, int h, uint16_t c) {
++        int x1 = x + w, y1 = y + h;
++        if (x < cx0) x = cx0;
++        if (y < cy0) y = cy0;
++        if (x1 > cx1) x1 = cx1;
++        if (y1 > cy1) y1 = cy1;
++        for (; y < y1; y++) {
++            uint16_t *q = px + y * W;
++            for (int i = x; i < x1; i++) q[i] = c;
++        }
++    }
++    // Stepped ("pixel") corners: 4 px, then 2 px. c2 != c shades from c (top) to c2 (bottom).
++    void panel(int x, int y, int w, int h, uint16_t c, uint16_t c2) {
++        for (int j = 0; j < h; j++) {
++            int e = j < h - 1 - j ? j : h - 1 - j, in = e < 2 ? 4 : e < 4 ? 2 : 0;
++            rect(x + in, y + j, w - 2 * in, 1, c == c2 ? c : mix(c, c2, j * 100 / h));
++        }
++    }
++    void panel(int x, int y, int w, int h, uint16_t c) { panel(x, y, w, h, c, c); }
++
++    static const uint8_t *glyph(unsigned char ch) { return EL_FONT[ch >= 32 && ch < 127 ? ch - 32 : '?' - 32]; }
++    static int textW(const char *s, int size) {
++        int w = 0;
++        for (; *s; s++)
++            if (((uint8_t)*s & 0xC0) != 0x80) w += (glyph(*s)[0] + 1) * size;
++        return w ? w - size : 0;
++    }
++    // y = top of the capitals (8 px * size high, descenders 3 px * size below)
++    int text(const char *s, int x, int y, int size, uint16_t c) {
++        for (; *s; s++) {
++            if (((uint8_t)*s & 0xC0) == 0x80) continue; // UTF-8 tail bytes
++            const uint8_t *g = glyph(*s);
++            if (x < cx1 && x + g[0] * size > cx0)
++                for (int r = 0; r < EL_FONT_ROWS; r++)
++                    for (int b = 0; b < g[0]; b++)
++                        if (g[1 + r] >> (7 - b) & 1) {
++                            int n = 1;
++                            while (b + n < g[0] && (g[1 + r] >> (7 - b - n) & 1)) n++;
++                            rect(x + b * size, y + r * size, n * size, size, c);
++                            b += n;
++                        }
++            x += (g[0] + 1) * size;
++        }
++        return x;
++    }
++    // Text for the panel and, in one piece, for the phone's mirror.
++    void label(const char *s, int x, int y, int size, uint16_t c, uint16_t under) {
++        text(s, x, y, size, c);
++        if (log) log->text(s, x, y, size, c, under);
++    }
++    // Centred on cx. The mirror uses the stock 6 px font, so it gets its own left edge.
++    void labelMid(const char *s, int cx, int y, int size, uint16_t c, uint16_t under) {
++        text(s, cx - textW(s, size) / 2, y, size, c);
++        int lx = cx - (int)strlen(s) * 3 * size;
++        if (log) log->text(s, lx < 0 ? 0 : lx, y, size, c, under);
++    }
++    // Cuts a string so it fits in maxW, with ".." at the end.
++    static void fit(const char *s, int size, int maxW, char *out, size_t cap) {
++        size_t n = strlen(s);
++        if (n >= cap) n = cap - 1;
++        memmove(out, s, n); // s may be out itself
++        out[n] = 0;
++        while (n > 2 && textW(out, size) > maxW) {
++            out[--n] = 0;
++            out[n - 1] = out[n - 2] = '.';
++        }
++    }
++
++    void icon(const char *name, int x, int y, int size, uint16_t c) {
++        const uint16_t *r = nullptr;
++        for (auto &i : EL_ICONS)
++            if (!strcmp(i.name, name)) r = i.row;
++        if (!r) { // unknown entry: a plain tile
++            rect(x + 2 * size, y + 2 * size, 12 * size, 12 * size, c);
++            return;
++        }
++        for (int j = 0; j < 16; j++)
++            for (int b = 0; b < 16; b++)
++                if (r[j] >> (15 - b) & 1) {
++                    int n = 1;
++                    while (b + n < 16 && (r[j] >> (15 - b - n) & 1)) n++;
++                    rect(x + b * size, y + j * size, n * size, size, c);
++                    b += n;
++                }
++    }
++
++    void bits(const uint8_t *rows, int w, int h, int x, int y, int size, uint16_t c) {
++        for (int j = 0; j < h; j++)
++            for (int b = 0; b < w; b++)
++                if (rows[j] >> (w - 1 - b) & 1) rect(x + b * size, y + j * size, size, size, c);
++    }
++
++    void status(const Status &s) {
++        static const uint8_t PHONE[7] = {0xF, 0x9, 0x9, 0x9, 0x9, 0xB, 0xF}, WIFI[4] = {0x01, 0x05, 0x15, 0x55},
++                             BOLT[5] = {0x3, 0x6, 0xF, 0x6, 0xC}, SD[7] = {0x7, 0xF, 0xF, 0x9, 0x9, 0x9, 0xF};
++        rect(0, 0, W, BAR_H - 2, p.ink);
++        rect(0, BAR_H - 2, W, 2, p.dusk);
++        if (log) log->rect(0, 0, W, BAR_H - 2, p.ink), log->rect(0, BAR_H - 2, W, 2, p.dusk);
++        rect(6, 6, 8, 8, mix(p.ink, p.ember, 35)); // a small glowing lamp
++        rect(7, 7, 6, 6, p.ember);
++        int x = W - 7;
++        if (s.battery > 0) {
++            uint16_t c = s.battery < 20 ? p.rose : p.mint;
++            char b[12];
++            snprintf(b, sizeof b, "%d", s.battery);
++            x -= textW(b, 1);
++            label(b, x, 6, 1, p.haze, p.ink);
++            x -= 25;
++            rect(x, 6, 19, 9, p.edge);
++            rect(x + 19, 8, 2, 5, p.edge);
++            rect(x + 1, 7, 17, 7, p.ink);
++            int f = 15 * s.battery / 100;
++            rect(x + 2, 8, f < 1 ? 1 : f, 5, c);
++            if (log) log->rect(x, 6, 19, 9, p.edge), log->rect(x + 2, 8, f < 1 ? 1 : f, 5, c);
++            if (s.charging) x -= 11, bits(BOLT, 4, 5, x, 5, 2, p.mint);
++            x -= 8;
++        }
++        if (*s.clock) x -= textW(s.clock, 1), label(s.clock, x, 6, 1, p.cream, p.ink), x -= 8;
++        x -= 8, bits(PHONE, 4, 7, x, 3, 2, s.phone ? p.phone : p.edge), x -= 6;
++        if (log) log->rect(x + 6, 3, 8, 14, s.phone ? p.phone : p.edge);
++        if (s.wifi) x -= 14, bits(WIFI, 7, 4, x, 6, 2, p.mint), x -= 6;
++        if (s.sd) x -= 8, bits(SD, 4, 7, x, 3, 2, p.haze), x -= 6;
++        if (s.gps) x -= textW("GPS", 1), label("GPS", x, 6, 1, p.mint, p.ink), x -= 6;
++        char t[48];
++        fit(s.title, 1, x - 24, t, sizeof t);
++        for (char *q = t; *q; q++)
++            if (*q >= 'a' && *q <= 'z') *q -= 32;
++        fit(t, 1, x - 24, t, sizeof t);
++        label(t, 20, 6, 1, p.cream, p.ink);
++    }
++
++    // A list. scroll and selY are in pixels (content coordinates), so the caller can glide between two states.
++    // shift = how far the selected label has scrolled to the left (long names).
++    void list(ItemFn get, void *ctx, int n, int index, int rowH, int scroll, int selY, bool icons, int shift, int y0 = LIST_TOP,
++              int y1 = H) {
++        clip(0, y0, W, y1);
++        background(y0, y1);
++        const int right = n * rowH > H - LIST_TOP ? W - 14 : W - 6, tx = icons ? 40 : 14, ty = (rowH - 16) / 2 - 1;
++        Item sel;
++        if (index >= 0 && index < n) get(ctx, index, sel);
++        uint16_t hot = sel.color ? sel.color : p.ember;
++        int hy = LIST_TOP + selY - scroll;
++        if (!sel.enabled) hot = p.edge;
++        panel(5, hy + 2, right - 5, rowH - 2, mix(hot, p.ink, 45)); // shadow
++        panel(5, hy, right - 5, rowH - 2, hot, mix(hot, p.ink, 12));
++        if (log) log->rect(5, hy, right - 5, rowH - 2, hot);
++        for (int i = scroll / rowH; i < n; i++) {
++            int y = LIST_TOP + i * rowH - scroll;
++            if (y >= y1) break;
++            if (y + rowH <= y0) continue;
++            Item it;
++            get(ctx, i, it);
++            bool on = i == index;
++            uint16_t c = on ? p.ink : !it.enabled ? p.edge : it.color ? it.color : p.cream;
++            int x = tx, room = right - 12 - tx - (it.current ? 16 : 0);
++            if (icons) icon(it.label, 14, y + (rowH - 18) / 2, 1, on ? p.ink : it.color ? it.color : p.haze);
++            if (on && !icons) {
++                for (int k = 0; k < 4; k++) rect(12 + k * 2, y + rowH / 2 - 9 + k * 2, 2, 16 - k * 4, p.ink); // arrow
++                x += 12, room -= 12;
++            }
++            if (on && shift >= 0 && textW(it.label, 2) > room) { // a long name slides under the edges of the row
++                clip(x, y0, x + room, y1);
++                int gap = textW(it.label, 2) + 40;
++                text(it.label, x - shift, y + ty, 2, c);
++                text(it.label, x - shift + gap, y + ty, 2, c);
++                clip(0, y0, W, y1);
++                if (log) log->text(it.label, x, y + ty, 2, c, hot);
++            } else {
++                char t[80];
++                fit(it.label, 2, room, t, sizeof t);
++                label(t, x, y + ty, 2, c, on ? hot : p.night);
++            }
++            if (it.current) rect(right - 18, y + rowH / 2 - 5, 8, 8, on ? p.ink : p.mint);
++        }
++        if (right == W - 14) { // scrollbar
++            int th = H - LIST_TOP - 4, kh = th * (H - LIST_TOP) / (n * rowH);
++            if (kh < 12) kh = 12;
++            int maxS = n * rowH - (H - LIST_TOP), ky = LIST_TOP + 1 + (maxS > 0 ? (th - kh) * (scroll < maxS ? scroll : maxS) / maxS : 0);
++            rect(W - 7, LIST_TOP + 1, 4, th, p.dusk);
++            rect(W - 7, ky, 4, kh, hot);
++            if (log) log->rect(W - 7, ky, 4, kh, hot);
++        }
++        clip();
++    }
++
++    // Main menu, one entry at a time: a framed tile in the middle, its neighbours beside it, a row of dots below.
++    // slide: -100..100, how far the new entry still has to travel (percent).
++    void tiles(ItemFn get, void *ctx, int n, int index, int slide) {
++        clip(0, BAR_H, W, H);
++        background(BAR_H, H);
++        Item prev, cur, next;
++        get(ctx, (index + n - 1) % n, prev);
++        get(ctx, index, cur);
++        get(ctx, (index + 1) % n, next);
++        uint16_t c = cur.color ? cur.color : p.ember;
++        int off = slide * 24 / 100;
++        icon(prev.label, 22 + off, 64, 2, p.edge);
++        icon(next.label, W - 22 - 32 + off, 64, 2, p.edge);
++        for (int k = 0; k < 4; k++) { // small arrows
++            rect(8 + k * 2, 80 - 1 - k * 2, 2, 2 + k * 4, p.edge);
++            rect(W - 16 + k * 2 + 2, 80 - 7 + k * 2, 2, 14 - k * 4, p.edge);
++        }
++        const int tx = 78, tw = W - 156, ty = BAR_H + 7, th = 110;
++        panel(tx + 3, ty + 4, tw, th, p.ink); // shadow
++        panel(tx, ty, tw, th, c);
++        panel(tx + 2, ty + 2, tw - 4, th - 4, mix(p.dusk, p.cream, 4), mix(p.dusk, p.ink, 45));
++        if (log) {
++            log->rect(tx, ty, tw, th, c);
++            log->rect(tx + 2, ty + 2, tw - 4, th - 4, p.dusk);
++            log->rect(W / 2 - 18, ty + 20, 36, 36, c);
++        }
++        clip(tx + 6, BAR_H, tx + tw - 6, H);
++        int dx = slide * (tw / 2 + 30) / 100;
++        icon(cur.label, W / 2 - 24 + dx + 2, ty + 14 + 2, 3, mix(p.dusk, p.ink, 70)); // drop shadow
++        icon(cur.label, W / 2 - 24 + dx, ty + 14, 3, c);
++        char t[40];
++        fit(cur.label, 2, tw - 16, t, sizeof t);
++        int nx = W / 2 - textW(t, 2) / 2 + dx;
++        text(t, nx + 2, ty + 78 + 2, 2, p.ink);
++        labelMid(t, W / 2 + dx, ty + 78, 2, p.cream, p.dusk);
++        clip();
++        int pw = n * 8 - 3, x = W / 2 - pw / 2;
++        for (int i = 0; i < n; i++, x += 8) {
++            Item it;
++            get(ctx, i, it);
++            uint16_t ic = it.color ? it.color : p.ember;
++            if (i == index) rect(x - 1, 148, 7, 7, mix(p.night, ic, 40)), rect(x, 149, 5, 5, ic);
++            else rect(x, 149, 5, 5, it.color ? mix(p.night, it.color, 35) : p.dusk);
++            if (log && i == index) log->rect(x, 149, 5, 5, ic);
++        }
++    }
++
++    // Segmented progress bar, q = 0..1000
++    void bar(int x, int y, int w, int h, int q, uint16_t c) {
++        panel(x, y, w, h, p.dusk);
++        int f = (w - 8) * q / 1000;
++        for (int i = 0; i < f; i += 8) rect(x + 4 + i, y + 4, f - i < 6 ? f - i : 6, h - 8, c);
++        if (log) log->rect(x, y, w, h, p.dusk), log->rect(x + 4, y + 4, f, h - 8, c);
++    }
++
++    // Boot: q = 0..1000
++    void splash(int q, const char *version) {
++        clip();
++        background();
++        static const int16_t star[][2] = {{18, 22}, {52, 52}, {40, 130}, {92, 18}, {250, 26}, {286, 60}, {300, 128}, {232, 140}, {150, 12}, {118, 146}};
++        for (int i = 0; i < 10; i++) {
++            int lit = (q / 90 + i * 3) % 7;
++            uint16_t sc = lit < 2 ? p.cream : p.edge;
++            int x = star[i][0], y = star[i][1];
++            rect(x, y, 2, 2, sc);
++            if (lit < 2) rect(x - 2, y, 6, 2, sc), rect(x, y - 2, 2, 6, sc);
++        }
++        const char *t = "BRUCE";
++        int size = 6, x = W / 2 - textW(t, size) / 2, y = 34;
++        for (int i = 0; t[i]; i++) { // letters drop in one after another
++            char one[2] = {t[i], 0};
++            int k = q - i * 90, dy = k >= 260 ? 0 : k <= 0 ? -100 : -(260 - k) * (260 - k) / 676;
++            text(one, x + 4, y + dy + 4, size, p.ink);
++            text(one, x, y + dy, size, mix(p.ember, p.cream, k > 0 && k < 420 ? (420 - k) / 5 : 0));
++            x += textW(one, size) + size;
++        }
++        if (log) log->text(t, W / 2 - 90, y, size, p.ember, p.night);
++        if (q > 450) {
++            const char *e = "+ EMBEDLINK";
++            labelMid(e, W / 2, 94, 2, p.phone, p.night);
++        }
++        bar(W / 2 - 95, 126, 190, 14, q, p.ember);
++        labelMid(version, W / 2, 150, 1, p.haze, p.night);
++    }
++
++    // Message box; returns its height and leaves it at y (its top edge). c = accent (error, warning, ...).
++    // q >= 0 adds a progress bar.
++    static const int BOX_X = 16, BOX_W = W - 32;
++    int message(const char *s, uint16_t c, int q, int &top) {
++        char line[5][64];
++        int size = 2, n = wrap(s, size, BOX_W - 34, line);
++        if (n > 3) size = 1, n = wrap(s, size, BOX_W - 34, line);
++        int lh = size == 2 ? 23 : 13, h = n * lh + 14 + (q >= 0 ? 20 : 0);
++        top = H / 2 - h / 2;
++        clip();
++        rect(BOX_X, top, BOX_W, h + 3, p.night);
++        panel(BOX_X, top + 3, BOX_W, h, mix(p.ink, 0, 40));
++        panel(BOX_X, top, BOX_W, h, c);
++        panel(BOX_X + 6, top + 2, BOX_W - 8, h - 4, p.ink);
++        if (log) log->rect(BOX_X, top, BOX_W, h, c), log->rect(BOX_X + 6, top + 2, BOX_W - 8, h - 4, p.ink);
++        for (int i = 0; i < n; i++)
++            labelMid(line[i], W / 2 + 2, top + 8 + i * lh + (size == 2 ? 0 : 1), size, p.cream, p.ink);
++        if (q >= 0) bar(BOX_X + 18, top + h - 22, BOX_W - 32, 14, q, c);
++        return h + 3;
++    }
++
++private:
++    int cx0 = 0, cy0 = 0, cx1 = W, cy1 = H;
++    static void split(uint16_t c, float *o) {
++        o[0] = (c >> 11) * 255 / 31.0f, o[1] = ((c >> 5) & 63) * 255 / 63.0f, o[2] = (c & 31) * 255 / 31.0f;
++    }
++    static int wrap(const char *s, int size, int maxW, char (*out)[64]) {
++        int n = 0;
++        while (*s && n < 5) {
++            while (*s == ' ' || *s == '\n' || *s == '\r') s++;
++            if (!*s) break;
++            int len = 0, brk = 0;
++            char t[64];
++            while (s[len] && s[len] != '\n' && len < 62) {
++                memcpy(t, s, len + 1);
++                t[len + 1] = 0;
++                if (textW(t, size) > maxW) break;
++                len++;
++                if (s[len] == ' ' || s[len] == '\n' || !s[len]) brk = len;
++            }
++            int take = brk ? brk : (len ? len : 1);
++            memcpy(out[n], s, take);
++            out[n++][take] = 0;
++            s += take;
++        }
++        if (!n) out[n++][0] = 0;
++        return n;
++    }
++};
++} // namespace ELC
+diff --git a/src/modules/iphone/el_font.h b/src/modules/iphone/el_font.h
+new file mode 100644
+index 00000000..ed88d0a3
+--- /dev/null
++++ b/src/modules/iphone/el_font.h
+@@ -0,0 +1,102 @@
++// Generated from Pixelify Sans (SIL Open Font License 1.1, Copyright 2021 The Pixelify Sans Project Authors).
++// 1-bit glyphs on the font's own pixel grid: width, then 11 rows (bit 7 = left), 8 above the baseline.
++#pragma once
++#include <stdint.h>
++#define EL_FONT_ROWS 11
++static const uint8_t EL_FONT[95][12] = {
++    {3, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // space
++    {1, 0x00, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x80, 0x00, 0x00, 0x00}, // !
++    {4, 0x00, 0xB0, 0xD0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // "
++    {6, 0x00, 0x48, 0x48, 0xFC, 0x48, 0x48, 0xFC, 0x48, 0x00, 0x00, 0x00}, // #
++    {5, 0x20, 0x70, 0x88, 0x80, 0x70, 0x08, 0x88, 0x70, 0x20, 0x00, 0x00}, // $
++    {8, 0x00, 0x42, 0xE4, 0x4C, 0x18, 0x32, 0x27, 0x42, 0x00, 0x00, 0x00}, // %
++    {6, 0x00, 0x70, 0x88, 0x50, 0x20, 0x50, 0x88, 0x74, 0x00, 0x00, 0x00}, // &
++    {2, 0x00, 0xC0, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // '
++    {3, 0x20, 0x20, 0x40, 0x40, 0x80, 0x80, 0x40, 0x40, 0x20, 0x20, 0x00}, // (
++    {3, 0x80, 0x80, 0x40, 0x40, 0x20, 0x20, 0x40, 0x40, 0x80, 0x80, 0x00}, // )
++    {2, 0x00, 0xC0, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // *
++    {5, 0x00, 0x00, 0x20, 0x20, 0xF8, 0x20, 0x20, 0x00, 0x00, 0x00, 0x00}, // +
++    {2, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0xC0, 0x00, 0x00}, // ,
++    {3, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00}, // -
++    {1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00}, // .
++    {4, 0x00, 0x10, 0x20, 0x20, 0x00, 0x40, 0x40, 0x80, 0x00, 0x00, 0x00}, // /
++    {5, 0x00, 0x70, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // 0
++    {3, 0x00, 0x40, 0xA0, 0x20, 0x20, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00}, // 1
++    {5, 0x00, 0x70, 0x88, 0x08, 0x70, 0x80, 0x88, 0x70, 0x00, 0x00, 0x00}, // 2
++    {5, 0x00, 0x70, 0x88, 0x08, 0x70, 0x08, 0x88, 0x70, 0x00, 0x00, 0x00}, // 3
++    {5, 0x00, 0x18, 0x28, 0x48, 0x88, 0xF8, 0x08, 0x08, 0x00, 0x00, 0x00}, // 4
++    {5, 0x00, 0x70, 0x88, 0x88, 0x40, 0x30, 0x88, 0x70, 0x00, 0x00, 0x00}, // 5
++    {5, 0x00, 0x70, 0x88, 0x80, 0xF0, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // 6
++    {5, 0x00, 0x70, 0x88, 0x08, 0x08, 0x08, 0x08, 0x08, 0x00, 0x00, 0x00}, // 7
++    {5, 0x00, 0x70, 0x88, 0x88, 0x70, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // 8
++    {5, 0x00, 0x70, 0x88, 0x88, 0x78, 0x08, 0x88, 0x70, 0x00, 0x00, 0x00}, // 9
++    {1, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00}, // :
++    {2, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0xC0, 0xC0, 0x00, 0x00, 0x00}, // ;
++    {5, 0x08, 0x10, 0x20, 0x40, 0x80, 0x40, 0x20, 0x10, 0x08, 0x00, 0x00}, // <
++    {4, 0x00, 0x00, 0x00, 0x00, 0xF0, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00}, // =
++    {5, 0x80, 0x40, 0x20, 0x10, 0x08, 0x10, 0x20, 0x40, 0x80, 0x00, 0x00}, // >
++    {5, 0x00, 0x70, 0x88, 0x88, 0x30, 0x20, 0x00, 0x20, 0x00, 0x00, 0x00}, // ?
++    {5, 0x00, 0x00, 0x00, 0x90, 0xF8, 0xD0, 0x80, 0x00, 0x00, 0x00, 0x00}, // @
++    {5, 0x00, 0x20, 0x50, 0x88, 0x88, 0xF8, 0x88, 0x88, 0x00, 0x00, 0x00}, // A
++    {5, 0x00, 0x70, 0x88, 0x88, 0xB0, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // B
++    {5, 0x00, 0x70, 0x88, 0x88, 0x80, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // C
++    {5, 0x00, 0xE0, 0x90, 0x88, 0x88, 0x88, 0x90, 0xE0, 0x00, 0x00, 0x00}, // D
++    {5, 0x00, 0x70, 0x88, 0x80, 0xE0, 0x80, 0x88, 0x70, 0x00, 0x00, 0x00}, // E
++    {5, 0x00, 0xF0, 0x88, 0x80, 0xE0, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00}, // F
++    {5, 0x00, 0x70, 0x88, 0x88, 0xA0, 0x98, 0x88, 0x70, 0x00, 0x00, 0x00}, // G
++    {5, 0x00, 0x88, 0x88, 0xA8, 0xF8, 0x88, 0x88, 0x88, 0x00, 0x00, 0x00}, // H
++    {3, 0x00, 0xE0, 0x40, 0x40, 0x40, 0x40, 0x40, 0xE0, 0x00, 0x00, 0x00}, // I
++    {5, 0x00, 0x70, 0x08, 0x08, 0x08, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // J
++    {5, 0x00, 0x48, 0x90, 0xA0, 0xC0, 0xA0, 0x90, 0x88, 0x00, 0x00, 0x00}, // K
++    {5, 0x00, 0x80, 0x80, 0x80, 0x80, 0x80, 0x88, 0x70, 0x00, 0x00, 0x00}, // L
++    {7, 0x00, 0x44, 0xAA, 0xAA, 0x92, 0x92, 0x92, 0x82, 0x00, 0x00, 0x00}, // M
++    {5, 0x00, 0x88, 0xC8, 0xA8, 0xA8, 0xA8, 0x98, 0x88, 0x00, 0x00, 0x00}, // N
++    {5, 0x00, 0x70, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // O
++    {5, 0x00, 0x70, 0x88, 0x88, 0x88, 0xF0, 0x80, 0x80, 0x00, 0x00, 0x00}, // P
++    {5, 0x00, 0x70, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70, 0x20, 0x10, 0x00}, // Q
++    {5, 0x00, 0x70, 0x88, 0x88, 0x88, 0xF0, 0xB0, 0x90, 0x00, 0x00, 0x00}, // R
++    {5, 0x00, 0x70, 0x88, 0x80, 0x70, 0x08, 0x88, 0x70, 0x00, 0x00, 0x00}, // S
++    {5, 0x00, 0x70, 0xA8, 0x20, 0x20, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00}, // T
++    {5, 0x00, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // U
++    {5, 0x00, 0x88, 0x88, 0x88, 0x88, 0x50, 0x50, 0x20, 0x00, 0x00, 0x00}, // V
++    {7, 0x00, 0x82, 0x92, 0x92, 0x92, 0xAA, 0xAA, 0x44, 0x00, 0x00, 0x00}, // W
++    {5, 0x00, 0x88, 0x50, 0x50, 0x20, 0x50, 0x50, 0x88, 0x00, 0x00, 0x00}, // X
++    {5, 0x00, 0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00}, // Y
++    {5, 0x00, 0xF0, 0x88, 0x08, 0x70, 0x80, 0x88, 0x78, 0x00, 0x00, 0x00}, // Z
++    {3, 0x60, 0xE0, 0x80, 0x80, 0x80, 0x80, 0x80, 0xE0, 0x60, 0x00, 0x00}, // [
++    {4, 0x00, 0x80, 0x40, 0x40, 0x00, 0x20, 0x20, 0x10, 0x00, 0x00, 0x00}, // backslash
++    {3, 0xC0, 0xE0, 0x20, 0x20, 0x20, 0x20, 0x20, 0xE0, 0xC0, 0x00, 0x00}, // ]
++    {2, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ^
++    {4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF0, 0x00, 0x00, 0x00}, // _
++    {2, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // `
++    {6, 0x00, 0x00, 0x00, 0x70, 0x88, 0x88, 0x88, 0x74, 0x00, 0x00, 0x00}, // a
++    {5, 0x00, 0x80, 0x80, 0xF0, 0x88, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // b
++    {5, 0x00, 0x00, 0x00, 0x70, 0x88, 0x80, 0x88, 0x70, 0x00, 0x00, 0x00}, // c
++    {5, 0x00, 0x08, 0x08, 0x78, 0x88, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // d
++    {5, 0x00, 0x00, 0x00, 0x70, 0x88, 0xE0, 0x88, 0x70, 0x00, 0x00, 0x00}, // e
++    {5, 0x00, 0x70, 0x88, 0x80, 0xE0, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00}, // f
++    {5, 0x00, 0x00, 0x00, 0x70, 0x88, 0x88, 0x78, 0x08, 0x88, 0x70, 0x00}, // g
++    {5, 0x00, 0x80, 0x80, 0xB0, 0xC8, 0x88, 0x88, 0x88, 0x00, 0x00, 0x00}, // h
++    {1, 0x00, 0x80, 0x00, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00}, // i
++    {4, 0x00, 0x00, 0x00, 0x10, 0x10, 0x10, 0x90, 0x60, 0x00, 0x00, 0x00}, // j
++    {5, 0x00, 0x80, 0x80, 0x88, 0xB0, 0xC0, 0xB0, 0x88, 0x00, 0x00, 0x00}, // k
++    {1, 0x00, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00}, // l
++    {7, 0x00, 0x00, 0x00, 0xEC, 0x92, 0x92, 0x92, 0x92, 0x00, 0x00, 0x00}, // m
++    {5, 0x00, 0x00, 0x00, 0xF0, 0x88, 0x88, 0x88, 0x88, 0x00, 0x00, 0x00}, // n
++    {5, 0x00, 0x00, 0x00, 0x70, 0x88, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // o
++    {5, 0x00, 0x00, 0x00, 0x70, 0x88, 0x88, 0x88, 0xF0, 0x80, 0x80, 0x00}, // p
++    {5, 0x00, 0x00, 0x00, 0x70, 0x88, 0x88, 0x88, 0x78, 0x08, 0x08, 0x00}, // q
++    {5, 0x00, 0x00, 0x00, 0x70, 0x88, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00}, // r
++    {5, 0x00, 0x00, 0x00, 0x78, 0x80, 0x70, 0x08, 0xF0, 0x00, 0x00, 0x00}, // s
++    {6, 0x00, 0x40, 0x40, 0xF8, 0x40, 0x40, 0x44, 0x38, 0x00, 0x00, 0x00}, // t
++    {5, 0x00, 0x00, 0x00, 0x88, 0x88, 0x88, 0x88, 0x70, 0x00, 0x00, 0x00}, // u
++    {5, 0x00, 0x00, 0x00, 0x88, 0x88, 0x50, 0x50, 0x20, 0x00, 0x00, 0x00}, // v
++    {7, 0x00, 0x00, 0x00, 0x92, 0x92, 0x92, 0x92, 0xEC, 0x00, 0x00, 0x00}, // w
++    {5, 0x00, 0x00, 0x00, 0x88, 0x50, 0x20, 0x50, 0x88, 0x00, 0x00, 0x00}, // x
++    {5, 0x00, 0x00, 0x00, 0x88, 0x88, 0x88, 0x78, 0x08, 0x88, 0x70, 0x00}, // y
++    {5, 0x00, 0x00, 0x00, 0xF8, 0x10, 0x20, 0x40, 0xF8, 0x00, 0x00, 0x00}, // z
++    {4, 0x20, 0x50, 0x40, 0x40, 0x80, 0x40, 0x40, 0x50, 0x20, 0x00, 0x00}, // {
++    {1, 0x00, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00}, // |
++    {4, 0x40, 0xA0, 0x20, 0x20, 0x10, 0x20, 0x20, 0xA0, 0x40, 0x00, 0x00}, // }
++    {3, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00}, // ~
++};
+diff --git a/src/modules/iphone/el_icons.h b/src/modules/iphone/el_icons.h
+new file mode 100644
+index 00000000..32987644
+--- /dev/null
++++ b/src/modules/iphone/el_icons.h
+@@ -0,0 +1,27 @@
++// EmbedLink pixel icons, 16 x 16, 1 bit (bit 15 = left). Generated from ASCII art.
++#pragma once
++#include <stdint.h>
++struct ElIcon {
++    const char *name;
++    uint16_t row[16];
++};
++static const ElIcon EL_ICONS[] = {
++    {"WiFi", {0x0000, 0x0000, 0x0FF0, 0x381C, 0x6006, 0xC7E3, 0x0C30, 0x1818, 0x03C0, 0x0660, 0x0000, 0x0180, 0x0180, 0x0000, 0x0000, 0x0000}},
++    {"BLE", {0x0100, 0x0180, 0x01C0, 0x1160, 0x1930, 0x0D60, 0x0780, 0x0300, 0x0780, 0x0D60, 0x1930, 0x1160, 0x01C0, 0x0180, 0x0100, 0x0000}},
++    {"RF", {0x0000, 0x4002, 0x9009, 0xA005, 0xA3C5, 0xA3C5, 0xA3C5, 0x9189, 0x4182, 0x0180, 0x03C0, 0x0240, 0x0660, 0x0420, 0x0C30, 0x0000}},
++    {"NRF24", {0x0000, 0x1248, 0x1248, 0x7FFE, 0x4002, 0xCFF3, 0x4812, 0xC993, 0x4992, 0xC813, 0x4FF2, 0xC003, 0x7FFE, 0x1248, 0x1248, 0x0000}},
++    {"LoRa", {0x0000, 0x0060, 0x0030, 0x0218, 0x0108, 0x088C, 0xE4C4, 0xF244, 0xF244, 0xE4C4, 0x088C, 0x0108, 0x0218, 0x0030, 0x0060, 0x0000}},
++    {"FM", {0x0000, 0x000C, 0x0030, 0x00C0, 0x7FFE, 0x4002, 0x5E7A, 0x614A, 0x617A, 0x6102, 0x5E52, 0x4002, 0x7FFE, 0x300C, 0x0000, 0x0000}},
++    {"IR", {0x0000, 0x2244, 0x1008, 0x07E0, 0x0810, 0x0990, 0x0990, 0x0810, 0x0A50, 0x0810, 0x0A50, 0x0810, 0x0A50, 0x0810, 0x07E0, 0x0000}},
++    {"Ethernet", {0x0000, 0x0000, 0x7FFE, 0x4002, 0x55AA, 0x55AA, 0x55AA, 0x4002, 0x4002, 0x700E, 0x1008, 0x1C38, 0x0420, 0x07E0, 0x0000, 0x0000}},
++    {"GPS", {0x07E0, 0x1818, 0x23C4, 0x2424, 0x2424, 0x2424, 0x23C4, 0x1008, 0x1818, 0x0C30, 0x0660, 0x03C0, 0x1188, 0x2004, 0x1FF8, 0x0000}},
++    {"RFID", {0x0000, 0x0018, 0x0044, 0x0032, 0x7F8A, 0x804A, 0xBC4A, 0xA452, 0xBC44, 0x8048, 0xFFC0, 0x8040, 0xB040, 0x8040, 0x7F80, 0x0000}},
++    {"Files", {0x0000, 0x0000, 0x7C00, 0x8200, 0x81FE, 0x8001, 0x8001, 0xFFFF, 0x8001, 0x8001, 0x8001, 0x8001, 0x8001, 0x7FFE, 0x0000, 0x0000}},
++    {"JS Interpreter", {0x0000, 0x0000, 0x7FFE, 0x8001, 0x8279, 0x8281, 0x8281, 0x8271, 0x8209, 0xA209, 0x9CF1, 0x8001, 0x7FFE, 0x0000, 0x0000, 0x0000}},
++    {"Clock", {0x0000, 0x07E0, 0x1818, 0x2184, 0x4182, 0x4182, 0x8181, 0x8181, 0x81F1, 0x8001, 0x4002, 0x4002, 0x2004, 0x1818, 0x07E0, 0x0000}},
++    {"Others", {0xF3CF, 0x9249, 0x9249, 0xF3CF, 0x0000, 0x0000, 0xF3CF, 0x93C9, 0x93C9, 0xF3CF, 0x0000, 0x0000, 0xF3CF, 0x9249, 0x9249, 0xF3CF}},
++    {"Wire Tools", {0x0000, 0x0C30, 0x0C30, 0x3FFC, 0x2004, 0x2004, 0x2004, 0x300C, 0x0C30, 0x03C0, 0x0180, 0x0180, 0x019C, 0x01A2, 0x00C2, 0x0000}},
++    {"Pixie", {0x0000, 0x0100, 0x0104, 0x038E, 0x0384, 0x07C0, 0xFFFE, 0x3FF8, 0x0FE0, 0x0FE0, 0x1EF0, 0x1832, 0x301F, 0x0002, 0x0000, 0x0000}},
++    {"iPhone", {0x0000, 0x0FF0, 0x1008, 0x13C8, 0x1008, 0x1008, 0x1188, 0x1248, 0x1188, 0x1008, 0x1008, 0x1008, 0x13C8, 0x1008, 0x0FF0, 0x0000}},
++    {"Config", {0x03C0, 0x324C, 0x4C32, 0x4002, 0x2184, 0x2664, 0xC423, 0x8811, 0x8811, 0xC423, 0x2664, 0x2184, 0x4002, 0x4C32, 0x324C, 0x03C0}},
++};
+diff --git a/src/modules/iphone/el_internal.h b/src/modules/iphone/el_internal.h
+index ea8ea4f6..970483a1 100644
+--- a/src/modules/iphone/el_internal.h
++++ b/src/modules/iphone/el_internal.h
+@@ -3,7 +3,11 @@
+ #ifdef EMBEDLINK
+ #include "embedlink.h"
+ 
++namespace ELC {
++struct Pal;
++}
+ namespace EL {
++bool uiPalette(ELC::Pal &p); // v0.16 el_look.cpp: the pixel look's colours, false = stock look
+ 
+ // el_mem.cpp
+ ArduinoJson::Allocator *psramJson();
+diff --git a/src/modules/iphone/el_link.cpp b/src/modules/iphone/el_link.cpp
+index dcaf31f4..d7196b3d 100644
+--- a/src/modules/iphone/el_link.cpp
++++ b/src/modules/iphone/el_link.cpp
+@@ -273,6 +273,7 @@ void loadCfg() {
+         s_cfg.cableStop = d["cableStop"] | s_cfg.cableStop;
+         s_cfg.look = d["look2"] | s_cfg.look.c_str(); // "look2": pixel became the default after v0.11.0
+         s_cfg.lookSet = d["lookSet"] | s_cfg.lookSet;
++        s_cfg.uiRev = d["uiRev"] | s_cfg.uiRev;
+         s_cfg.cardMode = d["cardMode"] | s_cfg.cardMode;
+         s_cfg.theme = d["theme"] | s_cfg.theme.c_str();
+         s_cfg.lockOn = d["lockOn"] | s_cfg.lockOn;
+@@ -297,6 +298,7 @@ void saveCfg() {
+     d["cableStop"] = s_cfg.cableStop;
+     d["look2"] = s_cfg.look;
+     d["lookSet"] = s_cfg.lookSet;
++    d["uiRev"] = s_cfg.uiRev;
+     d["cardMode"] = s_cfg.cardMode;
+     d["theme"] = s_cfg.theme;
+     d["lockOn"] = s_cfg.lockOn;
+@@ -692,11 +694,12 @@ class ServerCb : public NimBLEServerCallbacks {
+         s_connected = true;
+         s_encrypted = ci.isEncrypted();
+         s_peer = ci.getIdAddress().toString().c_str();
+-        // 15 ms now (the app syncs right after connecting); itvlTick() relaxes it when idle
+-        srv->updateConnParams(ci.getConnHandle(), 12, 12, 0, 400);
++        // 15 ms soon (the app syncs right after connecting); itvlTick() relaxes it when idle. v0.16: not in the same
++        // moment as the phone's own PHY / encryption procedures. That collided nearly every time (status 554) and
++        // the retry came a second later. onAuthenticationComplete() asks as soon as the link is encrypted.
+         s_itvlMode = 1;
+-        s_itvlTries = 1;
+-        s_itvlRetryAt = 0;
++        s_itvlTries = 0;
++        s_itvlRetryAt = millis() + 1500;
+         s_lastActive = millis();
+         // EmbedLink dev: LE Data Length Extension: a 244-byte notification becomes one 251-byte link-layer
+         // packet instead of ten 27-byte ones (needs a peer with BT 4.2+; otherwise stays at 27).
+@@ -721,6 +724,7 @@ class ServerCb : public NimBLEServerCallbacks {
+         s_encrypted = ci.isEncrypted();
+         Serial.printf("[EmbedLink] security %s\n", s_encrypted ? (ci.isBonded() ? "encrypted, bonded" : "encrypted")
+                                                              : "FAILED (phone has old keys? forget the device and pair again)");
++        if (s_encrypted) s_itvlRetryAt = millis() + 60;
+         if (s_encrypted) ancsStart();
+     }
+ };
+@@ -936,6 +940,12 @@ void boot() {
+     s_bruceReady = true;
+     if (s_jobTask) xTaskNotifyGive(s_jobTask);
+     if (!s_cfg.lookSet) applyLook(s_cfg.look); // v0.11.1: the pixel look on first boot
++    if (s_cfg.uiRev < 16) {                    // v0.16: the new look opens with the tile main menu, once
++        s_cfg.uiRev = 16;
++        saveCfg();
++        if (s_cfg.look == "pixel" && bruceConfig.mainMenuStyle != MAIN_MENU_CAROUSEL)
++            bruceConfig.setMainMenuStyle(MAIN_MENU_CAROUSEL);
++    }
+     if (s_cfg.usbBoot) usbStart(); // v0.10: cable link at boot (after Bruce's setup, so its USB checks ran)
+     else if (bootIntoCable()) hostStart(); // v0.13.3: "reboot into the iPhone cable" after keyboard mode
+ }
+diff --git a/src/modules/iphone/el_look.cpp b/src/modules/iphone/el_look.cpp
+index ee641c6e..ac0af5e8 100644
+--- a/src/modules/iphone/el_look.cpp
++++ b/src/modules/iphone/el_look.cpp
+@@ -3,6 +3,7 @@
+ #pragma GCC optimize("Os")
+ #include "el_apps.h"
+ #include "el_internal.h"
++#include "el_canvas.h"
+ #include "core/display.h"
+ #include "core/led_control.h"
+ #include "core/mykeyboard.h"
+@@ -78,6 +79,12 @@ static bool pixel() {
+     if (!s_palOk) loadPalette();
+     return cfg().look == "pixel";
+ }
++// v0.16: colours for el_ui.cpp; false = stock look
++bool uiPalette(ELC::Pal &p) {
++    if (!pixel()) return false;
++    p = {P_NIGHT, P_DUSK, P_EMBER, P_CREAM, P_MINT, P_ROSE, P_HAZE, P_INK, P_SHELL, P_EDGE, EL_COLOR};
++    return true;
++}
+ static bool charging() { return isCharging && isCharging(); }
+ // 5 x 8 pixel lightning bolt, top-left at (x, y)
+ static void drawBolt(int x, int y, uint16_t c) {
+@@ -131,7 +138,7 @@ void applyLook(const String &look) {
+     if (pixel()) {
+         uint16_t sec = P_CREAM, bg = P_NIGHT;
+         bruceConfig.setUiColor(P_EMBER, &sec, &bg);
+-        bruceConfig.setMainMenuStyle(MAIN_MENU_LIST);
++        // v0.16: Menu Layout stays as chosen (Carousel = big tiles, List = rows with icons)
+     } else {
+         uint16_t sec = DEFAULT_SECCOLOR, bg = 0x0000;
+         bruceConfig.setUiColor(DEFAULT_PRICOLOR, &sec, &bg);
+@@ -165,6 +172,7 @@ static void listHeader() {
+ }
+ 
+ void drawMainList(int index) {
++    if (uiMainMenu(index)) return; // v0.16
+     int n = options.size();
+     int rows = (tftHeight - L_TOP) / L_ROW;
+     if (index < s_listFirst) s_listFirst = index;
+diff --git a/src/modules/iphone/el_mem.cpp b/src/modules/iphone/el_mem.cpp
+index 2d88b487..e656e37a 100644
+--- a/src/modules/iphone/el_mem.cpp
++++ b/src/modules/iphone/el_mem.cpp
+@@ -97,6 +97,14 @@ void loadMemPolicy() {
+     Serial.printf("[EmbedLink] NimBLE PSRAM policy %u\n", (unsigned)s_policy);
+ }
+ 
++// v0.16: malloc() puts everything up to 4 KB in internal RAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), so menus, strings,
++// lists and file buffers compete with Wi-Fi and Bluetooth for it. Above 1 KB they now go to PSRAM, falling back to
++// internal. (256 B was tried: +11 KB free, but LittleFS's 512 B caches moved too and file access took twice as long.) Drivers, task stacks and anything a DMA engine or an interrupt touches ask for internal RAM by capability
++// and are not affected; the limit is a supported ESP-IDF setting (0 to 128 KB).
++void tuneMemory() {
++    if (psramFound()) heap_caps_malloc_extmem_enable(1024);
++}
++
+ class PsramAllocator : public ArduinoJson::Allocator {
+ public:
+     void *allocate(size_t n) override {
+diff --git a/src/modules/iphone/el_ota.cpp b/src/modules/iphone/el_ota.cpp
+index 31f30f60..5f490119 100644
+--- a/src/modules/iphone/el_ota.cpp
++++ b/src/modules/iphone/el_ota.cpp
+@@ -160,8 +160,9 @@ static void otaChunk(JsonDocument &d) {
+         }
+         return;
+     }
+-    static uint8_t raw[CHUNK + 8];
+-    size_t n = b64decode(d["b64"] | "", raw, sizeof(raw));
++    static uint8_t *raw = (uint8_t *)psAlloc(CHUNK + 8);
++    if (!raw) return otaReset(true);
++    size_t n = b64decode(d["b64"] | "", raw, CHUNK + 8);
+     if (!n || n > CHUNK || s_ota.got + n > s_ota.size) {
+         replyErr(s_ota.id, "bad_args", "chunk " + String(seq));
+         return otaReset(true);
+diff --git a/src/modules/iphone/el_ui.cpp b/src/modules/iphone/el_ui.cpp
+new file mode 100644
+index 00000000..fbeee9c2
+--- /dev/null
++++ b/src/modules/iphone/el_ui.cpp
+@@ -0,0 +1,305 @@
++// EmbedLink v0.16: the EmbedLink look on the T-Embed's own screen (menus, status bar, messages, progress, boot).
++// Every screen is composed in PSRAM (el_canvas.h) and pushed to the panel in one go: no flicker, and lists and tiles
++// can glide. The phone's live mirror still works from Bruce's draw log, so each finished screen also records a few
++// plain rectangles and strings there (drawn with the panel muted). Only with the pixel look on, in landscape; with
++// the stock look every hook returns false and Bruce draws as always.
++#ifdef EMBEDLINK
++#include "el_canvas.h"
++#include "el_internal.h"
++#include "core/display.h"
++#include "core/mykeyboard.h"
++#include "core/utils.h"
++#include <LittleFS.h>
++#include <SD.h>
++#include <WiFi.h>
++#include <esp_heap_caps.h>
++#include <globals.h>
++
++namespace EL {
++
++static ELC::Canvas C;
++enum Shown : uint8_t { SHOW_OTHER, SHOW_MAIN, SHOW_LIST };
++static volatile Shown s_shown = SHOW_OTHER; // what our last frame was, to know when a glide makes sense
++
++static void sinkRect(int x, int y, int w, int h, uint16_t c) { tft.fillRect(x, y, w, h, c); }
++static void sinkText(const char *s, int x, int y, int size, uint16_t fg, uint16_t bg) {
++    tft.setTextSize(size);
++    tft.setTextColor(fg, bg);
++    tft.drawString(s, x, y, 1);
++}
++static const ELC::Sink SINK = {sinkRect, sinkText};
++
++// True when we draw instead of Bruce. Allocates the two buffers (218 KB of PSRAM) on first use.
++bool uiOn() {
++    ELC::Pal p;
++    if (!uiPalette(p) || tftWidth != ELC::W || tftHeight != ELC::H) return false;
++    if (!C.px) {
++        const size_t n = ELC::W * ELC::H * 2;
++        C.bg = (uint16_t *)heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
++        C.px = C.bg ? (uint16_t *)heap_caps_malloc(n, MALLOC_CAP_SPIRAM) : nullptr;
++        if (!C.px) {
++            free(C.bg);
++            C.bg = nullptr;
++            return false;
++        }
++        C.p = p;
++        C.makeBackground();
++        C.background();
++    } else if (memcmp(&p, &C.p, sizeof p)) { // a new theme from the app
++        C.p = p;
++        C.makeBackground();
++    }
++    C.clip();
++    return true;
++}
++
++static void push(int x, int y, int w, int h) {
++    if (y < 0) h += y, y = 0;
++    if (y + h > ELC::H) h = ELC::H - y;
++    if (h <= 0) return;
++    tft.drawPixel(0, 0, C.p.ink); // wakes the panel up after another chip used the SPI bus (as Bruce does)
++    bool swap = tft.getSwapBytes();
++    tft.setSwapBytes(true);
++    if (w == ELC::W) tft.pushImage(0, y, w, h, C.px + y * ELC::W);
++    else
++        for (int j = 0; j < h; j++) tft.pushImage(x, y + j, w, 1, C.px + (y + j) * ELC::W + x);
++    tft.setSwapBytes(swap);
++}
++
++// Bruce's draw log pauses itself during every draw call; after a plain fillScreen() it stays paused until the next
++// ordinary one. We never make one, so without this the phone's mirror went blank after leaving a menu.
++struct LogArm : tft_logger { // restoreLogger() is protected
++    static void now() { (tft.*(&LogArm::restoreLogger))(); }
++};
++
++// Runs a drawing function with the mirror's log attached and the panel muted, then shows the area.
++template <class F> static void show(F draw, bool wholeScreen, int x, int y, int w, int h) {
++    LogArm::now();
++    bool muted = tft.getSleepMode(), logging = tft.getLogging();
++    if (logging) {
++        if (!muted) tft.setSleepMode(true);
++        if (wholeScreen) tft.fillScreen(C.p.night); // starts a new record
++        C.log = &SINK;
++    }
++    draw();
++    C.log = nullptr;
++    if (logging) {
++        tft.setTextSize(FP);
++        if (!muted && !cableCurtain()) tft.setSleepMode(false);
++    }
++    if (!muted) push(x, y, w, h);
++}
++
++// ------------------------------------------------------------------ status bar
++static uint32_t s_statusAt = 0;
++static void fillStatus(ELC::Status &s, const char *title, char *clock, size_t cap) {
++    static String name; // keeps the c_str() alive
++    name = title && *title ? String(title) : screenName();
++    if (name == "" || name == "Main Menu") name = "Bruce";
++    s.title = name.c_str();
++    clock[0] = 0;
++#if !defined(HAS_RTC)
++    if (clock_set) {
++        struct tm t = rtc.getTimeStruct();
++        snprintf(clock, cap, "%02d:%02d", t.tm_hour, t.tm_min);
++    }
++#endif
++    s.clock = clock;
++    s.battery = getBattery();
++    s.charging = isCharging && isCharging();
++    s.phone = linkReady();
++    s.wifi = WiFi.getMode() != WIFI_MODE_NULL;
++    s.sd = sdcardMounted;
++    s.gps = gpsConnected;
++    s_statusAt = millis();
++}
++bool uiStatusBar(const char *title) {
++    if (!uiOn()) return false;
++    s_shown = SHOW_OTHER;
++    ELC::Status s;
++    char clock[8];
++    fillStatus(s, title, clock, sizeof clock);
++    show([&] { C.status(s); }, false, 0, 0, ELC::W, ELC::BAR_H);
++    return true;
++}
++
++// ------------------------------------------------------------------ menus
++static void optionItem(void *ctx, int i, ELC::Item &o) {
++    Option &op = (*static_cast<std::vector<Option> *>(ctx))[i];
++    o.label = op.label.c_str();
++    o.color = op.hasColor ? op.color : 0;
++    o.enabled = op.enabled;
++    o.current = op.selected;
++}
++static bool hurry() { return RotaryNetSteps != 0 || SelPress || EscPress || forceMenuOption >= 0; }
++
++static struct {
++    std::vector<Option> *opts = nullptr;
++    int n = 0, index = -1, rowH = 24, scroll = 0, selY = 0;
++    bool icons = false;
++    uint32_t since = 0, stepAt = 0;
++    int shift = 0;
++} L;
++
++static int listScroll(int index, int n, int rowH) {
++    int rows = (ELC::H - ELC::LIST_TOP) / rowH, first = index - rows / 2;
++    if (first > n - rows) first = n - rows;
++    return (first < 0 ? 0 : first) * rowH;
++}
++
++// Moves from the last frame to the new selection in ~90 ms; the knob always wins over the animation.
++static void showList(std::vector<Option> &opts, int index, const char *title, bool icons, bool glide) {
++    int n = opts.size(), rowH = icons ? 29 : 24, scroll = listScroll(index, n, rowH), selY = index * rowH;
++    glide = glide && L.opts == &opts && L.n == n && L.rowH == rowH && abs(selY - L.selY) <= 3 * rowH && !tft.getSleepMode();
++    if (glide && index != L.index) {
++        int s0 = L.scroll, y0 = L.selY;
++        uint32_t t0 = millis(), t;
++        while ((t = millis() - t0) < 90 && !hurry()) {
++            float k = 1 - t / 90.0f;
++            k = 1 - k * k * k;
++            C.list(optionItem, &opts, n, index, rowH, s0 + (int)((scroll - s0) * k), y0 + (int)((selY - y0) * k), icons, -1);
++            push(0, ELC::BAR_H, ELC::W, ELC::H - ELC::BAR_H);
++        }
++    }
++    ELC::Status s;
++    char clock[8];
++    fillStatus(s, title, clock, sizeof clock);
++    show(
++        [&] {
++            C.background(0, ELC::LIST_TOP);
++            C.status(s);
++            C.list(optionItem, &opts, n, index, rowH, scroll, selY, icons, 0);
++        },
++        true, 0, 0, ELC::W, ELC::H
++    );
++    L.opts = &opts, L.n = n, L.index = index, L.rowH = rowH, L.scroll = scroll, L.selY = selY, L.icons = icons;
++    L.shift = 0;
++    L.since = L.stepAt = millis();
++}
++
++// loopOptions() starts: whatever was on screen before is no longer our frame.
++bool uiMenuBegin() {
++    s_shown = SHOW_OTHER;
++    return uiOn();
++}
++bool uiMenu(int index, std::vector<Option> &opts, const char *title, bool firstRender, bool compact) {
++    if (compact || opts.empty() || !uiOn()) return false; // small context menus sit on top of another screen
++    showList(opts, index, title, false, !firstRender && s_shown == SHOW_LIST);
++    s_shown = SHOW_LIST;
++    return true;
++}
++
++// Main menu. Bruce's Menu Layout picks the form: Carousel = one big tile, List = rows with icons. Grid stays Bruce's.
++bool uiMainMenu(int index) {
++    if (options.empty() || bruceConfig.mainMenuStyle == MAIN_MENU_GRID || !uiOn()) return false;
++    static int last = 0;
++    int n = options.size();
++    if (bruceConfig.mainMenuStyle == MAIN_MENU_LIST) {
++        showList(options, index, "Bruce", true, s_shown == SHOW_MAIN);
++    } else {
++        int dir = index == last ? 0 : (index == (last + 1) % n ? 1 : index == (last + n - 1) % n ? -1 : 0);
++        if (s_shown == SHOW_MAIN && dir && !tft.getSleepMode()) {
++            uint32_t t0 = millis(), t, frames = 0;
++            while ((t = millis() - t0) < 110 && !hurry()) {
++                frames++;
++                float k = 1 - t / 110.0f;
++                C.tiles(optionItem, &options, n, index, (int)(dir * 100 * k * k * k));
++                push(0, ELC::BAR_H, ELC::W, ELC::H - ELC::BAR_H);
++            }
++            static bool told = false; // once per boot: how smooth the slide is
++            if (!told && frames) {
++                told = true;
++                Serial.printf("[EmbedLink] ui: %u frames in %u ms\n", (unsigned)frames, (unsigned)(millis() - t0));
++            }
++        }
++        ELC::Status s;
++        char clock[8];
++        fillStatus(s, "Bruce", clock, sizeof clock);
++        show(
++            [&] {
++                C.background(0, ELC::BAR_H);
++                C.status(s);
++                C.tiles(optionItem, &options, n, index, 0);
++            },
++            true, 0, 0, ELC::W, ELC::H
++        );
++    }
++    last = index;
++    s_shown = SHOW_MAIN;
++    return true;
++}
++
++// Every pass of loopOptions(): long names slide, the clock and the battery stay current.
++void uiMenuTick(std::vector<Option> &opts, int index) {
++    if (s_shown == SHOW_OTHER || tft.getSleepMode() || !C.px) return;
++    uint32_t now = millis();
++    if (s_shown == SHOW_LIST && now - s_statusAt > 30000) {
++        uiStatusBar(menuOptionLabel.c_str());
++        s_shown = SHOW_LIST;
++    }
++    bool list = s_shown == SHOW_LIST || (s_shown == SHOW_MAIN && bruceConfig.mainMenuStyle == MAIN_MENU_LIST);
++    if (!list || L.opts != &opts || L.index != index || L.n != (int)opts.size() || index < 0 || index >= L.n) return;
++    if (now - L.since < 900 || now - L.stepAt < 33) return;
++    int room = (L.n * L.rowH > ELC::H - ELC::LIST_TOP ? ELC::W - 14 : ELC::W - 6) - 12 - (L.icons ? 40 : 26);
++    int w = ELC::Canvas::textW(opts[index].label.c_str(), 2);
++    if (w <= room - (opts[index].selected ? 16 : 0)) return;
++    L.stepAt = now;
++    L.shift += 2;
++    if (L.shift >= w + 40) L.shift = 0, L.since = now; // once around, then a pause
++    int y = ELC::LIST_TOP + L.selY - L.scroll;
++    C.list(optionItem, &opts, L.n, index, L.rowH, L.scroll, L.selY, L.icons, L.shift, y, min(y + L.rowH, ELC::H));
++    push(0, y, ELC::W, L.rowH);
++}
++
++// ------------------------------------------------------------------ messages and progress
++static uint16_t accentFor(uint16_t bg) { // Bruce passes the box colour: red = error, yellow = warning, ...
++    if (bg == bruceConfig.priColor) return C.p.ember;
++    int lum = (bg >> 11) * 2 + ((bg >> 5) & 63) * 2 + (bg & 31);
++    return lum < 24 ? C.p.edge : bg;
++}
++bool uiMessage(const String &text, uint16_t bg) {
++    if (!uiOn()) return false;
++    s_shown = SHOW_OTHER;
++    int top = 0, h = 0;
++    bool muted = tft.getSleepMode();
++    show([&] { h = C.message(text.c_str(), accentFor(bg), -1, top); }, false, 0, 0, 0, 0);
++    if (!muted) push(ELC::Canvas::BOX_X, top, ELC::Canvas::BOX_W, h);
++    return true;
++}
++bool uiProgress(int progress, size_t total, const String &text) {
++    if (!uiOn()) return false;
++    static int last = 1001;
++    static uint32_t at = 0;
++    int q = total ? (int)((int64_t)progress * 1000 / (int64_t)total) : 0;
++    q = constrain(q, 0, 1000);
++    bool fresh = q < last || millis() - at > 3000;
++    if (!fresh && q < 1000 && millis() - at < 60) return true; // called for every block: 16 frames a second are enough
++    if (!fresh && q == last) return true;
++    last = q;
++    at = millis();
++    s_shown = SHOW_OTHER;
++    int top = 0, h = 0;
++    bool muted = tft.getSleepMode();
++    show([&] { h = C.message(text.c_str(), C.p.ember, q, top); }, false, 0, 0, 0, 0);
++    if (!muted) push(ELC::Canvas::BOX_X, top, ELC::Canvas::BOX_W, h);
++    return true;
++}
++
++// ------------------------------------------------------------------ boot
++// Replaces Bruce's 7 s boot animation in the pixel look (about 1 s). A boot picture or theme of the user's still wins.
++bool uiSplash() {
++    if (bruceConfig.theme.boot_img || LittleFS.exists("/boot.jpg") || LittleFS.exists("/boot.gif")) return false;
++    if (sdcardMounted && (SD.exists("/boot.jpg") || SD.exists("/boot.gif"))) return false;
++    if (!uiOn()) return false;
++    uint32_t t0 = millis(), t;
++    while ((t = millis() - t0) < 950 && !check(AnyKeyPress)) {
++        C.splash(t * 1000 / 950, "v" EMBEDLINK_VERSION);
++        push(0, 0, ELC::W, ELC::H);
++    }
++    C.splash(1000, "v" EMBEDLINK_VERSION);
++    push(0, 0, ELC::W, ELC::H);
++    return true;
++}
++
++} // namespace EL
++#endif
+diff --git a/src/modules/iphone/embedlink.h b/src/modules/iphone/embedlink.h
+index 084962be..30462558 100644
+--- a/src/modules/iphone/embedlink.h
++++ b/src/modules/iphone/embedlink.h
+@@ -10,7 +10,7 @@
+ #include <functional>
+ #include <vector>
+ 
+-#define EMBEDLINK_VERSION "0.15.0"
++#define EMBEDLINK_VERSION "0.16.0"
+ #define EMBEDLINK_PROTO 1
+ 
+ // iPhone accent colour (#5ac8fa) in RGB565, used for every iPhone-related UI element.
+@@ -36,6 +36,7 @@ struct Config {
+     bool usbBoot = false;            // v0.10: switch USB to the iPhone cable link at boot
+     String look = "pixel";          // v0.11: pixel (default) | stock
+     bool lookSet = false;            // the look was applied once (later colour changes in Bruce are kept)
++    uint8_t uiRev = 0;               // v0.16: 16 = switched to the new tile main menu once
+     bool lockOn = false;             // v0.11: 4-digit safe code at boot / on the lock screen
+     String lockCode = "";
+     uint8_t cardMode = 0;            // v0.15: NFC business card 0 = off, 1 = in the background (menus)
+@@ -207,6 +208,17 @@ bool wantsRedraw();
+ bool phonePrompt(const String &text, int max, const String &title, bool mask, int kind, String &out); // v0.13: loopOptions should redraw (screen given back after antenna mode)
+ bool battText(int bat, bool charging, int rightX, int y); // status bar battery text in the pixel look (bolt when charging)           // main-menu hook: boot lock + Back = lock screen
+ void applyLook(const String &look);
++// v0.16 EmbedLink look on the panel (el_ui.cpp, UI thread). All return false when Bruce should draw itself.
++bool uiOn();
++bool uiMenuBegin();
++bool uiStatusBar(const char *title = nullptr);
++bool uiMenu(int index, std::vector<Option> &opts, const char *title, bool firstRender, bool compact);
++bool uiMainMenu(int index);
++void uiMenuTick(std::vector<Option> &opts, int index);
++bool uiMessage(const String &text, uint16_t bg);
++bool uiProgress(int progress, size_t total, const String &text);
++bool uiSplash();
++void tuneMemory(); // v0.16: small allocations go to PSRAM (el_mem.cpp)
+ void setTheme(const String &theme); // v0.15 palette from the app
+ void nfcUpgradedMenu();             // v0.15 RFID > Upgraded NFC/RFID
+ void appUsbDrop();                  // v0.15 iPhone > USB Drop
+diff --git a/src/modules/iphone/embedlink_hooks.h b/src/modules/iphone/embedlink_hooks.h
+index 1b54bd25..0abad8cf 100644
+--- a/src/modules/iphone/embedlink_hooks.h
++++ b/src/modules/iphone/embedlink_hooks.h
+@@ -36,6 +36,17 @@
+ #define EMBEDLINK_MAIN_ESC() (EL::mainMenuEsc())
+ #define EMBEDLINK_MAIN_LIST(idx) EL::drawMainList(idx)
+ #define EMBEDLINK_WANTS_REDRAW() (EL::wantsRedraw())
++// v0.16 EmbedLink look (el_ui.cpp): each is true when it drew the element, false = Bruce draws it
++#define EMBEDLINK_UI_ON() (EL::uiOn())
++#define EMBEDLINK_UI_BEGIN() (EL::uiMenuBegin())
++#define EMBEDLINK_UI_STATUS() (EL::uiStatusBar())
++#define EMBEDLINK_UI_MENU(index, opts, title, first, compact) (EL::uiMenu(index, opts, title, first, compact))
++#define EMBEDLINK_UI_TICK(opts, index) EL::uiMenuTick(opts, index)
++#define EMBEDLINK_UI_MESSAGE(text, bg) (EL::uiMessage(text, bg))
++#define EMBEDLINK_UI_PROGRESS(progress, total, text) (EL::uiProgress(progress, total, text))
++#define EMBEDLINK_UI_SPLASH() (EL::uiSplash())
++// main.cpp setup(), right after PSRAM is up
++#define EMBEDLINK_TUNE_MEMORY() EL::tuneMemory()
+ #define EMBEDLINK_KEYBOARD(text, max, title, mask, kind)                                                       \
+     do {                                                                                                       \
+         String _elr;                                                                                           \
+@@ -73,6 +84,15 @@
+ #define EMBEDLINK_MAIN_ESC() false
+ #define EMBEDLINK_MAIN_LIST(idx)
+ #define EMBEDLINK_WANTS_REDRAW() false
++#define EMBEDLINK_UI_ON() false
++#define EMBEDLINK_UI_BEGIN() false
++#define EMBEDLINK_UI_STATUS() false
++#define EMBEDLINK_UI_MENU(index, opts, title, first, compact) false
++#define EMBEDLINK_UI_TICK(opts, index)
++#define EMBEDLINK_UI_MESSAGE(text, bg) false
++#define EMBEDLINK_UI_PROGRESS(progress, total, text) false
++#define EMBEDLINK_UI_SPLASH() false
++#define EMBEDLINK_TUNE_MEMORY()
+ #define EMBEDLINK_KEYBOARD(text, max, title, mask, kind)
+ #define EMBEDLINK_BATT_TEXT(bat, chg, rx, y) false
+ #define EMBEDLINK_MATERIALIZE(fs, path)
+diff --git a/src/modules/rf/protocols/rf_stream_memory.c b/src/modules/rf/protocols/rf_stream_memory.c
+index e14e829a..6bf67d09 100644
+--- a/src/modules/rf/protocols/rf_stream_memory.c
++++ b/src/modules/rf/protocols/rf_stream_memory.c
+@@ -10,11 +10,20 @@ typedef struct {
+     void *p;
+     size_t n;
+ } Allocation;
++#ifdef EMBEDLINK
++#include <esp_heap_caps.h>
++static Allocation *allocated; // EmbedLink: 4 KB table in PSRAM, only once a decoder runs
++#else
+ static Allocation allocated[512];
++#endif
+ static size_t used, total;
+ static int active;
+ static jmp_buf escape;
+ void rf_stream_memory_begin(void) {
++#ifdef EMBEDLINK
++    if (!allocated) allocated = (Allocation *)heap_caps_malloc_prefer(512 * sizeof(Allocation), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_8BIT);
++    if (!allocated) return; // not active: plain malloc without the limits
++#endif
+     used = 0;
+     total = 0;
+     active = 1;
+diff --git a/src/modules/wifi/netcut.cpp b/src/modules/wifi/netcut.cpp
+index 08a2cadc..b9548432 100644
+--- a/src/modules/wifi/netcut.cpp
++++ b/src/modules/wifi/netcut.cpp
+@@ -25,7 +25,11 @@ static void _activeLoop();
+ // ============================================
+ // FILE-SCOPED STATE (no global collision)
+ // ============================================
++#ifdef EMBEDLINK
++static NetCutDevice *const s_devices = new NetCutDevice[NETCUT_MAX_DEVICES]; // EmbedLink: > 4 KB, so PSRAM
++#else
+ static NetCutDevice s_devices[NETCUT_MAX_DEVICES];
++#endif
+ static int s_deviceCount = 0;
+ static uint8_t s_myMAC[6] = {0};
+ static uint8_t s_gatewayMAC[6] = {0};
+-- 
+2.56.1
+

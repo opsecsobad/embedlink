@@ -82,6 +82,12 @@ struct HomeView: View {
         return p.joined(separator: " · ")
     }
 
+    /// "Forget This Device" steps and the like need more than one line.
+    private var statusIsLong: Bool {
+        if case .unavailable = model.linkStatus { return true }
+        return false
+    }
+
     private var statusText: String {
         switch model.linkStatus {
         case .connected:
@@ -116,7 +122,9 @@ struct HomeView: View {
                 Text("T-Embed CC1101 Plus").font(Pix.font(17, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
                 HStack(spacing: 6) {
                     Circle().fill(statusColor).frame(width: 7, height: 7)
-                    Text(statusText).font(Pix.font(14)).foregroundStyle(Color.elMute).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(statusText).font(Pix.font(14)).foregroundStyle(Color.elMute)
+                        .lineLimit(statusIsLong ? nil : 1).minimumScaleFactor(0.7)
+                        .fixedSize(horizontal: false, vertical: statusIsLong)
                 }
                 if model.useSimulator {
                     Text("Simulated device").font(Pix.font(11)).foregroundStyle(Color.elAccent)
